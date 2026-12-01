@@ -130,6 +130,8 @@
           <button id="time-range-button" class="secondary time-range-button" type="button" aria-haspopup="dialog" aria-controls="time-range-dialog">Time range: Set in query</button>
           <button id="save-query" class="secondary" type="button">Save hunt</button>
           <button id="share-query" class="secondary" type="button">Copy link</button>
+          <button id="format-query" class="secondary" type="button" title="Put each operator on its own line (Shift+Alt+F)" aria-keyshortcuts="Shift+Alt+F">Format</button>
+          <button id="shortcuts-button" class="secondary shortcuts-button" type="button" aria-haspopup="dialog" aria-controls="shortcuts-dialog" title="Keyboard shortcuts (?)" aria-keyshortcuts="?">Shortcuts</button>
           <button id="vim-toggle" class="secondary vim-toggle" type="button" title="Turn Vim keybindings on or off" aria-pressed="false">Vim: Off</button>
         </div>
       </div>
@@ -288,6 +290,39 @@
         <button type="submit" class="primary">Apply</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="shortcuts-dialog" class="form-dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <div class="dialog-head">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <button type="button" class="dialog-close" aria-label="Close keyboard shortcuts"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button>
+    </div>
+    <div class="dialog-form-body shortcuts-body">
+      <h3>Query editor</h3>
+      <dl class="shortcut-list">
+        <div><dt><kbd>Shift</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run the query at the cursor, or the selection</dd></div>
+        <div><dt><kbd>Alt</kbd> <kbd>Enter</kbd></dt><dd>Start a new pipeline line</dd></div>
+        <div><dt><kbd>Ctrl</kbd> <kbd>Space</kbd></dt><dd>Show completions; <kbd>Tab</kbd> accepts one</dd></div>
+        <div><dt><kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>F</kbd></dt><dd>Format the queries</dd></div>
+        <div><dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></dt><dd>Undo and redo, per query tab</dd></div>
+        <div><dt><kbd>Escape</kbd> then <kbd>Tab</kbd></dt><dd>Leave the editor</dd></div>
+      </dl>
+      <h3>Results</h3>
+      <dl class="shortcut-list">
+        <div><dt>Arrow keys, <kbd>Home</kbd>, <kbd>End</kbd></dt><dd>Move between result cells and rows, or chart points</dd></div>
+        <div><dt><kbd>Enter</kbd> on a value</dt><dd>Filter to the value</dd></div>
+        <div><dt><kbd>Shift</kbd> <kbd>Enter</kbd> on a value</dt><dd>Exclude the value</dd></div>
+        <div><dt>Double-click a value</dt><dd>Filter to it; with <kbd>Alt</kbd>, exclude it</dd></div>
+        <div><dt><kbd>Enter</kbd> on a row's details</dt><dd>Open the event viewer</dd></div>
+      </dl>
+      <h3>Tabs and dialogs</h3>
+      <dl class="shortcut-list">
+        <div><dt>Arrow keys on a tab</dt><dd>Move between tabs</dd></div>
+        <div><dt><kbd>Delete</kbd> on a query tab</dt><dd>Close it</dd></div>
+        <div><dt><kbd>Escape</kbd></dt><dd>Close a dialog</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>Show these shortcuts</dd></div>
+      </dl>
+    </div>
   </dialog>
 
   <dialog id="confirm-dialog" class="form-dialog confirm-dialog" aria-labelledby="confirm-title">

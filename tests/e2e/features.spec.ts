@@ -1713,3 +1713,22 @@ test('render draws charts with a readout and a table one tab away', async ({ pag
   await expect(page.locator('#query-stats')).toContainText('render treemap');
   await expect(page.locator('#result-body tr')).toHaveCount(3);
 });
+
+test('queries format with one operator per line and shortcuts are listed', async ({ page }) => {
+  await open(page, 'Telemetry | where host == "a | b" |project host,   score\n\nCSV|count');
+  await page.locator('#format-query').click();
+  await expect(page.locator('.cm-line')).toHaveText(['Telemetry', '| where host == "a | b"', '| project host, score', '', 'CSV', '| count']);
+  await page.locator('.cm-content').press('ControlOrMeta+z');
+  await expect(page.locator('.cm-line').first()).toHaveText('Telemetry | where host == "a | b" |project host,   score');
+  await page.locator('.cm-content').press('Shift+Alt+F');
+  await expect(page.locator('.cm-line').nth(1)).toHaveText('| where host == "a | b"');
+  await page.locator('#results-panel').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('?');
+  await expect(page.locator('#shortcuts-dialog')).toBeVisible();
+  await expect(page.locator('#shortcuts-dialog')).toContainText('Run the query at the cursor');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#shortcuts-dialog')).toBeHidden();
+  await page.locator('#shortcuts-button').click();
+  await expect(page.locator('#shortcuts-dialog')).toBeVisible();
+  await page.locator('#shortcuts-dialog .dialog-close').click();
+});

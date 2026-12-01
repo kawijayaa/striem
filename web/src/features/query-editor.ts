@@ -301,6 +301,7 @@ interface QueryEditorOptions {
   onDocumentChange: () => void;
   onSelectionChange?: () => void;
   onRun: () => void;
+  onFormat?: () => void;
 }
 
 export interface QueryEditor {
@@ -402,7 +403,7 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
     activeQueryHighlight,
     EditorView.contentAttributes.of({
       'aria-label': 'KQL query editor',
-      'aria-keyshortcuts': 'Shift+Enter Control+Enter Alt+Enter Control+Space',
+      'aria-keyshortcuts': 'Shift+Enter Control+Enter Alt+Enter Control+Space Shift+Alt+F',
     }),
     keymap.of([
       { key: 'Shift-Enter', run: () => { options.onRun(); return true; } },
@@ -410,6 +411,7 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
       // pipeline line.
       { key: 'Mod-Enter', run: () => { options.onRun(); return true; } },
       { key: 'Alt-Enter', run: insertPipelineLine },
+      { key: 'Shift-Alt-f', run: () => { options.onFormat?.(); return true; } },
       { key: 'Tab', run: view => completionStatus(view.state) === 'active' && acceptCompletion(view) },
       ...closeBracketsKeymap,
       ...defaultKeymap,

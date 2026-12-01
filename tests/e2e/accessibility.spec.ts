@@ -30,6 +30,9 @@ test('workspace states meet WCAG 2.1 AA', async ({ page }) => {
   await page.locator('#time-range-button').click();
   expect(await violations(page), 'time range').toEqual([]);
   await page.locator('#time-range-dialog .dialog-cancel').click();
+  await page.locator('#shortcuts-button').click();
+  expect(await violations(page), 'shortcuts').toEqual([]);
+  await page.locator('#shortcuts-dialog .dialog-close').click();
   await page.locator('#fields-tab').click();
   await page.getByRole('button', { name: 'Top values of host' }).click();
   await expect(page.getByRole('list', { name: /Most common values of host/ })).toBeVisible();

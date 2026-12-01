@@ -2924,3 +2924,29 @@ dialog { max-height: calc(100dvh - 32px); }
 .chart-card { display: grid; gap: 4px; padding: 16px 4px; }
 .chart-card-label { color: #b3b0ad; font: 400 12px/1.4 var(--font-sans); }
 .chart-card-value { color: #f3f2f1; font: 600 48px/1.1 var(--font-sans); overflow-wrap: anywhere; }
+
+/* Keyboard shortcuts */
+.shortcuts-dialog { width: min(560px, calc(100vw - 32px)); }
+.shortcuts-body { max-height: min(70vh, 640px); overflow: auto; }
+.shortcuts-body h3 { margin: 14px 0 6px; color: #f3f2f1; font: 600 12.5px/1.3 var(--font-sans); }
+.shortcuts-body h3:first-child { margin-top: 0; }
+.shortcut-list { display: grid; gap: 6px; margin: 0; }
+.shortcut-list > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; align-items: baseline; }
+.shortcut-list dt { color: #d2d0ce; font-size: 12px; }
+.shortcut-list dd { margin: 0; color: #b3b0ad; font-size: 12px; }
+.shortcuts-body kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  color: #f3f2f1;
+  background: #323130;
+  border: 1px solid #5a5856;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  font: 500 11px/1.4 var(--font-mono);
+  text-align: center;
+}
+@media (max-width: 600px) {
+  .shortcut-list > div { grid-template-columns: 1fr; gap: 2px; }
+  .shortcuts-button { display: none; }
+}

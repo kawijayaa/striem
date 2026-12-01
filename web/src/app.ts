@@ -31,6 +31,7 @@ import type { QueryTimeRange } from './features/time-range';
 import type { TimeZoneMode } from './features/time-format';
 import { parseFieldsResponse, parseSchemaResponse } from './features/schema';
 import { parseAnswerResponse, parseChallengeState, parseQueryResult } from './features/responses';
+import { formatQuery } from './kql/format';
 import { addTimeRangeFilter, addValueFilter, matchingEventsQuery, querySource, replaceQuerySource, topValuesQuery } from './kql/query';
 import type { QueryBlock } from './kql/query';
 import {
@@ -229,6 +230,7 @@ const queryEditor = createQueryEditor({
     syncActiveTable();
   },
   onRun: () => void runQuery(),
+  onFormat: () => formatEditorQueries(),
 });
 const editor = queryEditor.view;
 
@@ -1225,6 +1227,18 @@ function queryLabel(query: string): string {
   return line.length > 42 ? `${line.slice(0, 39)}...` : line;
 }
 
+// formatEditorQueries formats every query in the editor as one undoable change.
+function formatEditorQueries(): void {
+  const document = editor.state.doc.toString();
+  const formatted = formatQuery(document);
+  if (formatted === document.trim() || !formatted) return;
+  const cursor = editor.state.selection.main.head;
+  editor.dispatch({
+    changes: { from: 0, to: editor.state.doc.length, insert: formatted },
+    selection: { anchor: Math.min(cursor, formatted.length) },
+  });
+}
+
 function syncActiveTable() {
   const source = querySource(queryEditor.currentQuery().text);
   if (!source || source === activeTable || !availableTables.has(source)) return;
@@ -2120,6 +2134,12 @@ document.addEventListener('keydown', event => {
 
   if (event.defaultPrevented) return;
 
+  if (event.key === '?' && !inEditor && !inTextField && !document.querySelector('dialog[open]')) {
+    event.preventDefault();
+    $<HTMLDialogElement>('#shortcuts-dialog').showModal();
+    return;
+  }
+
   const isRunShortcut = event.key === 'Enter' && !event.altKey
     && ((event.shiftKey && !event.ctrlKey && !event.metaKey) || ((event.ctrlKey || event.metaKey) && !event.shiftKey));
   if (!isRunShortcut || document.querySelector('dialog[open]')) return;
@@ -2287,6 +2307,13 @@ $('#empty-results-action').addEventListener('click', event => {
   void runQuery();
 });
 $('#save-query').addEventListener('click', saveCurrentQuery);
+$('#format-query').addEventListener('click', () => {
+  formatEditorQueries();
+  editor.focus();
+});
+const shortcutsDialog = $<HTMLDialogElement>('#shortcuts-dialog');
+$('#shortcuts-button').addEventListener('click', () => shortcutsDialog.showModal());
+shortcutsDialog.querySelector('.dialog-close')?.addEventListener('click', () => shortcutsDialog.close());
 $('#share-query').addEventListener('click', shareCurrentQuery);
 const vimToggle = $<HTMLButtonElement>('#vim-toggle');
 vimToggle.addEventListener('click', () => void queryEditor.toggleVim(vimToggle));
