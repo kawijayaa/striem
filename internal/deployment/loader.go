@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -100,6 +101,9 @@ func Load(ctx context.Context, store *database.Store, manifestPath string) (load
 		if strings.TrimSpace(configured.Table) == "" {
 			return nil, fmt.Errorf("dataset %q has no table", configured.Name)
 		}
+		if !ingest.ValidTableName(configured.Table) {
+			return nil, fmt.Errorf("dataset %q table %q must be a KQL identifier other than Events, which names every dataset together", configured.Name, configured.Table)
+		}
 		tableKey := strings.ToLower(configured.Table)
 		if spelling, exists := seenTables[tableKey]; exists && spelling != configured.Table {
 			return nil, fmt.Errorf("table %q uses inconsistent casing; use %q", configured.Table, spelling)
@@ -141,7 +145,7 @@ func Load(ctx context.Context, store *database.Store, manifestPath string) (load
 		if os.SameFile(info, manifestInfo) {
 			return nil, fmt.Errorf("dataset %q path is the deployment manifest", configured.Name)
 		}
-		signature, err := datasetSignature(configured, path, info)
+		signature, err := datasetSignature(configured, root, relativePath, info)
 		if err != nil {
 			return nil, fmt.Errorf("sign dataset %q: %w", configured.Name, err)
 		}
@@ -177,7 +181,10 @@ func Load(ctx context.Context, store *database.Store, manifestPath string) (load
 		}
 		derivedDropped = true
 		defer func() {
-			if !derivedDropped {
+			// When shutdown interrupted ingestion, the next start rebuilds
+			// indexes: opening the database creates the ordinary ones and
+			// Load synchronizes the full-text index.
+			if !derivedDropped || ctx.Err() != nil {
 				return
 			}
 			restoreErr := store.CreateEventIndexes(context.Background())
@@ -260,6 +267,16 @@ func ReadChallengeName(manifestPath string) (string, error) {
 		return "", err
 	}
 	return manifest.ChallengeName, nil
+}
+
+// HasQuestions reports whether the manifest configures challenge questions,
+// without waiting for dataset ingestion.
+func HasQuestions(manifestPath string) (bool, error) {
+	manifest, err := readManifest(manifestPath)
+	if err != nil {
+		return false, err
+	}
+	return len(manifest.Questions) > 0, nil
 }
 
 func readManifest(manifestPath string) (Manifest, error) {
@@ -370,16 +387,31 @@ func validateChallenge(manifest Manifest) (database.ChallengeDefinition, error) 
 	return challenge, nil
 }
 
-const schemaVersion = 4
+// schemaVersion changes when ingestion changes what it stores; version 5
+// added content hashes to signatures.
+const schemaVersion = 5
 
-func datasetSignature(configured Dataset, path string, info os.FileInfo) (string, error) {
+// datasetSignature identifies a dataset's configuration and content. The
+// content hash catches edits that keep a file's size and modification time,
+// such as images built with reproducible timestamps, so changed evidence is
+// never served stale.
+func datasetSignature(configured Dataset, root *os.Root, path string, info os.FileInfo) (string, error) {
+	input, err := root.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer input.Close()
+	content := sha256.New()
+	if _, err := io.Copy(content, input); err != nil {
+		return "", fmt.Errorf("hash content: %w", err)
+	}
 	payload := struct {
 		SchemaVersion int     `json:"schemaVersion"`
 		Dataset       Dataset `json:"dataset"`
 		Path          string  `json:"path"`
 		Size          int64   `json:"size"`
-		Modified      int64   `json:"modified"`
-	}{schemaVersion, configured, path, info.Size(), info.ModTime().UnixNano()}
+		Content       string  `json:"content"`
+	}{schemaVersion, configured, path, info.Size(), fmt.Sprintf("%x", content.Sum(nil))}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return "", err

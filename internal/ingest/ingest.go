@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -408,8 +409,15 @@ INSERT OR IGNORE INTO dataset_fields(dataset_id, path, type) VALUES (?, ?, ?)`)
 	}}, nil
 }
 
+// ValidTableName reports whether value can name a dataset's table.
+func ValidTableName(value string) bool {
+	return validTableName(value)
+}
+
 func validTableName(value string) bool {
-	if value == "" || value == "Events" || !isIdentifier(value) {
+	// Table names resolve case-insensitively, so "events" would be hidden
+	// behind the Events union of every table.
+	if value == "" || strings.EqualFold(value, "Events") || !isIdentifier(value) {
 		return false
 	}
 	return true
@@ -894,6 +902,35 @@ func (r *boundedReader) Read(buffer []byte) (int, error) {
 	return 0, err
 }
 
+// ConfiguredMaxInputBytes validates STRIEM_MAX_INPUT_BYTES, so startup can
+// report a bad value even when no dataset needs importing.
+func ConfiguredMaxInputBytes() (int64, error) {
+	return configuredMaxInputBytes()
+}
+
+// temporaryDirectory holds EVTX inputs while they are parsed; empty means
+// the system default.
+var temporaryDirectory string
+
+// evtxTemporaryPattern names those files, so leftovers can be removed.
+const evtxTemporaryPattern = ".striem-evtx-*"
+
+// SetTemporaryDirectory keeps buffered EVTX inputs in dir, normally the data
+// directory, and removes buffers left there by a process that was killed.
+func SetTemporaryDirectory(dir string) error {
+	temporaryDirectory = dir
+	leftovers, err := filepath.Glob(filepath.Join(dir, evtxTemporaryPattern))
+	if err != nil {
+		return err
+	}
+	for _, leftover := range leftovers {
+		if err := os.Remove(leftover); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func configuredMaxInputBytes() (int64, error) {
 	value := strings.TrimSpace(os.Getenv("STRIEM_MAX_INPUT_BYTES"))
 	if value == "" {
@@ -998,7 +1035,7 @@ func evtxReadSeeker(input io.Reader, maxInputBytes int64) (io.ReadSeeker, func()
 		return &boundedReadSeeker{reader: seeker, limit: size}, func() {}, nil
 	}
 
-	temporary, err := os.CreateTemp(strings.TrimSpace(os.Getenv("STRIEM_DATA_DIR")), ".striem-evtx-*")
+	temporary, err := os.CreateTemp(temporaryDirectory, evtxTemporaryPattern)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("create EVTX temporary file: %w", err)
 	}

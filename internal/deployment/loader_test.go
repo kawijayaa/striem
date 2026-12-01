@@ -117,6 +117,73 @@ func TestLoadReimportsChangedDataset(t *testing.T) {
 	}
 }
 
+// An edit that keeps the file's size and modification time, as images with
+// reproducible timestamps produce, is still detected and re-imported.
+func TestLoadReimportsSameSizeEditWithSameModificationTime(t *testing.T) {
+	directory := t.TempDir()
+	eventsPath := filepath.Join(directory, "events.ndjson")
+	manifestPath := filepath.Join(directory, "datasets.yaml")
+	stamp := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	write := func(host string) {
+		t.Helper()
+		if err := os.WriteFile(eventsPath, []byte(`{"ts":"2024-01-01T00:00:00Z","host":"`+host+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(eventsPath, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pc-1")
+	if err := os.WriteFile(manifestPath, []byte("datasets:\n  - name: challenge\n    table: Challenge\n    path: events.ndjson\n    source: fixture\n    timestampPath: ts\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := database.Open(filepath.Join(directory, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	first, err := Load(t.Context(), store, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("pc-2")
+	second, err := Load(t.Context(), store, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first[0].Signature == second[0].Signature {
+		t.Fatal("same-size edit with the same modification time was not detected")
+	}
+	var host string
+	if err := store.DB().QueryRow(`SELECT json_extract(raw_data, '$.host') FROM events`).Scan(&host); err != nil || host != "pc-2" {
+		t.Fatalf("host = %q, %v; want the edited value", host, err)
+	}
+}
+
+// A table named "events" in any casing would be hidden behind the Events
+// union, so it is refused before anything is imported.
+func TestLoadRejectsTablesNamedEvents(t *testing.T) {
+	for _, table := range []string{"Events", "events", "EVENTS"} {
+		directory := t.TempDir()
+		if err := os.WriteFile(filepath.Join(directory, "events.ndjson"), []byte(`{"ts":"2024-01-01T00:00:00Z"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		manifestPath := filepath.Join(directory, "datasets.yaml")
+		if err := os.WriteFile(manifestPath, []byte("datasets:\n  - name: challenge\n    table: "+table+"\n    path: events.ndjson\n    source: fixture\n    timestampPath: ts\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		store, err := database.Open(filepath.Join(directory, "test.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Load(t.Context(), store, manifestPath)
+		store.Close()
+		if err == nil || !strings.Contains(err.Error(), "other than Events") {
+			t.Errorf("table %q: err = %v", table, err)
+		}
+	}
+}
+
 func TestLoadDetectsCSVAndGzip(t *testing.T) {
 	for _, compressed := range []bool{false, true} {
 		name := "csv"
@@ -320,6 +387,13 @@ func TestValidateChallengeAllowsNormalWorkspaceWithoutQuestions(t *testing.T) {
 	}
 	if challenge.Flag != "" || len(challenge.Questions) != 0 {
 		t.Fatalf("challenge = %#v, want an empty optional challenge", challenge)
+	}
+}
+
+// A flag without questions could never be revealed, so it is refused.
+func TestValidateChallengeRejectsFlagWithoutQuestions(t *testing.T) {
+	if _, err := validateChallenge(Manifest{Flag: "flag{x}"}); err == nil {
+		t.Fatal("a flag without questions was accepted")
 	}
 }
 

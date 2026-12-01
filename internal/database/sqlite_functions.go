@@ -32,6 +32,8 @@ func init() {
 			"PRAGMA cache_size = -131072",
 			"PRAGMA temp_store = MEMORY",
 			"PRAGMA mmap_size = 268435456",
+			// Keep the write-ahead log from staying at its ingestion peak.
+			"PRAGMA journal_size_limit = 67108864",
 		} {
 			if _, err := connection.Exec(pragma, nil); err != nil {
 				return fmt.Errorf("configure SQLite connection: %w", err)

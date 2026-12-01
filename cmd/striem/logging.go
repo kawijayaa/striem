@@ -18,8 +18,20 @@ type consoleHandler struct {
 	groups []string
 }
 
-func newConsoleLogger(output io.Writer) *slog.Logger {
-	return slog.New(newConsoleHandler(output, slog.LevelInfo))
+func newConsoleLogger(output io.Writer, level slog.Leveler) *slog.Logger {
+	return slog.New(newConsoleHandler(output, level))
+}
+
+// parseLogLevel reads STRIEM_LOG_LEVEL: debug, info, warn or error.
+func parseLogLevel(value string) (slog.Level, error) {
+	if strings.TrimSpace(value) == "" {
+		return slog.LevelInfo, nil
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(strings.TrimSpace(value))); err != nil {
+		return slog.LevelInfo, fmt.Errorf("STRIEM_LOG_LEVEL must be debug, info, warn or error, got %q", value)
+	}
+	return level, nil
 }
 
 func newConsoleHandler(output io.Writer, level slog.Leveler) *consoleHandler {
@@ -32,7 +44,7 @@ func (h *consoleHandler) Enabled(_ context.Context, level slog.Level) bool {
 
 func (h *consoleHandler) Handle(_ context.Context, record slog.Record) error {
 	var line strings.Builder
-	fmt.Fprintf(&line, "%s %-5s %s", record.Time.Format("15:04:05"), record.Level.String(), record.Message)
+	fmt.Fprintf(&line, "%s %-5s %s", record.Time.Format("2006-01-02 15:04:05"), record.Level.String(), record.Message)
 	line.WriteString(h.attrs)
 	record.Attrs(func(attr slog.Attr) bool {
 		h.appendAttr(&line, attr, h.groups)

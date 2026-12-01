@@ -20,7 +20,7 @@ func TestConsoleHandlerFormatsReadableMessages(t *testing.T) {
 	}
 
 	got := output.String()
-	want := "23:37:36 ERROR Could not load deployment  datasets=3\n" +
+	want := "2026-08-07 23:37:36 ERROR Could not load deployment  datasets=3\n" +
 		"    error: invalid manifest\n" +
 		"           line 29: field not found\n"
 	if got != want {
@@ -48,7 +48,7 @@ func TestConsoleHandlerPreservesAttributeGroupScope(t *testing.T) {
 
 func TestConsoleHandlerLevelsAndAttributeValues(t *testing.T) {
 	var output bytes.Buffer
-	logger := newConsoleLogger(&output)
+	logger := newConsoleLogger(&output, slog.LevelInfo)
 	logger.Debug("hidden")
 	logger.Info("visible", "message", "quoted value", "elapsed", 2*time.Second, "at", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), slog.Group("details", "count", 3), slog.Group("", "inline", true), slog.Attr{})
 	got := output.String()
@@ -59,5 +59,16 @@ func TestConsoleHandlerLevelsAndAttributeValues(t *testing.T) {
 	}
 	if strings.Contains(got, "hidden") {
 		t.Fatalf("debug message escaped level filter: %s", got)
+	}
+}
+
+func TestParseLogLevel(t *testing.T) {
+	for value, want := range map[string]slog.Level{"": slog.LevelInfo, "debug": slog.LevelDebug, "WARN": slog.LevelWarn, " error ": slog.LevelError} {
+		if got, err := parseLogLevel(value); err != nil || got != want {
+			t.Errorf("parseLogLevel(%q) = %v, %v; want %v", value, got, err, want)
+		}
+	}
+	if _, err := parseLogLevel("verbose"); err == nil {
+		t.Error("an unknown level was accepted")
 	}
 }
