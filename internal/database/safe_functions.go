@@ -20,7 +20,7 @@ var errorType = reflect.TypeOf((*error)(nil)).Elem()
 // recovered converts a panic into an error naming the function.
 func recovered(name string, err *error) {
 	if value := recover(); value != nil && err != nil {
-		*err = fmt.Errorf("%s failed: %v", name, value)
+		*err = fmt.Errorf("%s failed on an unexpected value", name)
 	}
 }
 
@@ -108,7 +108,7 @@ func recoverFunction(name string, function any) any {
 					results[i] = reflect.Zero(kind.Out(i))
 				}
 				if last := kind.NumOut() - 1; last >= 0 && kind.Out(last) == errorType {
-					results[last] = reflect.ValueOf(fmt.Errorf("%s failed: %v", name, recovered))
+					results[last] = reflect.ValueOf(fmt.Errorf("%s failed on an unexpected value", name))
 				}
 			}
 		}()

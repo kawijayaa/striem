@@ -271,7 +271,8 @@ func percentileList(value any) ([]float64, bool) {
 	return list, true
 }
 
-func (a *percentileAggregate) Step(value any, kind string, weightValue any, percentilesValue any) error {
+func (a *percentileAggregate) Step(value any, kind string, weightValue any, percentilesValue any) (failure error) {
+	defer recovered("percentile", &failure)
 	if a.percentiles == nil && a.mode != "digest" {
 		list, ok := percentileList(percentilesValue)
 		if !ok {
@@ -300,7 +301,8 @@ func (a *percentileAggregate) Step(value any, kind string, weightValue any, perc
 	return a.digest.add(number, weight)
 }
 
-func (a *percentileAggregate) Done() (any, error) {
+func (a *percentileAggregate) Done() (result any, failure error) {
+	defer recovered("percentile", &failure)
 	switch a.mode {
 	case "digest":
 		return a.digest.encode()
@@ -329,7 +331,8 @@ func (a *percentileAggregate) Done() (any, error) {
 // tdigestMerge merges sketches (the tdigest_merge aggregate).
 type tdigestMerge struct{ digest digest }
 
-func (a *tdigestMerge) Step(value any) error {
+func (a *tdigestMerge) Step(value any) (failure error) {
+	defer recovered("tdigest_merge", &failure)
 	other, ok := decodeDigest(value)
 	if !ok {
 		return nil
@@ -337,7 +340,10 @@ func (a *tdigestMerge) Step(value any) error {
 	return a.digest.merge(other)
 }
 
-func (a *tdigestMerge) Done() (any, error) { return a.digest.encode() }
+func (a *tdigestMerge) Done() (result any, failure error) {
+	defer recovered("tdigest_merge", &failure)
+	return a.digest.encode()
+}
 
 func kqlMergeTDigest(values ...any) (any, error) {
 	merged := &digest{}
@@ -587,7 +593,8 @@ type hllAggregate struct {
 	sketch *hllSketch
 }
 
-func (a *hllAggregate) Step(value any, accuracyValue any) error {
+func (a *hllAggregate) Step(value any, accuracyValue any) (failure error) {
+	defer recovered("hll", &failure)
 	if a.merge {
 		other, ok := decodeHLL(value)
 		if !ok {
@@ -615,7 +622,8 @@ func (a *hllAggregate) Step(value any, accuracyValue any) error {
 	return nil
 }
 
-func (a *hllAggregate) Done() (any, error) {
+func (a *hllAggregate) Done() (result any, failure error) {
+	defer recovered("hll", &failure)
 	if a.sketch == nil {
 		return nil, nil
 	}

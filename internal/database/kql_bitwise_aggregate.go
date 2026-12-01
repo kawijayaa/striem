@@ -13,7 +13,8 @@ type bitwiseAggregate struct {
 	seen      bool
 }
 
-func (a *bitwiseAggregate) Step(value any) error {
+func (a *bitwiseAggregate) Step(value any) (failure error) {
+	defer recovered("binary_all", &failure)
 	if value == nil {
 		return nil
 	}
@@ -41,11 +42,11 @@ func (a *bitwiseAggregate) Step(value any) error {
 	}
 	return nil
 }
-func (a *bitwiseAggregate) Done() any {
+func (a *bitwiseAggregate) Done() (result any, failure error) {
 	if !a.seen {
-		return nil
+		return nil, nil
 	}
-	return a.value
+	return a.value, nil
 }
 
 func kqlToHex(value any, kind string, widthValue any) any {

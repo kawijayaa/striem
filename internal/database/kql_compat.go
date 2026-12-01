@@ -71,45 +71,7 @@ func registerKQLCompatibility(c *sqlite3.SQLiteConn) error {
 			return err
 		}
 	}
-	for _, config := range []struct {
-		name             string
-		population, root bool
-	}{
-		{"kql_variance", false, false}, {"kql_variancep", true, false}, {"kql_stdev", false, true}, {"kql_stdevp", true, true},
-	} {
-		config := config
-		if err := c.RegisterAggregator(config.name, func() *statistic { return &statistic{population: config.population, root: config.root} }, true); err != nil {
-			return err
-		}
-	}
-	for name, mode := range map[string]string{"kql_tdigest": "digest", "kql_percentile": "single", "kql_percentiles_array": "array"} {
-		mode := mode
-		if err := c.RegisterAggregator(name, func() *percentileAggregate { return &percentileAggregate{mode: mode} }, true); err != nil {
-			return err
-		}
-	}
-	if err := c.RegisterAggregator("kql_reduce", func() *reduceAggregate { return &reduceAggregate{} }, true); err != nil {
-		return err
-	}
-	if err := c.RegisterAggregator("kql_reduce_source", func() *reduceAggregate { return &reduceAggregate{source: true} }, true); err != nil {
-		return err
-	}
-	if err := c.RegisterAggregator("kql_buildschema", func() *buildSchemaAggregate { return &buildSchemaAggregate{} }, true); err != nil {
-		return err
-	}
-	if err := c.RegisterAggregator("kql_tdigest_merge", func() *tdigestMerge { return &tdigestMerge{} }, true); err != nil {
-		return err
-	}
-	for name, merge := range map[string]bool{"kql_hll": false, "kql_hll_merge": true} {
-		merge := merge
-		if err := c.RegisterAggregator(name, func() *hllAggregate { return &hllAggregate{merge: merge} }, true); err != nil {
-			return err
-		}
-	}
-	if err := c.RegisterAggregator("kql_make_bag", func() *bagAggregate { return &bagAggregate{} }, true); err != nil {
-		return err
-	}
-	return c.RegisterAggregator("kql_count_distinct", func() *distinctCount { return &distinctCount{seen: make(map[string]struct{})} }, true)
+	return nil
 }
 
 func number(value any) (float64, bool) {
@@ -224,7 +186,8 @@ type distinctCount struct {
 	bytes int
 }
 
-func (a *distinctCount) Step(value any) error {
+func (a *distinctCount) Step(value any) (failure error) {
+	defer recovered("dcount", &failure)
 	if value == nil {
 		return nil
 	}
@@ -249,4 +212,6 @@ func (a *distinctCount) Step(value any) error {
 	a.bytes += len(key)
 	return nil
 }
-func (a *distinctCount) Done() int64 { return int64(len(a.seen)) }
+func (a *distinctCount) Done() (result int64, failure error) {
+	return int64(len(a.seen)), nil
+}

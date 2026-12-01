@@ -31,7 +31,8 @@ func shiftedNumber(value, origin any) (float64, bool) {
 	return v - base, ok
 }
 
-func (s *statistic) Step(value any) error {
+func (s *statistic) Step(value any) (failure error) {
+	defer recovered("variance", &failure)
 	if v, ok := value.(float64); ok && (math.IsNaN(v) || math.IsInf(v, 0)) {
 		return fmt.Errorf("statistical aggregate requires finite values")
 	}
@@ -52,7 +53,7 @@ func (s *statistic) Step(value any) error {
 	return nil
 }
 
-func (s *statistic) Done() any {
+func (s *statistic) Done() (result any, failure error) {
 	denominator := s.count
 	if !s.population {
 		denominator--
@@ -60,13 +61,13 @@ func (s *statistic) Done() any {
 	// Kusto returns 0, not null, without enough values: summarize over an
 	// empty input reports stdev(x) and variance(x) as 0.
 	if denominator <= 0 {
-		return 0.0
+		return 0.0, nil
 	}
 	value := s.m2 / float64(denominator)
 	if s.root {
 		value = math.Sqrt(value)
 	}
-	return value
+	return value, nil
 }
 
 // kqlDivide divides reals as Kusto does: a nonzero value over zero is ±∞.

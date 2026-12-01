@@ -190,7 +190,8 @@ type buildSchemaAggregate struct {
 	budget int
 }
 
-func (a *buildSchemaAggregate) Step(value any) error {
+func (a *buildSchemaAggregate) Step(value any) (failure error) {
+	defer recovered("buildschema", &failure)
 	if a.root == nil {
 		a.root, a.budget = newSchemaNode(), maxSchemaNodes
 	}
@@ -213,7 +214,8 @@ func (a *buildSchemaAggregate) Step(value any) error {
 	return a.root.add(decoded, &a.budget)
 }
 
-func (a *buildSchemaAggregate) Done() (any, error) {
+func (a *buildSchemaAggregate) Done() (result any, failure error) {
+	defer recovered("buildschema", &failure)
 	if a.root == nil || len(a.root.order) == 0 {
 		return nil, nil
 	}

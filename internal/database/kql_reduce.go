@@ -36,7 +36,8 @@ type reduceAggregate struct {
 	source bool
 }
 
-func (a *reduceAggregate) Step(value any, thresholdValue any, separatorsValue any) error {
+func (a *reduceAggregate) Step(value any, thresholdValue any, separatorsValue any) (failure error) {
+	defer recovered("reduce", &failure)
 	if !a.configured {
 		a.configured, a.counts, a.threshold = true, map[string]int64{}, 0.1
 		if threshold, ok := number(thresholdValue); ok {
@@ -104,7 +105,8 @@ func (a *reduceAggregate) split(text string) ([]string, []string) {
 	return terms, separators
 }
 
-func (a *reduceAggregate) Done() (any, error) {
+func (a *reduceAggregate) Done() (result any, failure error) {
+	defer recovered("reduce", &failure)
 	if len(a.order) == 0 {
 		return "[]", nil
 	}

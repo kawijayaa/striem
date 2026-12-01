@@ -217,29 +217,10 @@ func init() {
 				return err
 			}
 		}
-		for _, operation := range []string{"and", "or", "xor"} {
-			operation := operation
-			if err := connection.RegisterAggregator("kql_binary_all_"+operation, func() *bitwiseAggregate { return &bitwiseAggregate{operation: operation} }, true); err != nil {
+		for name, constructor := range aggregateConstructors() {
+			if err := registerAggregate(connection, name, constructor); err != nil {
 				return err
 			}
-		}
-
-		if err := connection.RegisterAggregator("kql_make_list", func() *kqlCollection { return &kqlCollection{} }, true); err != nil {
-			return err
-		}
-		if err := connection.RegisterAggregator("kql_make_set", func() *kqlCollection { return &kqlCollection{distinct: true, seen: make(map[string]struct{})} }, true); err != nil {
-			return err
-		}
-		for name, config := range map[string][2]bool{"kql_collect_list": {false, false}, "kql_collect_set": {true, false}, "kql_collect_list_nulls": {false, true}} {
-			config := config
-			if err := connection.RegisterAggregator(name, func() *collectAggregate { return &collectAggregate{distinct: config[0], nulls: config[1]} }, true); err != nil {
-				return err
-			}
-		}
-		if err := connection.RegisterAggregator("kql_make_set_value", func() *kqlValueCollection {
-			return &kqlValueCollection{collection: kqlCollection{distinct: true, seen: make(map[string]struct{})}}
-		}, true); err != nil {
-			return err
 		}
 		return restrictQueryConnection(connection)
 	}})
@@ -302,7 +283,8 @@ type kqlValueCollection struct {
 	collection kqlCollection
 }
 
-func (collection *kqlValueCollection) Step(value any) error {
+func (collection *kqlValueCollection) Step(value any) (failure error) {
+	defer recovered("make_set", &failure)
 	dynamic := int64(0)
 	if text, ok := value.(string); ok {
 		trimmed := strings.TrimSpace(text)
@@ -313,11 +295,13 @@ func (collection *kqlValueCollection) Step(value any) error {
 	return collection.collection.Step(value, dynamic)
 }
 
-func (collection *kqlValueCollection) Done() (string, error) {
+func (collection *kqlValueCollection) Done() (result string, failure error) {
+	defer recovered("make_set", &failure)
 	return collection.collection.Done()
 }
 
-func (collection *kqlCollection) Step(value any, dynamic int64) error {
+func (collection *kqlCollection) Step(value any, dynamic int64) (failure error) {
+	defer recovered("make_list", &failure)
 	if value == nil || len(collection.values) >= maxCollectionValues {
 		return nil
 	}
@@ -357,7 +341,8 @@ func (collection *kqlCollection) Step(value any, dynamic int64) error {
 	return nil
 }
 
-func (collection *kqlCollection) Done() (string, error) {
+func (collection *kqlCollection) Done() (result string, failure error) {
+	defer recovered("make_list", &failure)
 	if collection.values == nil {
 		// An empty group still produces an empty dynamic array.
 		return "[]", nil

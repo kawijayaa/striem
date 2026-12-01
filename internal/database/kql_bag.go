@@ -18,7 +18,8 @@ type bagAggregate struct {
 	bytes  int
 }
 
-func (bag *bagAggregate) Step(value any, maximum int64) error {
+func (bag *bagAggregate) Step(value any, maximum int64) (failure error) {
+	defer recovered("make_bag", &failure)
 	if maximum < 1 || maximum > maxBagProperties {
 		return fmt.Errorf("make_bag maxSize must be an integer from 1 to %d", maxBagProperties)
 	}
@@ -80,7 +81,8 @@ func (bag *bagAggregate) Step(value any, maximum int64) error {
 	return nil
 }
 
-func (bag *bagAggregate) Done() (string, error) {
+func (bag *bagAggregate) Done() (result string, failure error) {
+	defer recovered("make_bag", &failure)
 	if len(bag.values) == 0 {
 		return "{}", nil
 	}

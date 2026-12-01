@@ -76,7 +76,8 @@ func (a *collectAggregate) add(value any) error {
 	return nil
 }
 
-func (a *collectAggregate) Step(value any, kind string, limitValue any) error {
+func (a *collectAggregate) Step(value any, kind string, limitValue any) (failure error) {
+	defer recovered("make_list", &failure)
 	if a.limit == 0 {
 		a.limit = maxCollectSize
 		if limit, ok := limitValue.(int64); ok && limit > 0 && limit < maxCollectSize {
@@ -107,7 +108,8 @@ func (a *collectAggregate) Step(value any, kind string, limitValue any) error {
 	return a.add(element)
 }
 
-func (a *collectAggregate) Done() (string, error) {
+func (a *collectAggregate) Done() (result string, failure error) {
+	defer recovered("make_list", &failure)
 	if a.values == nil {
 		return "[]", nil
 	}

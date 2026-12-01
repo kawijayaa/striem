@@ -8,7 +8,7 @@ import (
 func TestBitwiseAggregateStateAndHex(t *testing.T) {
 	for _, op := range []string{"and", "or", "xor"} {
 		state := &bitwiseAggregate{operation: op}
-		if state.Done() != nil {
+		if bitwiseResult(state) != nil {
 			t.Fatal("empty result is not null")
 		}
 		for _, value := range []any{nil, []byte(nil)} {
@@ -16,13 +16,13 @@ func TestBitwiseAggregateStateAndHex(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if state.Done() != nil {
+		if bitwiseResult(state) != nil {
 			t.Fatal("null was not skipped")
 		}
 		if err := state.Step(int64(math.MinInt64)); err != nil {
 			t.Fatal(err)
 		}
-		if state.Done() != int64(math.MinInt64) {
+		if bitwiseResult(state) != int64(math.MinInt64) {
 			t.Fatal("first value changed")
 		}
 		if err := state.Step("1"); err == nil {
@@ -64,8 +64,8 @@ func FuzzBitwiseAggregatePartitioning(f *testing.F) {
 			first.Step(a)
 			second.Step(b)
 			second.Step(c)
-			first.Step(second.Done())
-			if total.Done() != first.Done() {
+			first.Step(bitwiseResult(second))
+			if bitwiseResult(total) != bitwiseResult(first) {
 				t.Fatal("partitioned aggregation disagrees")
 			}
 			reverse := &bitwiseAggregate{operation: operation}
@@ -73,9 +73,14 @@ func FuzzBitwiseAggregatePartitioning(f *testing.F) {
 			reverse.Step(nil)
 			reverse.Step(b)
 			reverse.Step(a)
-			if total.Done() != reverse.Done() {
+			if bitwiseResult(total) != bitwiseResult(reverse) {
 				t.Fatal("ordering or null altered aggregation")
 			}
 		}
 	})
+}
+
+func bitwiseResult(a *bitwiseAggregate) any {
+	result, _ := a.Done()
+	return result
 }
