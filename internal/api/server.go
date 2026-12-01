@@ -45,6 +45,8 @@ type Server struct {
 	clientIPHeader string
 	errorLogs      logLimiter
 	accessKeyHash  []byte
+	accessSession  string
+	secureCookies  bool
 }
 
 func New(store *database.Store, logger *slog.Logger) *Server {
@@ -56,7 +58,7 @@ func New(store *database.Store, logger *slog.Logger) *Server {
 	if err != nil {
 		panic(err)
 	}
-	return &Server{
+	server := &Server{
 		store:         store,
 		logger:        logger,
 		tableCatalog:  tableCatalog,
@@ -64,6 +66,8 @@ func New(store *database.Store, logger *slog.Logger) *Server {
 		challengeName: challengeName,
 		prepareQuery:  store.QueryDB().PrepareContext,
 	}
+	server.queryLimiter.setCapacity(store.QueryConnections())
+	return server
 }
 
 // SetChallengeName makes the deployment name available to the startup screen.
@@ -246,6 +250,11 @@ func (s *Server) readiness(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	ready, startupError, challengeName := s.ready, s.startupError, s.challengeName
 	s.mu.RUnlock()
+	if !hasAccess(r.Context()) {
+		// Readiness stays open to health checkers, but only visitors with
+		// the access key learn what the deployment is.
+		challengeName = ""
+	}
 	if startupError != "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "error", "error": startupError, "challengeName": challengeName})
 		return

@@ -82,8 +82,61 @@ func TestClientLimiterQueuesEachClient(t *testing.T) {
 		limiter.release("a")
 	}
 	limiter.release("b")
-	if len(limiter.clients) != 0 {
-		t.Errorf("idle clients remain tracked: %v", limiter.clients)
+	if len(limiter.clients) != 0 || limiter.running != 0 {
+		t.Errorf("idle clients remain tracked: %v, %d running", limiter.clients, limiter.running)
+	}
+}
+
+// When the shared connections are busy, a freed one goes to the client
+// running the fewest queries, then to the client served least recently, so
+// busy clients or many identities cannot starve another client.
+func TestClientLimiterSharesConnectionsFairly(t *testing.T) {
+	var limiter clientLimiter
+	limiter.setCapacity(2)
+	ctx := t.Context()
+	if !limiter.acquire(ctx, "a") || !limiter.acquire(ctx, "a") {
+		t.Fatal("first client was refused")
+	}
+	result := make(map[string]chan bool)
+	for _, client := range []string{"a", "b", "c"} {
+		result[client] = make(chan bool, 1)
+		go func() { result[client] <- limiter.acquire(ctx, client) }()
+		waitForWaiters(t, &limiter, len(result))
+	}
+	// "a" queued first but already runs two queries; "b" queued before "c".
+	limiter.release("a")
+	if !<-result["b"] {
+		t.Fatal("b did not get the freed connection")
+	}
+	limiter.release("a")
+	if !<-result["c"] {
+		t.Fatal("c did not get the freed connection")
+	}
+	limiter.release("b")
+	if !<-result["a"] {
+		t.Fatal("a did not get a connection once others were served")
+	}
+	limiter.release("c")
+	limiter.release("a")
+	if len(limiter.clients) != 0 || limiter.running != 0 || len(limiter.waiting) != 0 {
+		t.Errorf("state after release: %v, %d running, %d waiting", limiter.clients, limiter.running, len(limiter.waiting))
+	}
+}
+
+func waitForWaiters(t *testing.T, limiter *clientLimiter, want int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		limiter.mu.Lock()
+		waiting := len(limiter.waiting)
+		limiter.mu.Unlock()
+		if waiting == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d waiting, want %d", waiting, want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

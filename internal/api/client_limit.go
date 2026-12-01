@@ -10,70 +10,147 @@ import (
 	"time"
 )
 
-// maxClientQueries is how many queries one client may run at once, so a
-// client looping slow queries cannot hold every query connection and lock
-// everyone else out of the deployment. Further queries from the client wait
-// for one of its slots, since teammates often share one address, but at most
-// maxClientWaiting of them wait, each for at most maxClientWait.
+// maxClientQueries is how many queries one client may run at once. Further
+// queries from the client wait, since teammates often share one address,
+// but at most maxClientWaiting of them wait, each for at most maxClientWait.
+//
+// All clients share the query connections. When one frees, it goes to the
+// waiting client running the fewest queries, and among those to the client
+// served least recently, so a few busy clients, or one client posing as
+// many, cannot keep everyone else waiting.
 const (
 	maxClientQueries = 2
 	maxClientWaiting = 8
 	maxClientWait    = 5 * time.Second
 )
 
-type clientSlots struct {
-	running chan struct{}
-	users   int
+type clientState struct {
+	running int
+	// users counts running and waiting queries.
+	users      int
+	lastServed uint64
+}
+
+type queryWaiter struct {
+	client  string
+	granted chan struct{}
 }
 
 type clientLimiter struct {
-	mu      sync.Mutex
-	clients map[string]*clientSlots
+	mu sync.Mutex
+	// capacity is how many queries run at once across all clients; zero
+	// leaves only the per-client limit.
+	capacity int
+	running  int
+	served   uint64
+	clients  map[string]*clientState
+	waiting  []*queryWaiter
 }
 
-// acquire waits for one of the client's query slots. It reports false when
-// too many of the client's queries already wait, or no slot frees in time.
+// setCapacity sets how many queries may run at once across all clients.
+func (l *clientLimiter) setCapacity(capacity int) {
+	l.mu.Lock()
+	l.capacity = capacity
+	l.dispatch()
+	l.mu.Unlock()
+}
+
+// acquire waits for a query slot for client. It reports false when too
+// many of the client's queries already wait, or no slot frees in time.
 func (l *clientLimiter) acquire(ctx context.Context, client string) bool {
 	l.mu.Lock()
 	if l.clients == nil {
-		l.clients = make(map[string]*clientSlots)
+		l.clients = make(map[string]*clientState)
 	}
-	slots := l.clients[client]
-	if slots == nil {
-		slots = &clientSlots{running: make(chan struct{}, maxClientQueries)}
-		l.clients[client] = slots
+	state := l.clients[client]
+	if state == nil {
+		state = &clientState{}
+		l.clients[client] = state
 	}
-	if slots.users >= maxClientQueries+maxClientWaiting {
+	if state.users >= maxClientQueries+maxClientWaiting {
 		l.mu.Unlock()
 		return false
 	}
-	slots.users++
+	state.users++
+	waiter := &queryWaiter{client: client, granted: make(chan struct{})}
+	l.waiting = append(l.waiting, waiter)
+	l.dispatch()
 	l.mu.Unlock()
+
 	timer := time.NewTimer(maxClientWait)
 	defer timer.Stop()
 	select {
-	case slots.running <- struct{}{}:
+	case <-waiter.granted:
 		return true
 	case <-ctx.Done():
 	case <-timer.C:
 	}
-	l.leave(client, slots)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for index, queued := range l.waiting {
+		if queued == waiter {
+			l.waiting = append(l.waiting[:index], l.waiting[index+1:]...)
+			l.leave(client, state)
+			return false
+		}
+	}
+	// The slot was granted as the wait ended; give it back.
+	l.finish(client)
 	return false
 }
 
 func (l *clientLimiter) release(client string) {
 	l.mu.Lock()
-	slots := l.clients[client]
-	l.mu.Unlock()
-	<-slots.running
-	l.leave(client, slots)
+	defer l.mu.Unlock()
+	l.finish(client)
 }
 
-func (l *clientLimiter) leave(client string, slots *clientSlots) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if slots.users--; slots.users == 0 {
+// finish ends one of client's running queries. l.mu must be held.
+func (l *clientLimiter) finish(client string) {
+	state := l.clients[client]
+	state.running--
+	l.running--
+	l.leave(client, state)
+	l.dispatch()
+}
+
+// leave forgets an idle client. l.mu must be held.
+func (l *clientLimiter) leave(client string, state *clientState) {
+	if state.users--; state.users == 0 {
 		delete(l.clients, client)
+	}
+}
+
+// dispatch grants free slots to waiting queries, fairest first. l.mu must
+// be held.
+func (l *clientLimiter) dispatch() {
+	for l.capacity <= 0 || l.running < l.capacity {
+		best := -1
+		for index, waiter := range l.waiting {
+			state := l.clients[waiter.client]
+			if state.running >= maxClientQueries {
+				continue
+			}
+			if best < 0 {
+				best = index
+				continue
+			}
+			current := l.clients[l.waiting[best].client]
+			if state.running < current.running || (state.running == current.running && state.lastServed < current.lastServed) {
+				best = index
+			}
+		}
+		if best < 0 {
+			return
+		}
+		waiter := l.waiting[best]
+		l.waiting = append(l.waiting[:best], l.waiting[best+1:]...)
+		state := l.clients[waiter.client]
+		state.running++
+		l.running++
+		l.served++
+		state.lastServed = l.served
+		close(waiter.granted)
 	}
 }
 

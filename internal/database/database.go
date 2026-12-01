@@ -18,6 +18,7 @@ import (
 type Store struct {
 	db             *sql.DB
 	queryDB        *sql.DB
+	queryConns     int
 	challengeMu    sync.RWMutex
 	challenge      ChallengeDefinition
 	eventStorageMu sync.RWMutex
@@ -50,6 +51,11 @@ type FieldGroup struct {
 }
 
 func Open(path string) (*Store, error) {
+	// The read-only query pool appends connection options to the path, so
+	// a path with its own options could silently lose them.
+	if path != ":memory:" && strings.ContainsAny(path, "?#") {
+		return nil, fmt.Errorf("database path %q cannot contain '?' or '#'", path)
+	}
 	db, err := sql.Open(sqliteDriverName, path)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
@@ -61,7 +67,7 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(readerConnections)
 	db.SetMaxIdleConns(readerConnections)
 
-	store := &Store{db: db, queryDB: db}
+	store := &Store{db: db, queryDB: db, queryConns: readerConnections}
 	if err := store.LimitMemory(context.Background(), DefaultMemoryLimit); err != nil {
 		db.Close()
 		return nil, err
@@ -73,7 +79,7 @@ func Open(path string) (*Store, error) {
 	// User queries run on connections where SQLite rejects every write, so
 	// a compiler defect cannot change progress or events. An in-memory
 	// database is private to its connection and keeps the shared pool.
-	if path != ":memory:" && !strings.Contains(path, "?") {
+	if path != ":memory:" {
 		queryDB, err := sql.Open(sqliteDriverName, path+"?_query_only=true")
 		if err != nil {
 			db.Close()
@@ -547,6 +553,39 @@ func eventExpressionIndexSQL(name, path string) string {
 
 func (s *Store) DB() *sql.DB {
 	return s.db
+}
+
+// Compact returns disk space after ingestion: it truncates the write-ahead
+// log, and when replaced or removed datasets left more than a gigabyte or
+// half the file free, it rebuilds the database with VACUUM, which needs
+// that much free disk space while it runs. It reports the bytes reclaimed.
+func (s *Store) Compact(ctx context.Context) (int64, error) {
+	var pageSize, pages, freePages int64
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); err != nil {
+		return 0, fmt.Errorf("read page size: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err != nil {
+		return 0, fmt.Errorf("read page count: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freePages); err != nil {
+		return 0, fmt.Errorf("read free pages: %w", err)
+	}
+	reclaimed := int64(0)
+	if free := freePages * pageSize; free > 1<<30 || (pages > 0 && freePages*2 > pages && free > 64<<20) {
+		if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
+			return 0, fmt.Errorf("vacuum database: %w", err)
+		}
+		reclaimed = free
+	}
+	if _, err := s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return reclaimed, fmt.Errorf("truncate write-ahead log: %w", err)
+	}
+	return reclaimed, nil
+}
+
+// QueryConnections is how many user queries can run at once.
+func (s *Store) QueryConnections() int {
+	return s.queryConns
 }
 
 // QueryDB is the pool for user queries; its connections cannot write.

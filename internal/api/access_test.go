@@ -106,3 +106,80 @@ func TestAccessKeyValidation(t *testing.T) {
 		t.Errorf("empty key = %v, %v; want the check disabled", server.accessKeyHash, err)
 	}
 }
+
+// The cookie holds a session token rather than the key, cookies from before
+// session tokens still work and are replaced, and behind a trusted HTTPS
+// proxy the cookie is Secure with the __Host- prefix.
+func TestAccessCookieHoldsASessionToken(t *testing.T) {
+	apiServer := New(testStore(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := apiServer.SetAccessKey(testAccessKey); err != nil {
+		t.Fatal(err)
+	}
+	handler := apiServer.Handler()
+	link := httptest.NewRequest(http.MethodGet, "/?key="+testAccessKey, nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, link)
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Value == testAccessKey || strings.Contains(cookies[0].Value, testAccessKey) || cookies[0].Secure {
+		t.Fatalf("cookies over HTTP = %v", cookies)
+	}
+	name := cookies[0].Name
+
+	legacy := httptest.NewRequest(http.MethodGet, "/api/questions", nil)
+	legacy.AddCookie(&http.Cookie{Name: name, Value: testAccessKey})
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, legacy)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("legacy cookie = %d", recorder.Code)
+	}
+	if upgraded := recorder.Result().Cookies(); len(upgraded) != 1 || upgraded[0].Value != cookies[0].Value {
+		t.Fatalf("legacy cookie was not replaced: %v", upgraded)
+	}
+
+	apiServer.SetClientIPHeader("X-Real-IP")
+	proxied := httptest.NewRequest(http.MethodGet, "/?key="+testAccessKey, nil)
+	proxied.Header.Set("X-Forwarded-Proto", "https")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, proxied)
+	var secure *http.Cookie
+	for _, cookie := range recorder.Result().Cookies() {
+		if cookie.MaxAge > 0 {
+			secure = cookie
+		}
+	}
+	if secure == nil || !secure.Secure || secure.Name != "__Host-"+name || secure.Path != "/" || secure.Domain != "" {
+		t.Fatalf("cookie behind an HTTPS proxy = %v", recorder.Result().Cookies())
+	}
+	withSecure := httptest.NewRequest(http.MethodGet, "/api/questions", nil)
+	withSecure.AddCookie(&http.Cookie{Name: secure.Name, Value: secure.Value})
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, withSecure)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("__Host- cookie = %d", recorder.Code)
+	}
+}
+
+// Readiness answers health checkers without the key, but names the
+// deployment only to visitors who have it.
+func TestReadinessHidesTheChallengeNameWithoutAccess(t *testing.T) {
+	apiServer := New(testStore(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	apiServer.SetChallengeName("Northstar")
+	if err := apiServer.SetAccessKey(testAccessKey); err != nil {
+		t.Fatal(err)
+	}
+	handler := apiServer.Handler()
+	for _, test := range []struct {
+		bearer bool
+		want   bool
+	}{{false, false}, {true, true}} {
+		request := httptest.NewRequest(http.MethodGet, "/api/ready", nil)
+		if test.bearer {
+			request.Header.Set("Authorization", "Bearer "+testAccessKey)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "Northstar") != test.want {
+			t.Errorf("bearer=%v: %d %s", test.bearer, recorder.Code, recorder.Body)
+		}
+	}
+}

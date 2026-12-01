@@ -31,21 +31,27 @@ func restrictQueryConnection(connection *sqlite3.SQLiteConn) error {
 	return nil
 }
 
-// authorizeQuery denies what a user query never needs.
+// sqliteRecursive is SQLITE_RECURSIVE, which go-sqlite3 does not export.
+const sqliteRecursive = 33
+
+// authorizeQuery allows only what a read-only query needs: SELECT, reads
+// of event tables, function calls and recursive CTEs. Everything else, such
+// as ATTACH, PRAGMA, transactions or temporary tables, is denied, so the
+// connection stays read-only even if the compiler emitted unintended SQL.
 func authorizeQuery(action int, first, second, _ string) int {
 	switch action {
+	case sqlite3.SQLITE_SELECT, sqliteRecursive:
+		return sqlite3.SQLITE_OK
 	case sqlite3.SQLITE_READ:
-		if !queryReadableTable(first) {
-			return sqlite3.SQLITE_DENY
+		if queryReadableTable(first) {
+			return sqlite3.SQLITE_OK
 		}
-	case sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_PRAGMA:
-		return sqlite3.SQLITE_DENY
 	case sqlite3.SQLITE_FUNCTION:
-		if strings.EqualFold(second, "load_extension") {
-			return sqlite3.SQLITE_DENY
+		if !strings.EqualFold(second, "load_extension") {
+			return sqlite3.SQLITE_OK
 		}
 	}
-	return sqlite3.SQLITE_OK
+	return sqlite3.SQLITE_DENY
 }
 
 func queryReadableTable(table string) bool {
