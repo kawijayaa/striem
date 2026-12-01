@@ -1604,3 +1604,30 @@ test('a time range limits every table the query reads until it is cleared', asyn
   await expect(page.locator('#result-body')).toContainText('3');
   await expect(page.locator('#results-time-range')).toBeHidden();
 });
+
+test('summarized rows open their matching events and fields show their top values', async ({ page }) => {
+  await open(page, 'Telemetry | summarize Events=count(), Best=max(score) by host');
+  await run(page, 3);
+  await page.locator('#result-body tr', { hasText: 'alpha' }).locator('td.result-value-cell').first().click();
+  await expect(page.locator('#matching-events')).toBeVisible();
+  await page.locator('#matching-events').click();
+  await expect(page.locator('.cm-content')).toContainText('Telemetry| where host == "alpha"| take 100');
+  await expect(page.locator('.cm-content')).toContainText('summarize Events=count(), Best=max(score) by host');
+  await expect(page.locator('#query-stats')).toHaveText(/^1 row ·/);
+  await expect(page.locator('#result-head')).toContainText('RawData');
+  // Raw events have no matching-events action.
+  await page.locator('#result-body td.result-value-cell').first().click();
+  await expect(page.locator('#matching-events')).toBeHidden();
+
+  await open(page, 'Telemetry\n| take 10');
+  await page.getByRole('button', { name: 'Top values of host' }).click();
+  const values = page.getByRole('list', { name: 'Most common values of host in Telemetry' });
+  await expect(values.locator('li')).toHaveCount(3);
+  await expect(values).toContainText('alpha');
+  await values.getByRole('button', { name: /alpha/ }).click();
+  await expect(page.locator('.cm-content')).toContainText('| where host == "alpha"');
+  await page.getByRole('button', { name: 'Top values of details.action' }).click();
+  await expect(page.getByRole('list', { name: 'Most common values of details.action in Telemetry' })).toContainText('logout');
+  await page.getByRole('button', { name: 'Top values of details.action' }).click();
+  await expect(page.getByRole('list', { name: 'Most common values of details.action in Telemetry' })).toHaveCount(0);
+});

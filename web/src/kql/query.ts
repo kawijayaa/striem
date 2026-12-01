@@ -85,3 +85,24 @@ export function queryBlockAt(document: string, position: number): QueryBlock {
 export function queryBlockCount(document: string): number {
   return document.split(/\n[ \t]*\n/).filter(part => part.trim() !== '').length;
 }
+
+/** A KQL literal for a filter value. */
+export function filterLiteral(value: unknown): string {
+  return kqlLiteral(value);
+}
+
+/**
+ * matchingEventsQuery returns a query for the events behind a summarized
+ * row: the source table filtered to the row's group keys.
+ */
+export function matchingEventsQuery(source: string, keys: [string, unknown][]): string {
+  const conditions = keys.map(([column, value]) => value === null || value === undefined
+    ? `isnull(${column})` : `${column} == ${kqlLiteral(value)}`);
+  return `${source}\n| where ${conditions.join(' and ')}\n| take 100`;
+}
+
+/** topValuesQuery counts the most common values of a field in a table. */
+export function topValuesQuery(table: string, path: string, nested: boolean): string {
+  const value = nested ? `tostring(${path})` : path;
+  return `${table}\n| summarize Count=count() by Value=${value}\n| top 10 by Count desc`;
+}

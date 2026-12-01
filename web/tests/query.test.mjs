@@ -45,3 +45,11 @@ test('the query at the cursor is the blank-line-separated block around it', asyn
   assert.equal(queryBlockCount(document), 3);
   assert.equal(queryBlockCount('Events\n| take 1'), 1);
 });
+
+test('summarized rows lead back to their events, and field values can be counted', async () => {
+  const { matchingEventsQuery, topValuesQuery } = await import('../src/kql/query.ts');
+  assert.equal(matchingEventsQuery('Telemetry', [['host', 'alpha'], ['score', 3]]), 'Telemetry\n| where host == "alpha" and score == 3\n| take 100');
+  assert.equal(matchingEventsQuery('Telemetry', [['user', null]]), 'Telemetry\n| where isnull(user)\n| take 100');
+  assert.equal(topValuesQuery('Telemetry', 'host', false), 'Telemetry\n| summarize Count=count() by Value=host\n| top 10 by Count desc');
+  assert.equal(topValuesQuery('UAL', 'AuditData.ClientIP', true), 'UAL\n| summarize Count=count() by Value=tostring(AuditData.ClientIP)\n| top 10 by Count desc');
+});

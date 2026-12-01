@@ -27,7 +27,7 @@ import type { QueryTimeRange } from './features/time-range';
 import type { TimeZoneMode } from './features/time-format';
 import { parseFieldsResponse, parseSchemaResponse } from './features/schema';
 import { parseAnswerResponse, parseChallengeState, parseQueryResult } from './features/responses';
-import { addTimeRangeFilter, addValueFilter, querySource, replaceQuerySource } from './kql/query';
+import { addTimeRangeFilter, addValueFilter, matchingEventsQuery, querySource, replaceQuerySource, topValuesQuery } from './kql/query';
 import type { QueryBlock } from './kql/query';
 import {
   createBrowserStorage,
@@ -531,6 +531,39 @@ function selectResultValue(element: HTMLElement, column: string, value: unknown,
   $('#result-value-label').textContent = `${column}: ${shown}`;
   $('#result-value-label').setAttribute('title', `${column}: ${shown}`);
   setValueActionsEnabled(true);
+  $('#matching-events').classList.toggle('hidden', matchingEventKeys(row) === null);
+}
+
+// matchingEventKeys finds the group keys of a summarized row: its scalar
+// columns that are fields of the query's source table. Raw events (with
+// RawData) and rows without such columns have none. TimeGenerated is left
+// out, since summarized times are usually bins.
+function matchingEventKeys(row: EventRow): { source: string; keys: [string, unknown][] } | null {
+  if (!lastResult || lastResultQuery === null || lastResult.columns.includes('RawData')) return null;
+  const source = querySource(lastResultQuery);
+  if (!source || !availableTables.has(source)) return null;
+  const known = new Set([...commonFields, ...fieldGroups.filter(group => source === 'Events' || group.table === source).flatMap(group => group.fields)]
+    .filter(field => field.type !== 'dynamic').map(field => field.path));
+  const keys = lastResult.columns.filter(column => column !== 'TimeGenerated' && known.has(column)
+    && (row[column] === null || typeof row[column] !== 'object'))
+    .map(column => [column, row[column]] as [string, unknown]);
+  return keys.length && keys.length < lastResult.columns.length ? { source, keys } : null;
+}
+
+// showMatchingEvents adds a query for the selected summarized row's events
+// below the current queries and runs it, keeping the summary.
+function showMatchingEvents(): void {
+  const target = selectedResultValue && matchingEventKeys(selectedResultValue.row);
+  if (!target) return;
+  const query = matchingEventsQuery(target.source, target.keys);
+  const document = editor.state.doc.toString().replace(/\s+$/, '');
+  const from = document.length + 2;
+  editor.dispatch({
+    changes: { from: 0, to: editor.state.doc.length, insert: `${document}\n\n${query}` },
+    selection: { anchor: from + query.length },
+  });
+  mobileWorkspace.show('query');
+  void runQuery();
 }
 
 // The value toolbar stays in place while results are shown, so selecting a
@@ -543,6 +576,7 @@ function setValueActionsEnabled(enabled: boolean): void {
 
 function clearSelectedResultValue(): void {
   selectedResultValue = null;
+  $('#matching-events').classList.add('hidden');
   $('#result-value-label').textContent = 'Select a value to filter, exclude or copy it';
   $('#result-value-label').removeAttribute('title');
   setValueActionsEnabled(false);
@@ -876,10 +910,12 @@ function addTimelineFilter(start: Date, end: Date): void {
   });
 }
 
-function pivotOnValue(column: string, value: unknown, negate: boolean): void {
+// pivotOnValue adds a filter to the query that produced the results, or,
+// for filters chosen outside the results, to the query at the cursor.
+function pivotOnValue(column: string, value: unknown, negate: boolean, target: 'results' | 'cursor' = 'results'): void {
   const previous = editor.state.doc.toString();
   if (window.matchMedia('(max-width: 900px)').matches) mobileWorkspace.show('query');
-  const block = resultQueryBlock();
+  const block = target === 'results' ? resultQueryBlock() : queryEditor.currentQuery();
   replaceQueryText(block, addValueFilter(block.text, column, value, negate));
   const filtered = editor.state.doc.toString();
   showToast(`${negate ? 'Excluded' : 'Included'} ${column}: ${String(value).slice(0, 40)}`, {
@@ -1582,6 +1618,8 @@ function renderFields(filter = ''): void {
     heading.textContent = group.table;
     list.append(heading);
     group.fields.forEach(field => {
+      const item = document.createElement('div');
+      item.className = 'field-item';
       const button = document.createElement('button');
       button.className = ui.fieldRow;
       button.title = `Insert ${field.path}`;
@@ -1593,9 +1631,75 @@ function renderFields(filter = ''): void {
       type.textContent = field.type;
       button.append(path, type);
       button.addEventListener('click', () => insertField(field.path));
-      list.append(button);
+      item.append(button);
+      if (field.type !== 'dynamic' && field.path !== 'TimeGenerated') {
+        const top = document.createElement('button');
+        top.className = 'field-top-values';
+        top.type = 'button';
+        top.textContent = 'Top';
+        top.setAttribute('aria-label', `Top values of ${field.path}`);
+        top.setAttribute('aria-expanded', 'false');
+        top.title = `Count the most common values of ${field.path}`;
+        top.addEventListener('click', () => void toggleTopValues(item, top, group.table === 'Common' ? activeTable : group.table, field.path));
+        item.append(top);
+      }
+      list.append(item);
     });
   });
+}
+
+// toggleTopValues shows a field's ten most common values under it; each
+// value adds a filter to the query at the cursor.
+async function toggleTopValues(item: HTMLElement, button: HTMLButtonElement, table: string, path: string): Promise<void> {
+  const existing = item.querySelector('.field-values');
+  if (existing) {
+    existing.remove();
+    button.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const panel = document.createElement('div');
+  panel.className = 'field-values';
+  panel.setAttribute('role', 'status');
+  panel.textContent = `Counting ${path} values…`;
+  item.append(panel);
+  button.setAttribute('aria-expanded', 'true');
+  const nested = path.includes('.');
+  try {
+    const raw = await request<unknown>('/api/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: topValuesQuery(table, path, nested), timeRange: timeRangeRequest(queryTimeRange) }),
+    });
+    const result = parseQueryResult(raw);
+    const list = document.createElement('ol');
+    list.className = 'field-value-list';
+    list.setAttribute('aria-label', `Most common values of ${path} in ${table}`);
+    result.rows.forEach(row => {
+      const entry = document.createElement('li');
+      const value = document.createElement('button');
+      value.type = 'button';
+      value.className = 'field-value';
+      const text = row.Value === null || row.Value === undefined || row.Value === '' ? '(empty)' : displayValue(row.Value);
+      value.title = `Filter the query to ${path} ${text}`;
+      const label = document.createElement('span');
+      label.textContent = text;
+      const count = document.createElement('span');
+      count.className = 'field-value-count';
+      count.textContent = resultValue(row.Count);
+      value.append(label, count);
+      value.addEventListener('click', () => {
+        const column = nested ? `tostring(${path})` : path;
+        pivotOnValue(column, row.Value, false, 'cursor');
+      });
+      entry.append(value);
+      list.append(entry);
+    });
+    panel.replaceChildren(result.rows.length ? list : document.createTextNode(`${path} has no values in ${table}.`));
+    panel.removeAttribute('role');
+  } catch (error) {
+    const queryError = asQueryError(error);
+    panel.textContent = `Could not count values: ${queryError.error || queryError.message || 'the query service did not respond'}`;
+  }
 }
 
 async function loadFields() {
@@ -1894,6 +1998,7 @@ timeZoneToggle.addEventListener('click', () => {
 });
 renderTimeZoneToggle();
 $('#copy-result-row').addEventListener('click', () => void copySelectedResultRow());
+$('#matching-events').addEventListener('click', showMatchingEvents);
 $('#empty-results-action').addEventListener('click', event => {
   const button = event.currentTarget as HTMLButtonElement;
   if (button.dataset.action === 'edit') {

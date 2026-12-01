@@ -297,7 +297,7 @@ Events
 | order by Failures desc
 ```
 
-The web interface lists every available data source and groups discovered JSON fields by table. Selecting a source updates the current query; selecting a field inserts its path into the editor. Keys that are not valid KQL identifiers use bracket access:
+The web interface lists every available data source and groups discovered JSON fields by table. Selecting a source updates the current query; selecting a field inserts its path into the editor, and its **Top** button counts the field's ten most common values in the active table (within any time range), each of which filters the query at the cursor. Selecting a value in a summarized result offers **Matching events**, which adds a query for the events behind that row (its group-by columns as filters) below the summary and runs it. Keys that are not valid KQL identifiers use bracket access:
 
 ```kusto
 Events
