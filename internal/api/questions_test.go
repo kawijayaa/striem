@@ -47,7 +47,7 @@ func TestInvestigationQuestionWorkflow(t *testing.T) {
 	}
 
 	incorrect := submitQuestion(t, server.URL, "source", "wrong")
-	if incorrect.StatusCode != http.StatusOK || incorrect.Body.Correct {
+	if incorrect.StatusCode != http.StatusOK || incorrect.Body.Correct || incorrect.Body.RetryAfterMs != 0 {
 		t.Fatalf("incorrect submission = %#v", incorrect)
 	}
 	first := submitQuestion(t, server.URL, "source", " 192.0.2.1 ")
@@ -95,6 +95,7 @@ type questionSubmissionResponse struct {
 	Body         struct {
 		Correct       bool                    `json:"correct"`
 		AlreadySolved bool                    `json:"alreadySolved"`
+		RetryAfterMs  int64                   `json:"retryAfterMs"`
 		State         database.ChallengeState `json:"state"`
 	}
 }
@@ -128,4 +129,30 @@ func submitQuestion(t *testing.T, baseURL, id, answer string) questionSubmission
 		t.Fatal(err)
 	}
 	return result
+}
+
+// A wrong answer reports the cooldown it starts, so the interface can show
+// the wait at once instead of after a refused second answer.
+func TestWrongAnswerReportsItsCooldown(t *testing.T) {
+	store, err := database.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.ConfigureChallenge(t.Context(), database.ChallengeDefinition{
+		Flag: "flag{x}", Cooldown: 3 * time.Second, MaxCooldown: time.Minute,
+		Questions: []database.QuestionDefinition{{ID: "q", Revision: 1, Title: "Q", Prompt: "P", AcceptedAnswers: []string{"right"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(New(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+	defer server.Close()
+	wrong := submitQuestion(t, server.URL, "q", "wrong")
+	if wrong.StatusCode != http.StatusOK || wrong.Body.Correct || wrong.Body.RetryAfterMs != 3000 {
+		t.Fatalf("wrong answer = %#v", wrong)
+	}
+	refused := submitQuestion(t, server.URL, "q", "right")
+	if refused.StatusCode != http.StatusTooManyRequests || refused.RetryAfterMs <= 0 || refused.RetryAfterMs > 3000 {
+		t.Fatalf("answer during cooldown = %#v", refused)
+	}
 }

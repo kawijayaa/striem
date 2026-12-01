@@ -119,14 +119,23 @@ func TestSolvedQuestionsAndConcurrentGuesses(t *testing.T) {
 	}
 	now := time.Date(2026, 7, 22, 1, 2, 3, 0, time.UTC)
 	var wg sync.WaitGroup
+	errs := make(chan error, 30)
 	for i := 0; i < 30; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, _ = store.SubmitAnswer(t.Context(), "q", fmt.Sprint("guess", i), now)
+			// Every guess must get an answer: concurrent writers once failed
+			// with "database is locked" and lost teammates' answers.
+			if _, err := store.SubmitAnswer(t.Context(), "q", fmt.Sprint("guess", i), now); err != nil {
+				errs <- err
+			}
 		}(i)
 	}
 	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent guess failed: %v", err)
+	}
 	state, err := store.ChallengeState(t.Context())
 	if err != nil || state.Questions[0].Attempts != 1 {
 		t.Fatalf("concurrent guesses recorded %d attempts, want 1 (%v)", state.Questions[0].Attempts, err)
@@ -161,7 +170,7 @@ func TestCooldownEscalatesAfterRepeatedWrongAnswers(t *testing.T) {
 	for attempt, wait := range want {
 		wait *= time.Second
 		result, err := store.SubmitAnswer(t.Context(), "q", fmt.Sprintf("wrong-%d", attempt), now)
-		if err != nil || result.Correct || result.RetryAfter != 0 {
+		if err != nil || result.Correct || result.Refused() || result.RetryAfter != wait {
 			t.Fatalf("attempt %d = %#v, %v", attempt+1, result, err)
 		}
 		early, err := store.SubmitAnswer(t.Context(), "q", "right", now.Add(wait-time.Millisecond))
@@ -182,7 +191,11 @@ func TestCooldownAfter(t *testing.T) {
 		attempts  int
 		want      time.Duration
 	}{
-		{ChallengeDefinition{Cooldown: 0, MaxCooldown: time.Minute}, 50, 0},
+		{ChallengeDefinition{Cooldown: 0, MaxCooldown: time.Minute}, 10, 0},
+		// A zero cooldown still escalates, from one second.
+		{ChallengeDefinition{Cooldown: 0, MaxCooldown: time.Minute}, 11, 2 * time.Second},
+		{ChallengeDefinition{Cooldown: 0, MaxCooldown: time.Minute}, 50, time.Minute},
+		{ChallengeDefinition{Cooldown: 0}, 50, time.Second},
 		{ChallengeDefinition{Cooldown: 3 * time.Second}, 50, 3 * time.Second},
 		{ChallengeDefinition{Cooldown: 3 * time.Second, MaxCooldown: 2 * time.Minute}, 10, 3 * time.Second},
 		{ChallengeDefinition{Cooldown: 3 * time.Second, MaxCooldown: 2 * time.Minute}, 11, 6 * time.Second},
@@ -191,5 +204,115 @@ func TestCooldownAfter(t *testing.T) {
 		if got := test.challenge.cooldownAfter(test.attempts); got != test.want {
 			t.Errorf("cooldownAfter(%d) with %v..%v = %v, want %v", test.attempts, test.challenge.Cooldown, test.challenge.MaxCooldown, got, test.want)
 		}
+	}
+}
+
+// Concurrent answers to different questions all succeed and all count.
+func TestConcurrentAnswersToDifferentQuestions(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var questions []QuestionDefinition
+	for i := range 8 {
+		questions = append(questions, QuestionDefinition{ID: fmt.Sprint("q", i), Revision: 1, Title: "T", Prompt: "P", AcceptedAnswers: []string{"right"}})
+	}
+	if err := store.ConfigureChallenge(t.Context(), ChallengeDefinition{Flag: "f", Questions: questions}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for round := range 20 {
+		var wg sync.WaitGroup
+		errs := make(chan error, len(questions))
+		for _, question := range questions {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				answer := "wrong"
+				if round == 19 {
+					answer = "right"
+				}
+				if _, err := store.SubmitAnswer(t.Context(), question.ID, answer, now.Add(time.Duration(round)*time.Hour)); err != nil {
+					errs <- err
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: %v", round, err)
+		}
+	}
+	state, err := store.ChallengeState(t.Context())
+	if err != nil || !state.Completed || state.Flag != "f" {
+		t.Fatalf("state = %#v, %v", state, err)
+	}
+}
+
+func TestAnswerNormalization(t *testing.T) {
+	for _, test := range []struct {
+		answer, accepted string
+		caseSensitive    bool
+		want             bool
+	}{
+		{"  198.51.100.77 ", "198.51.100.77", false, true},
+		{"\uff11\uff19\uff18.51.100.77", "198.51.100.77", false, true}, // full-width digits
+		{"Cafe\u0301", "Caf\u00e9", true, true},                        // decomposed accent
+		{"cmd.exe  /c   whoami", "cmd.exe /c whoami", true, true},
+		{"EVIL.EXE", "evil.exe", false, true},
+		{"EVIL.EXE", "evil.exe", true, false},
+		{"evil.exe2", "evil.exe", false, false},
+	} {
+		question := QuestionDefinition{AcceptedAnswers: []string{test.accepted}, CaseSensitive: test.caseSensitive}
+		if got := question.accepts(test.answer); got != test.want {
+			t.Errorf("accepts(%q) with %q = %v, want %v", test.answer, test.accepted, got, test.want)
+		}
+	}
+}
+
+// Changing a question's answers without bumping its revision reopens solves
+// whose recorded answer is no longer accepted, and keeps the others.
+func TestChangedAnswersReopenStaleSolves(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	challenge := func(first, second []string) ChallengeDefinition {
+		return ChallengeDefinition{Flag: "f", Questions: []QuestionDefinition{
+			{ID: "a", Revision: 1, Title: "A", Prompt: "P", AcceptedAnswers: first},
+			{ID: "b", Revision: 1, Title: "B", Prompt: "P", AcceptedAnswers: second},
+		}}
+	}
+	if err := store.ConfigureChallenge(t.Context(), challenge([]string{"old"}, []string{"keep"})); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for id, answer := range map[string]string{"a": "old", "b": "keep"} {
+		if result, err := store.SubmitAnswer(t.Context(), id, answer, now); err != nil || !result.Correct {
+			t.Fatalf("solve %s = %#v, %v", id, result, err)
+		}
+	}
+	// Organizers fix question a and add a variant to question b.
+	if err := store.ConfigureChallenge(t.Context(), challenge([]string{"new"}, []string{"keep", "also"})); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.ChallengeState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Questions[0].Solved || !state.Questions[1].Solved || state.Completed || state.Flag != "" {
+		t.Fatalf("state after answer change = %#v", state)
+	}
+	if state.Questions[0].Attempts != 1 {
+		t.Fatalf("reopening kept attempts %d, want 1", state.Questions[0].Attempts)
+	}
+	// Redeploying the same answers changes nothing.
+	if err := store.ConfigureChallenge(t.Context(), challenge([]string{"new"}, []string{"keep", "also"})); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.ChallengeState(t.Context()); err != nil || !state.Questions[1].Solved {
+		t.Fatalf("state after identical redeploy = %#v, %v", state, err)
 	}
 }

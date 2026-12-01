@@ -400,12 +400,14 @@ func (s *Server) submitAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if result.RetryAfter > 0 {
-		retryMilliseconds := int64((result.RetryAfter + time.Millisecond - 1) / time.Millisecond)
+	if result.Refused() {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
-			"error": "wait before trying again", "retryAfterMs": retryMilliseconds,
+			"error": "wait before trying again", "retryAfterMs": result.RetryAfterMilliseconds,
 		})
 		return
+	}
+	if result.Correct || !result.AlreadySolved {
+		s.logger.Info("Answer submitted", "question", r.PathValue("id"), "correct", result.Correct, "solved", result.State.Solved, "total", result.State.Total)
 	}
 	writeJSON(w, http.StatusOK, result)
 }

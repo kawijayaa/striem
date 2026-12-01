@@ -145,7 +145,8 @@ CREATE TABLE IF NOT EXISTS investigation_progress (
     attempts INTEGER NOT NULL DEFAULT 0,
     last_attempt_at TEXT,
     solved_at TEXT,
-    answer TEXT
+    answer TEXT,
+    answers_fingerprint TEXT
 );
 
 `
@@ -169,6 +170,9 @@ CREATE TABLE IF NOT EXISTS investigation_progress (
 		}
 	}
 	if err := s.ensureColumn(ctx, "investigation_progress", "answer", "TEXT", "question answer"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn(ctx, "investigation_progress", "answers_fingerprint", "TEXT", "question answer fingerprint"); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_datasets_table_name;

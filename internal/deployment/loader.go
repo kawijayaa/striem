@@ -311,6 +311,9 @@ func validateChallenge(manifest Manifest) (database.ChallengeDefinition, error) 
 	if len(manifest.Questions) > 0 && flag == "" {
 		return database.ChallengeDefinition{}, fmt.Errorf("flag is required when questions are configured")
 	}
+	if len(manifest.Questions) == 0 && flag != "" {
+		return database.ChallengeDefinition{}, fmt.Errorf("flag is set but no questions are configured, so it could never be revealed")
+	}
 	if utf8.RuneCountInString(flag) > 512 {
 		return database.ChallengeDefinition{}, fmt.Errorf("flag cannot exceed 512 characters")
 	}
@@ -352,10 +355,7 @@ func validateChallenge(manifest Manifest) (database.ChallengeDefinition, error) 
 			if answer == "" || utf8.RuneCountInString(answer) > 512 {
 				return database.ChallengeDefinition{}, fmt.Errorf("question %q acceptedAnswers must contain 1 to 512 characters", configured.ID)
 			}
-			key := answer
-			if !configured.CaseSensitive {
-				key = strings.ToLower(key)
-			}
+			key := database.NormalizeAnswer(answer, configured.CaseSensitive)
 			if _, duplicate := answerSet[key]; duplicate {
 				return database.ChallengeDefinition{}, fmt.Errorf("question %q contains duplicate acceptedAnswers", configured.ID)
 			}
