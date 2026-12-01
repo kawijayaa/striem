@@ -1,4 +1,6 @@
 import type { EventRow, QueryResult } from '../types';
+import { formatDatetime, formatInstant, isDatetimeText } from './time-format.ts';
+import type { TimeZoneMode } from './time-format';
 
 export interface ResultSort {
   column: string | null;
@@ -39,11 +41,12 @@ function logicalScalarFields(row: EventRow): [string, unknown][] {
     && value !== null && value !== undefined && value !== '' && typeof value !== 'object');
 }
 
-export function resultTime(row: EventRow): string | undefined {
+export function resultTime(row: EventRow, mode: TimeZoneMode = 'utc'): string | undefined {
   const value = row.TimeGenerated;
   if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  if (isDatetimeText(value)) return formatDatetime(value, mode);
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? String(value) : formatInstant(date, mode);
 }
 
 export function resultValue(value: unknown): string {

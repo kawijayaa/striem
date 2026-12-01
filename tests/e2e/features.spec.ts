@@ -1516,3 +1516,25 @@ test('the query at the cursor runs when the editor holds several, and pivots ref
   await page.locator('#run-query').click();
   await expect(page.locator('#result-head')).toContainText('score');
 });
+
+test('result times read the same everywhere and can switch to the local zone', async ({ browser }) => {
+  const context = await browser.newContext({ timezoneId: 'Asia/Jakarta', viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  await page.goto(`/?q=${encodeURIComponent('Telemetry | project TimeGenerated, host | order by host asc')}`);
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^3 rows ·/);
+  const time = page.locator('#result-body tr').first().locator('td.time');
+  await expect(time).toHaveText('2024-01-01 00:00:00 UTC');
+  await expect(time).toHaveAttribute('title', /^2024-01-01T00:00:00(\.0+)?Z$/);
+  await expect(page.locator('#timeline-start')).toHaveText('2024-01-01 00:00:00 UTC');
+  await page.locator('#time-zone-toggle').click();
+  await expect(page.locator('#time-zone-toggle')).toHaveText('Times: local');
+  await expect(time).toHaveText('2024-01-01 07:00:00 UTC+07:00');
+  await expect(page.locator('#timeline-end')).toHaveText('2024-01-01 07:00:02 UTC+07:00');
+  await page.reload();
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await expect(page.locator('#time-zone-toggle')).toHaveText('Times: local');
+  await page.locator('#time-zone-toggle').click();
+  await context.close();
+});

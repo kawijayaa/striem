@@ -12,6 +12,8 @@ import {
 } from './features/results';
 import type { ResultSort } from './features/results';
 import { createTimeline } from './features/timeline';
+import { formatDatetime, isDatetimeText } from './features/time-format';
+import type { TimeZoneMode } from './features/time-format';
 import { parseFieldsResponse, parseSchemaResponse } from './features/schema';
 import { parseAnswerResponse, parseChallengeState, parseQueryResult } from './features/responses';
 import { addTimeRangeFilter, addValueFilter, querySource, replaceQuerySource } from './kql/query';
@@ -70,12 +72,27 @@ const writeStored = <T>(key: string, value: T) => browserStorage.write(key, valu
 const eventDialog = createEventDialog(document, showToast);
 const showRaw = (value: unknown) => eventDialog.show(value);
 const mobileWorkspace = createMobileWorkspace(document, () => runQuery());
+// Result times show in UTC, as stored, unless the player switches to the
+// browser's zone; the choice persists in this browser.
+const timeZoneStorageKey = 'striem.timeZone';
+let timeZone: TimeZoneMode = (() => {
+  try {
+    return window.localStorage.getItem(timeZoneStorageKey) === 'local' ? 'local' : 'utc';
+  } catch {
+    return 'utc';
+  }
+})();
 const timeline = createTimeline({
   root: $('#result-timeline'),
   bars: $('#timeline-bars'),
   start: $('#timeline-start'),
   end: $('#timeline-end'),
-}, addTimelineFilter);
+}, addTimelineFilter, () => timeZone);
+
+/** displayValue is how a result value reads in the table, cards and labels. */
+function displayValue(value: unknown): string {
+  return isDatetimeText(value) ? formatDatetime(value, timeZone) : resultValue(value);
+}
 const availableTables = new Set(['Events']);
 /** How many recent hunts the browser keeps. */
 const maxQueryHistory = 50;
@@ -471,9 +488,9 @@ function selectResultValue(element: HTMLElement, column: string, value: unknown,
   selectedResultValue = { column, value, row };
   document.querySelectorAll('.result-value-selected').forEach(candidate => candidate.classList.remove('result-value-selected'));
   element.classList.add('result-value-selected');
-  const displayValue = resultValue(value);
-  $('#result-value-label').textContent = `${column}: ${displayValue}`;
-  $('#result-value-label').setAttribute('title', `${column}: ${displayValue}`);
+  const shown = displayValue(value);
+  $('#result-value-label').textContent = `${column}: ${shown}`;
+  $('#result-value-label').setAttribute('title', `${column}: ${shown}`);
   setValueActionsEnabled(true);
 }
 
@@ -527,7 +544,7 @@ function renderMobileResult(row: EventRow, rowKey: string, columns: string[]): H
     context.textContent = contextValue;
     open.append(context);
   }
-  const timeValue = resultTime(row);
+  const timeValue = resultTime(row, timeZone);
   if (timeValue) {
     const time = document.createElement('time');
     time.textContent = timeValue;
@@ -549,7 +566,7 @@ function renderMobileResult(row: EventRow, rowKey: string, columns: string[]): H
       const valueButton = document.createElement('button');
       valueButton.className = 'mobile-result-value';
       valueButton.type = 'button';
-      valueButton.textContent = resultValue(row[column]);
+      valueButton.textContent = displayValue(row[column]);
       valueButton.title = `Select ${column} value`;
       valueButton.addEventListener('click', () => selectResultValue(valueButton, column, row[column], row));
       value.append(valueButton);
@@ -705,13 +722,13 @@ function renderResults(result: QueryResult, resetSort = true): void {
       } else {
         if (value === null || value === undefined) td.className = 'nil';
         else if (typeof value === 'number') td.className = 'num';
-        else if (column === 'TimeGenerated') td.className = 'time';
-        td.textContent = value === null || value === undefined ? '—' : String(value);
+        else if (column === 'TimeGenerated' || isDatetimeText(value)) td.className = 'time';
+        td.textContent = value === null || value === undefined ? '—' : isDatetimeText(value) ? formatDatetime(value, timeZone) : String(value);
         td.title = value === null || value === undefined ? 'null' : String(value);
         td.classList.add('result-value-cell');
         td.tabIndex = firstFocusableValue ? 0 : -1;
         firstFocusableValue = false;
-        td.setAttribute('aria-label', `${column}: ${resultValue(value)}. Press Enter to filter or Shift+Enter to exclude.`);
+        td.setAttribute('aria-label', `${column}: ${displayValue(value)}. Press Enter to filter or Shift+Enter to exclude.`);
         td.addEventListener('focus', () => selectResultValue(td, column, value, row));
         td.addEventListener('click', () => selectResultValue(td, column, value, row));
         td.addEventListener('keydown', event => {
@@ -1724,6 +1741,22 @@ $('#exclude-result-value').addEventListener('click', () => {
   if (selectedResultValue) pivotOnValue(selectedResultValue.column, selectedResultValue.value, true);
 });
 $('#copy-result-value').addEventListener('click', () => void copySelectedResultValue());
+const timeZoneToggle = $<HTMLButtonElement>('#time-zone-toggle');
+function renderTimeZoneToggle(): void {
+  timeZoneToggle.textContent = timeZone === 'utc' ? 'Times: UTC' : 'Times: local';
+  timeZoneToggle.setAttribute('aria-pressed', String(timeZone === 'local'));
+}
+timeZoneToggle.addEventListener('click', () => {
+  timeZone = timeZone === 'utc' ? 'local' : 'utc';
+  try {
+    window.localStorage.setItem(timeZoneStorageKey, timeZone);
+  } catch {
+    // The choice still applies until the page reloads.
+  }
+  renderTimeZoneToggle();
+  if (lastResult) renderResults(lastResult, false);
+});
+renderTimeZoneToggle();
 $('#copy-result-row').addEventListener('click', () => void copySelectedResultRow());
 $('#empty-results-action').addEventListener('click', event => {
   const button = event.currentTarget as HTMLButtonElement;

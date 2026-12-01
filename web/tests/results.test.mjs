@@ -40,7 +40,8 @@ test('mobile result summaries retain false/zero values and skip raw objects', ()
   assert.equal(resultIdentity({}), 'Security event');
   assert.equal(resultTime({ TimeGenerated: 'invalid time' }), 'invalid time');
   assert.equal(resultTime({}), undefined);
-  assert.equal(resultTime({ TimeGenerated: 0 }), new Date(0).toLocaleString());
+  assert.equal(resultTime({ TimeGenerated: 0 }), '1970-01-01 00:00:00 UTC');
+  assert.equal(resultTime({ TimeGenerated: '2024-01-01T00:00:01.000000000Z' }), '2024-01-01 00:00:01 UTC');
   assert.equal(resultValue(false), 'false');
   assert.equal(resultValue(1000), (1000).toLocaleString());
 });

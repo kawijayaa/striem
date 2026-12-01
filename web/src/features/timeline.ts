@@ -1,4 +1,6 @@
 import type { EventRow } from '../types';
+import { formatInstant } from './time-format.ts';
+import type { TimeZoneMode } from './time-format';
 
 export interface TimelineController {
   render(rows: EventRow[]): void;
@@ -21,6 +23,7 @@ function eventTime(row: EventRow): number | undefined {
 export function createTimeline(
   elements: TimelineElements,
   onSelect: (start: Date, end: Date) => void,
+  timeZone: () => TimeZoneMode = () => 'utc',
 ): TimelineController {
   function render(rows: EventRow[]): void {
     const points = rows.map(eventTime).filter((value): value is number => value !== undefined);
@@ -54,7 +57,7 @@ export function createTimeline(
       fill.className = 'timeline-bar-fill';
       fill.style.setProperty('--bar', String(index));
       fill.style.height = count ? `${Math.max(4, (count / peak) * 100)}%` : '0';
-      const label = `${count} event${count === 1 ? '' : 's'} from ${start.toLocaleString()} to ${end.toLocaleString()}`;
+      const label = `${count} event${count === 1 ? '' : 's'} from ${formatInstant(start, timeZone())} to ${formatInstant(end, timeZone())}`;
       bar.title = `${label}. Add this time range to the query.`;
       bar.setAttribute('aria-label', bar.title);
       bar.disabled = count === 0;
@@ -63,8 +66,8 @@ export function createTimeline(
       elements.bars.append(bar);
     });
 
-    elements.start.textContent = new Date(minimum).toLocaleString();
-    elements.end.textContent = new Date(maximum).toLocaleString();
+    elements.start.textContent = formatInstant(new Date(minimum), timeZone());
+    elements.end.textContent = formatInstant(new Date(maximum), timeZone());
   }
 
   return { render };
