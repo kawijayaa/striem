@@ -9,11 +9,14 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { setDiagnostics } from '@codemirror/lint';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, RangeSetBuilder, StateField } from '@codemirror/state';
 import type { Extension } from '@codemirror/state';
-import { drawSelection, dropCursor, EditorView, keymap, lineNumbers } from '@codemirror/view';
+import { Decoration, drawSelection, dropCursor, EditorView, keymap, lineNumbers } from '@codemirror/view';
+import type { DecorationSet } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import type { QueryError } from '../types';
+import { queryBlockAt, queryBlockCount } from '../kql/query';
+import type { QueryBlock } from '../kql/query';
 import { queryCompletionContext } from './completion-context';
 import { expressionOperatorDefinitions } from './expression-operators';
 
@@ -296,13 +299,17 @@ interface QueryEditorOptions {
   getTableCompletions: () => Completion[];
   getFieldCompletions: () => Completion[];
   onDocumentChange: () => void;
+  onSelectionChange?: () => void;
   onRun: () => void;
 }
 
 export interface QueryEditor {
   view: EditorView;
+  /** The query to run: the selection, or the blank-line-separated block at the cursor. */
+  currentQuery(): QueryBlock;
   clearDiagnostics(): void;
-  showDiagnostic(error: QueryError): void;
+  /** Marks error, whose position is relative to block when given. */
+  showDiagnostic(error: QueryError, block?: QueryBlock): void;
   toggleVim(button: HTMLButtonElement): Promise<void>;
 }
 
@@ -384,10 +391,14 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
         syntaxHighlighting(highlightStyle),
         editorTheme,
         EditorView.updateListener.of(update => {
-          if (!update.docChanged) return;
+          if (!update.docChanged) {
+            if (update.selectionSet) options.onSelectionChange?.();
+            return;
+          }
           options.onDocumentChange();
           update.view.dispatch(setDiagnostics(update.state, []));
         }),
+        activeQueryHighlight,
         EditorView.contentAttributes.of({
           'aria-label': 'KQL query editor',
           'aria-keyshortcuts': 'Shift+Enter Control+Enter Alt+Enter Control+Space',
@@ -428,14 +439,29 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
 
   return {
     view,
+    currentQuery() {
+      const selection = view.state.selection.main;
+      if (!selection.empty) {
+        const line = view.state.doc.lineAt(selection.from);
+        return {
+          text: view.state.sliceDoc(selection.from, selection.to),
+          from: selection.from, to: selection.to,
+          line: line.number, column: selection.from - line.from + 1,
+        };
+      }
+      return queryBlockAt(view.state.doc.toString(), selection.head);
+    },
     clearDiagnostics() {
       view.dispatch(setDiagnostics(view.state, []));
     },
-    showDiagnostic(error) {
+    showDiagnostic(error, block) {
       if (!error.position) return;
-      const lineNumber = Math.max(1, Math.min(error.position.line, view.state.doc.lines));
+      // Server positions count from the start of the query that ran.
+      const relativeLine = error.position.line;
+      const lineNumber = Math.max(1, Math.min(relativeLine + (block ? block.line - 1 : 0), view.state.doc.lines));
+      const column = block && relativeLine === 1 ? error.position.column + block.column - 1 : error.position.column;
       const line = view.state.doc.line(lineNumber);
-      const from = Math.min(line.to, line.from + Math.max(0, error.position.column - 1));
+      const from = Math.min(line.to, line.from + Math.max(0, column - 1));
       view.dispatch(setDiagnostics(view.state, [{
         from,
         to: Math.min(line.to, from + 1),
@@ -461,6 +487,29 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
     },
   };
 }
+
+// activeQueryHighlight marks the query Shift+Enter runs when the editor
+// holds several, separated by blank lines.
+const activeQueryLine = Decoration.line({ class: 'cm-active-query' });
+function activeQueryDecorations(state: EditorState): DecorationSet {
+  const document = state.doc.toString();
+  if (queryBlockCount(document) < 2 || !state.selection.main.empty) return Decoration.none;
+  const block = queryBlockAt(document, state.selection.main.head);
+  if (!block.text) return Decoration.none;
+  const builder = new RangeSetBuilder<Decoration>();
+  for (let position = block.from; position <= block.to;) {
+    const line = state.doc.lineAt(position);
+    builder.add(line.from, line.from, activeQueryLine);
+    position = line.to + 1;
+  }
+  return builder.finish();
+}
+const activeQueryHighlight = StateField.define<DecorationSet>({
+  create: activeQueryDecorations,
+  update: (decorations, transaction) => transaction.docChanged || transaction.selection
+    ? activeQueryDecorations(transaction.state) : decorations,
+  provide: field => EditorView.decorations.from(field),
+});
 
 function completionPresentation(completion: Completion): Completion {
   const kind = completion.type === 'function' ? 'Function' : completion.type === 'operator' ? 'Operator'
@@ -549,6 +598,7 @@ const editorTheme = EditorView.theme({
     borderRight: '1px solid #484644',
   },
   '.cm-activeLine': { backgroundColor: '#263746' },
+  '.cm-active-query': { boxShadow: 'inset 3px 0 0 #3a96dd', backgroundColor: 'rgba(117, 186, 242, .05)' },
   '.cm-activeLineGutter': { color: '#75baf2', backgroundColor: '#203242' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: '#384b5e',

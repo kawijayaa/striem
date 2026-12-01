@@ -34,3 +34,54 @@ export function addValueFilter(query: string, column: string, value: unknown, ne
   }
   return `${query.trimEnd()}\n| where ${column} ${negate ? '!=' : '=='} ${kqlLiteral(value)}`;
 }
+
+/** One query in an editor that holds several, separated by blank lines. */
+export interface QueryBlock {
+  text: string;
+  from: number;
+  to: number;
+  /** 1-based editor line and column where text starts. */
+  line: number;
+  column: number;
+}
+
+/**
+ * queryBlockAt returns the query under the cursor, as Sentinel runs it:
+ * blank lines separate queries in one editor. A cursor on a blank line
+ * selects the nearest query above it, or below when none is above.
+ */
+export function queryBlockAt(document: string, position: number): QueryBlock {
+  const lines = document.split('\n');
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const blank = (index: number) => lines[index]!.trim() === '';
+  let current = 0;
+  while (current + 1 < lines.length && starts[current + 1]! <= position) current++;
+  if (blank(current)) {
+    let above = current;
+    while (above >= 0 && blank(above)) above--;
+    if (above >= 0) current = above;
+    else {
+      let below = current;
+      while (below < lines.length && blank(below)) below++;
+      if (below >= lines.length) return { text: '', from: position, to: position, line: current + 1, column: 1 };
+      current = below;
+    }
+  }
+  let first = current;
+  while (first > 0 && !blank(first - 1)) first--;
+  let last = current;
+  while (last + 1 < lines.length && !blank(last + 1)) last++;
+  const from = starts[first]!;
+  const to = starts[last]! + lines[last]!.length;
+  return { text: document.slice(from, to), from, to, line: first + 1, column: 1 };
+}
+
+/** queryBlockCount reports how many blank-line-separated queries a document holds. */
+export function queryBlockCount(document: string): number {
+  return document.split(/\n[ \t]*\n/).filter(part => part.trim() !== '').length;
+}

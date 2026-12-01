@@ -15,6 +15,7 @@ import { createTimeline } from './features/timeline';
 import { parseFieldsResponse, parseSchemaResponse } from './features/schema';
 import { parseAnswerResponse, parseChallengeState, parseQueryResult } from './features/responses';
 import { addTimeRangeFilter, addValueFilter, querySource, replaceQuerySource } from './kql/query';
+import type { QueryBlock } from './kql/query';
 import {
   createBrowserStorage,
   readQuestionDrafts,
@@ -145,7 +146,7 @@ const queryEditor = createQueryEditor({
   availableTables,
   getTableCompletions: () => tableCompletions,
   getFieldCompletions: () => {
-    const query = editor.state.doc.toString();
+    const query = queryEditor.currentQuery().text;
     // Composite queries can expose fields from several sources or aliases.
     const source = /\b(?:join|union|lookup|let)\b/i.test(query) ? 'Events' : querySource(query) || activeTable;
     const seen = new Set<string>();
@@ -163,7 +164,11 @@ const queryEditor = createQueryEditor({
     updateResultNotice();
     syncActiveTable();
     $('#query-error').classList.add('hidden');
-    scheduleQueryValidation(editor.state.doc.toString());
+    scheduleQueryValidation(queryEditor.currentQuery());
+  },
+  onSelectionChange: () => {
+    updateResultNotice();
+    syncActiveTable();
   },
   onRun: () => void runQuery(),
 });
@@ -207,14 +212,15 @@ function updateResultNotice(): void {
     if (queryRunning) message = 'Query running. Showing results from the last successful run.';
     else if (queryOutcome === 'failed') message = 'Query failed. Showing results from the last successful run.';
     else if (queryOutcome === 'canceled') message = 'Query canceled. Showing results from the last successful run.';
-    else if (editor.state.doc.toString() !== lastResultQuery) message = 'Query changed. Run it to update these results.';
+    else if (queryEditor.currentQuery().text !== lastResultQuery) message = 'Query changed. Run it to update these results.';
   }
   notice.textContent = message;
   notice.classList.toggle('hidden', !message);
 }
 
-function scheduleQueryValidation(query: string): void {
+function scheduleQueryValidation(block: QueryBlock): void {
   cancelQueryValidation();
+  const query = block.text;
   if (!query.trim()) return;
   const generation = validationGeneration;
   validationTimer = window.setTimeout(async () => {
@@ -230,7 +236,7 @@ function scheduleQueryValidation(query: string): void {
     } catch (error) {
       if (controller.signal.aborted || generation !== validationGeneration) return;
       const queryError = asQueryError(error);
-      if (queryError.position) queryEditor.showDiagnostic(queryError);
+      if (queryError.position) queryEditor.showDiagnostic(queryError, block);
     } finally {
       if (validationController === controller) validationController = null;
     }
@@ -250,7 +256,15 @@ async function runQuery() {
   const errorBox = $('#query-error');
   const runButton = $<HTMLButtonElement>('#run-query');
   const mobileRunButton = $<HTMLButtonElement>('#mobile-run-query');
-  const query = editor.state.doc.toString();
+  const block = queryEditor.currentQuery();
+  const query = block.text;
+  if (!query.trim()) {
+    queryRunning = false;
+    mobileWorkspace.setRunning(false);
+    queryController = null;
+    showToast('Place the cursor in a query to run it.');
+    return;
+  }
   errorBox.classList.add('hidden');
   queryEditor.clearDiagnostics();
   runButton.classList.add('loading');
@@ -275,7 +289,7 @@ async function runQuery() {
       body: JSON.stringify({ query }),
       signal: controller.signal,
     });
-    if (controller.signal.aborted || editor.state.doc.toString() !== query) {
+    if (controller.signal.aborted || queryEditor.currentQuery().text !== query) {
       throw new DOMException('Query canceled', 'AbortError');
     }
     const result = parseQueryResult(rawResult);
@@ -302,7 +316,9 @@ async function runQuery() {
     }
     queryOutcome = 'failed';
     const queryError = asQueryError(error);
-    const position = queryError.position ? `Line ${queryError.position.line}, column ${queryError.position.column}: ` : '';
+    const editorLine = queryError.position ? queryError.position.line + block.line - 1 : 0;
+    const editorColumn = queryError.position?.line === 1 ? queryError.position.column + block.column - 1 : queryError.position?.column;
+    const position = queryError.position ? `Line ${editorLine}, column ${editorColumn}: ` : '';
     const serverMessage = queryError.error || queryError.message;
     const message = !serverMessage || /failed to fetch|invalid server response/i.test(serverMessage)
       ? 'The query service did not respond. Your query is unchanged. Run it again.'
@@ -310,7 +326,7 @@ async function runQuery() {
     errorBox.textContent = position + message;
     errorBox.classList.remove('hidden');
     $('#query-stats').textContent = 'Query failed';
-    queryEditor.showDiagnostic(queryError);
+    queryEditor.showDiagnostic(queryError, block);
     if (!lastResult) renderFailedQueryState(Boolean(queryError.position));
   } finally {
     window.clearInterval(elapsedTimer);
@@ -458,12 +474,22 @@ function selectResultValue(element: HTMLElement, column: string, value: unknown,
   const displayValue = resultValue(value);
   $('#result-value-label').textContent = `${column}: ${displayValue}`;
   $('#result-value-label').setAttribute('title', `${column}: ${displayValue}`);
-  $('#result-value-actions').classList.remove('hidden');
+  setValueActionsEnabled(true);
+}
+
+// The value toolbar stays in place while results are shown, so selecting a
+// value never shifts the table under the pointer (which broke double-click
+// pivots); its actions are disabled until a value is selected.
+const valueActionButtons = ['#filter-result-value', '#exclude-result-value', '#copy-result-value', '#copy-result-row'];
+function setValueActionsEnabled(enabled: boolean): void {
+  valueActionButtons.forEach(selector => { $<HTMLButtonElement>(selector).disabled = !enabled; });
 }
 
 function clearSelectedResultValue(): void {
   selectedResultValue = null;
-  $('#result-value-actions').classList.add('hidden');
+  $('#result-value-label').textContent = 'Select a value to filter, exclude or copy it';
+  $('#result-value-label').removeAttribute('title');
+  setValueActionsEnabled(false);
   document.querySelectorAll('.result-value-selected').forEach(candidate => candidate.classList.remove('result-value-selected'));
 }
 
@@ -636,9 +662,7 @@ function renderResults(result: QueryResult, resetSort = true): void {
       document.querySelectorAll<HTMLButtonElement>('.result-row-action').forEach(candidate => {
         candidate.tabIndex = candidate === view ? 0 : -1;
       });
-      // Mouse focus happens before the click: hiding the toolbar then would
-      // move the button out from under the pointer and lose that click.
-      if (view.matches(':focus-visible')) clearSelectedResultValue();
+      clearSelectedResultValue();
       selectRow();
     });
     view.addEventListener('keydown', event => {
@@ -669,7 +693,7 @@ function renderResults(result: QueryResult, resetSort = true): void {
         dynamic.tabIndex = firstFocusableValue ? 0 : -1;
         firstFocusableValue = false;
         dynamic.addEventListener('focus', () => {
-          if (dynamic.matches(':focus-visible')) clearSelectedResultValue();
+          clearSelectedResultValue();
         });
         dynamic.addEventListener('click', event => {
           event.stopPropagation();
@@ -733,6 +757,7 @@ function renderResults(result: QueryResult, resetSort = true): void {
   emptyAction.textContent = 'Edit query';
   emptyAction.dataset.action = 'edit';
   $('#table-wrap').classList.toggle('hidden', result.rows.length === 0);
+  $('#result-value-actions').classList.toggle('hidden', result.rows.length === 0);
   mobileList.classList.toggle('hidden', result.rows.length === 0);
   $('#mobile-result-count').textContent = result.rowCount.toLocaleString();
   renderTruncation(result);
@@ -752,8 +777,32 @@ function renderTruncation(result: QueryResult): void {
   notice.classList.toggle('hidden', !message);
 }
 
+// resultQueryBlock locates the query that produced the current results, so
+// pivots refine it even when the editor holds several queries.
+function resultQueryBlock(): QueryBlock {
+  const document = editor.state.doc.toString();
+  const current = queryEditor.currentQuery();
+  if (lastResultQuery === null || current.text === lastResultQuery) return current;
+  const from = document.indexOf(lastResultQuery);
+  if (from < 0) return current;
+  return { text: lastResultQuery, from, to: from + lastResultQuery.length, line: 1, column: 1 };
+}
+
+// replaceQueryText replaces part of the editor and leaves the cursor at the
+// end of the new text, inside the query it changed.
+function replaceQueryText(block: QueryBlock, text: string): void {
+  editor.dispatch({
+    changes: { from: block.from, to: block.to, insert: text },
+    selection: { anchor: block.from + text.length },
+  });
+  queryEditor.clearDiagnostics();
+  syncActiveTable();
+  editor.focus();
+}
+
 function addTimelineFilter(start: Date, end: Date): void {
-  replaceQuery(addTimeRangeFilter(editor.state.doc.toString(), start, end));
+  const block = resultQueryBlock();
+  replaceQueryText(block, addTimeRangeFilter(block.text, start, end));
   mobileWorkspace.show('query');
   showToast('Time filter added to the query', {
     label: 'Run query',
@@ -764,8 +813,9 @@ function addTimelineFilter(start: Date, end: Date): void {
 function pivotOnValue(column: string, value: unknown, negate: boolean): void {
   const previous = editor.state.doc.toString();
   if (window.matchMedia('(max-width: 900px)').matches) mobileWorkspace.show('query');
-  const filtered = addValueFilter(previous, column, value, negate);
-  replaceQuery(filtered);
+  const block = resultQueryBlock();
+  replaceQueryText(block, addValueFilter(block.text, column, value, negate));
+  const filtered = editor.state.doc.toString();
   showToast(`${negate ? 'Excluded' : 'Included'} ${column}: ${String(value).slice(0, 40)}`, {
     label: 'Undo',
     handler: () => {
@@ -807,7 +857,7 @@ function queryLabel(query: string): string {
 }
 
 function syncActiveTable() {
-  const source = querySource(editor.state.doc.toString());
+  const source = querySource(queryEditor.currentQuery().text);
   if (!source || source === activeTable || !availableTables.has(source)) return;
   activeTable = source;
   renderDataSources();
@@ -1077,7 +1127,9 @@ function renderDataSources(): void {
     state.textContent = source.name === activeTable ? 'Active' : 'Use';
     button.append(details, state);
     button.addEventListener('click', () => {
-      replaceQuery(replaceQuerySource(editor.state.doc.toString(), source.name));
+      const block = queryEditor.currentQuery();
+      if (block.text.trim()) replaceQueryText(block, replaceQuerySource(block.text, source.name));
+      else replaceQuery(replaceQuerySource(editor.state.doc.toString(), source.name));
     });
     list.append(button);
   });
@@ -1508,7 +1560,7 @@ async function loadFields() {
     availableTables.add('Events');
     fieldGroups.forEach(group => availableTables.add(group.table));
     if (!availableTables.has(activeTable)) activeTable = 'Events';
-    const source = querySource(editor.state.doc.toString());
+    const source = querySource(queryEditor.currentQuery().text);
     if (source && availableTables.has(source)) activeTable = source;
     fieldCompletions = [
       ...commonFields.map(field => ({ ...field, table: 'Common' })),
@@ -1718,7 +1770,7 @@ renderSidePanelView();
 loadFields();
 loadQuestions();
 void showKustoLink();
-scheduleQueryValidation(editor.state.doc.toString());
+scheduleQueryValidation(queryEditor.currentQuery());
 let timelineResizeTimer: number | undefined;
 window.addEventListener('resize', () => {
   window.clearTimeout(timelineResizeTimer);

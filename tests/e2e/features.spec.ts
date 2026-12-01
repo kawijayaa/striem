@@ -214,7 +214,7 @@ test('result keyboard navigation crosses JSON columns and preserves dialog focus
   await host.focus();
   await host.press('ArrowRight');
   await expect(json).toBeFocused();
-  await expect(page.locator('#result-value-actions')).toBeHidden();
+  await expect(page.locator('#filter-result-value')).toBeDisabled();
   await json.press('Enter');
   await expect(page.locator('#raw-dialog')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -227,7 +227,7 @@ test('result keyboard navigation crosses JSON columns and preserves dialog focus
   await json.press('ArrowDown');
   const empty = rows.nth(1).locator('[data-result-column-index="1"]');
   await expect(empty).toBeFocused();
-  await expect(page.locator('#result-value-actions')).toBeVisible();
+  await expect(page.locator('#filter-result-value')).toBeEnabled();
   await empty.press('End');
   await expect(rows.last().getByRole('button', { name: 'Open details JSON' })).toBeFocused();
   await page.keyboard.press('Home');
@@ -261,7 +261,7 @@ test('row details are keyboard accessible across all result rows', async ({ page
   await expect(rows.nth(1).locator('[data-result-column-index="0"]')).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect(actions.nth(1)).toBeFocused();
-  await expect(page.locator('#result-value-actions')).toBeHidden();
+  await expect(page.locator('#filter-result-value')).toBeDisabled();
   await page.keyboard.press('End');
   await expect(actions.last()).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -1485,4 +1485,34 @@ test('narrow screens can expand a clamped task prompt', async ({ page }) => {
   expect(height).toBeLessThanOrEqual(1);
   await toggle.click();
   await expect(toggle).toHaveText('Show full task');
+});
+
+test('the query at the cursor runs when the editor holds several, and pivots refine it', async ({ page }) => {
+  await open(page, 'Telemetry\n| project host, score\n\nCSV\n| project host, identifier');
+  await expect(page.locator('.cm-active-query')).toHaveCount(2);
+  await page.locator('.cm-line', { hasText: 'identifier' }).click();
+  await expect(page.locator('.cm-active-query')).toHaveCount(2);
+  await page.locator('.cm-content').press('Shift+Enter');
+  await expect(page.locator('#query-stats')).toHaveText(/^1 row ·/);
+  await expect(page.locator('#result-head')).toContainText('identifier');
+  // Double-click pivots: the value toolbar no longer shifts the row away
+  // between the two clicks.
+  await page.locator('#result-body td.result-value-cell').first().dblclick();
+  await expect(page.locator('.cm-content')).toContainText('CSV| project host, identifier| where host == "csv"');
+  await expect(page.locator('.cm-content')).toContainText('Telemetry| project host, score');
+  await page.locator('.cm-line').first().click();
+  await expect(page.locator('#results-notice')).toHaveText('Query changed. Run it to update these results.');
+  await page.locator('.cm-content').press('Control+Enter');
+  await expect(page.locator('#query-stats')).toHaveText(/^3 rows ·/);
+  // An error in the second query is marked on its own editor line.
+  await edit(page, 'Telemetry | take 1\n\nCSV\n| where nosuchfield == 1');
+  await page.locator('.cm-line', { hasText: 'nosuchfield' }).click();
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-error')).toContainText('Line 4');
+  // A selection runs on its own.
+  await edit(page, 'Telemetry | take 2 | project host');
+  await page.locator('.cm-content').press('Home');
+  for (let index = 0; index < 'Telemetry | take 2'.length; index++) await page.locator('.cm-content').press('Shift+ArrowRight');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#result-head')).toContainText('score');
 });
