@@ -305,9 +305,9 @@ Events
 | order by TimeGenerated desc
 ```
 
-Press `Shift+Enter` in the query editor to run the current query. Press `Ctrl+Enter` to insert a new pipeline line beginning with `|`. JSON badges in query results open that cell's structured value in the searchable JSON viewer.
+Press `Shift+Enter` or `Ctrl+Enter` in the query editor to run the current query, as on the native console page. Press `Alt+Enter` to insert a new pipeline line beginning with `|`. Vim keybindings load the first time they are turned on. JSON badges in query results open that cell's structured value in the searchable JSON viewer. Selecting a value offers filter, exclude, copy value and copy row (as JSON). When a result is cut off at 1,000 rows, a notice above the results says so.
 
-The navigation bar shows the project and challenge names. The browser keeps recent hunts, named saved hunts, and answer drafts in local storage. Copy link creates a URL containing the current query. Results that include `TimeGenerated` display a selectable histogram of the visible rows.
+The navigation bar shows the project and challenge names. The browser keeps the 50 most recent hunts, named saved hunts, and answer drafts in local storage. Saved hunts can be renamed, exported to a JSON file and imported in another browser. If the access cookie expires, a banner asks for the access link again. Copy link creates a URL containing the current query. Results that include `TimeGenerated` display a selectable histogram of the visible rows.
 
 KQL parsing, schema binding, and relational SQL lowering are provided by [`github.com/kawijayaa/ksql`](https://github.com/kawijayaa/ksql) from the independent sibling checkout at `../ksql`. Supported tabular operators are:
 

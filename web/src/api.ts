@@ -17,9 +17,13 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
       throw new Error('Invalid server response');
     }
   }
+  if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(accessRequiredEvent));
   if (!response.ok) throw body;
   return body as T;
 }
+
+/** Dispatched on window when the server asks for the deployment's access link. */
+export const accessRequiredEvent = 'striem:access-required';
 
 type RawJSON = { rawJSON(text: string): unknown };
 

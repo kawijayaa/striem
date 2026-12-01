@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 
 async function open(page: Page, query = 'Telemetry | project TimeGenerated, host, score, user, details | order by score desc', base = '') {
@@ -330,8 +331,13 @@ test('query diagnostics, empty results, keyboard shortcuts, Vim toggle and cance
   await page.locator('.cm-content').press('Shift+Enter');
   await expect(page.locator('#query-stats')).toContainText('0 rows');
   await expect(page.locator('#empty-results-title')).toHaveText('No events matched this query');
+  await page.locator('.cm-content').press('Alt+Enter');
+  await expect(page.locator('.cm-line').last()).toHaveText('| ');
+  await page.locator('.cm-content').press('Backspace');
+  await page.locator('.cm-content').press('Backspace');
+  await page.locator('.cm-content').press('Backspace');
   await page.locator('.cm-content').press('Control+Enter');
-  await expect(page.locator('.cm-content')).toContainText('|');
+  await expect(page.locator('#query-stats')).toContainText('0 rows');
   await page.locator('#vim-toggle').click();
   await expect(page.locator('#vim-toggle')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#vim-toggle').click();
@@ -448,7 +454,7 @@ test('saved hunts persist, reopen, remove and undo; history clears; query links 
   await page.locator('#hunts-tab').click();
   await page.locator('#saved-query-list .compact-main').click();
   await expect(page.locator('.cm-content')).toHaveText('Telemetry | count');
-  await page.locator('#saved-query-list .compact-action').click();
+  await page.locator('#saved-query-list .compact-action', { hasText: 'Remove' }).click();
   await expect(page.locator('#saved-count')).toHaveText('0');
   await page.locator('#toast-action').click();
   await expect(page.locator('#saved-count')).toHaveText('1');
@@ -1088,7 +1094,7 @@ test('answer drafts persist, wrong answers recover, completion unlocks flag and 
   await page.locator('#active-task-submit').click();
   await expect(page.locator('#active-task-title')).toHaveText('Challenge complete');
   await expect(page.locator('#active-task-progress')).toHaveText('All 2 tasks solved');
-  await expect(page.locator('#active-task-answer-value')).toHaveValue('flag{browser_features_pass}');
+  await expect(page.locator('#active-task-answer-value')).toHaveText('flag{browser_features_pass}');
   await page.locator('#active-task-next').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('flag{browser_features_pass}');
   await page.reload();
@@ -1321,4 +1327,162 @@ test('hostile column names, values and JSON keys render as text in every result 
   expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
   expect(await page.locator('#results-panel img, #results-panel svg[onload], #raw-dialog img, script:not([src])').count()).toBe(0);
   expect(errors).toEqual([]);
+});
+
+test('truncated results, failed first runs and expired access explain themselves', async ({ page }) => {
+  await open(page, 'range x from 1 to 1500 step 1');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^1,000 rows \(truncated\) ·/);
+  await expect(page.locator('#results-truncated')).toContainText('Showing the first 1,000 rows; the query returned more');
+  await edit(page, 'range x from 1 to 10 step 1');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^10 rows ·/);
+  await expect(page.locator('#results-truncated')).toBeHidden();
+
+  await open(page, 'Telemetry | where nosuchfield == 1');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-error')).toBeVisible();
+  await expect(page.locator('#empty-results-title')).toHaveText('The query failed');
+  await expect(page.locator('#empty-results-action')).toHaveText('Edit query');
+  await page.locator('#empty-results-action').click();
+  await expect(page.locator('.cm-content')).toBeFocused();
+
+  await page.route('**/api/query', route => route.fulfill({ status: 401, json: { error: 'this deployment requires its access link' } }));
+  await page.locator('#run-query').click();
+  await expect(page.locator('#access-banner')).toBeVisible();
+  await expect(page.locator('#access-banner')).toContainText('Open the access link');
+});
+
+test('a wrong answer shows its cooldown at once and a refused answer explains itself', async ({ page }) => {
+  const state = {
+    questions: [{ id: 'host', title: 'Identify the first host', prompt: 'Which host has score 3?', solved: false }],
+    totalQuestions: 1, solvedQuestions: 0, completed: false,
+  };
+  await page.route('**/api/questions', route => route.fulfill({ json: state }));
+  await open(page);
+  let answers = 0;
+  await page.route('**/api/questions/*/answer', route => {
+    answers++;
+    return answers === 1
+      ? route.fulfill({ json: { correct: false, alreadySolved: false, retryAfterMs: 4000, state } })
+      : route.fulfill({ status: 429, json: { error: 'wait before trying again', retryAfterMs: 3000 } });
+  });
+  await page.locator('#active-task-answer').fill('certainly-wrong');
+  await page.locator('#active-task-submit').click();
+  await expect(page.locator('#active-task-feedback')).toContainText('does not match');
+  await expect(page.locator('#active-task-cooldown')).toHaveText(/You can answer again in [1-4] seconds?\./);
+  await expect(page.locator('#active-task-submit')).toBeDisabled();
+  await page.locator('#active-task-answer').press('Enter');
+  expect(answers).toBe(1);
+  await page.evaluate(() => {
+    const realNow = Date.now.bind(Date);
+    Date.now = () => realNow() + 5000;
+  });
+  await expect(page.locator('#active-task-submit')).toBeEnabled();
+  await page.locator('#active-task-submit').click();
+  await expect(page.locator('#active-task-feedback')).toContainText('This answer was not checked');
+});
+
+test('hunts can be renamed, exported and imported; history keeps more runs', async ({ page }) => {
+  await open(page, 'Telemetry | count');
+  await page.evaluate(() => localStorage.removeItem('striem.savedQueries'));
+  await page.reload();
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await page.locator('#save-query').click();
+  await page.locator('#save-query-name').fill('Original name');
+  await page.locator('#save-query-form button[type="submit"]').click();
+  await page.locator('#hunts-tab').click();
+  await page.getByRole('button', { name: 'Rename Original name' }).click();
+  await expect(page.locator('#save-query-title')).toHaveText('Rename hunt');
+  await page.locator('#save-query-name').fill('Renamed hunt');
+  await page.locator('#save-query-form button[type="submit"]').click();
+  await expect(page.locator('#saved-query-list')).toContainText('Renamed hunt');
+  await expect(page.locator('#saved-count')).toHaveText('1');
+
+  const download = page.waitForEvent('download');
+  await page.locator('#export-hunts').click();
+  const file = await (await download).path();
+  const exported = JSON.parse(readFileSync(file, 'utf8'));
+  expect(exported.format).toBe('striem-hunts');
+  expect(exported.saved.map((hunt: { name: string }) => hunt.name)).toEqual(['Renamed hunt']);
+
+  const imported = { format: 'striem-hunts', version: 1, saved: [
+    { name: 'Renamed hunt', query: 'Telemetry | count' },
+    { name: 'Shared by a teammate', query: 'Telemetry | take 1' },
+    { name: '', query: 'ignored' },
+  ] };
+  await page.locator('#import-hunts-file').setInputFiles({ name: 'hunts.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)) });
+  await expect(page.locator('#toast-message')).toHaveText('Imported 1 hunt');
+  await expect(page.locator('#saved-count')).toHaveText('2');
+  await page.locator('#import-hunts-file').setInputFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{"saved": 1}') });
+  await expect(page.locator('#toast-message')).toContainText('Could not import hunts');
+
+  await page.evaluate(() => localStorage.setItem('striem.queryHistory', JSON.stringify(
+    Array.from({ length: 60 }, (_, index) => ({ query: `Telemetry | take ${index + 1}`, runAt: new Date().toISOString() })))));
+  await page.reload();
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await page.locator('#run-query').click();
+  await expect(page.locator('#history-count')).toHaveText('50');
+});
+
+test('result actions copy rows, sort with arrows and name mobile pivots', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page, 'Telemetry | project host, score | order by score desc');
+  await run(page, 3);
+  await page.locator('.column-sort[data-column="score"]').click();
+  await expect(page.locator('.column-sort[data-column="score"] .sort-indicator')).toHaveText('▲');
+  await page.locator('.column-sort[data-column="score"]').click();
+  await expect(page.locator('.column-sort[data-column="score"] .sort-indicator')).toHaveText('▼');
+  await page.locator('#result-body tr').first().locator('td.result-value-cell').first().click();
+  await page.locator('#copy-result-row').click();
+  expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual({ host: 'alpha', score: 3 });
+  // Only the layout on screen is rendered.
+  await expect(page.locator('.mobile-result-card')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.mobile-result-card')).toHaveCount(3);
+  await expect(page.locator('#result-body tr')).toHaveCount(0);
+  await expect(page.locator('.mobile-pivot-action').first()).toHaveText('Filter host');
+  await expect(page.locator('.mobile-pivot-action').nth(1)).toHaveText('Exclude host');
+});
+
+test('the starting query uses a real table and long flags stay readable', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await expect(page.locator('#source-list button')).toHaveCount(5);
+  await expect(page.locator('.cm-line').first()).not.toHaveText('Events');
+  await expect(page.locator('.cm-line').first()).toHaveText(/^(Telemetry|Compressed)$/);
+  await expect(page).toHaveTitle(/\| Striem$/);
+
+  const flag = `flag{${'very_long_flag_segment_'.repeat(8)}}`;
+  await page.route('**/api/questions', route => route.fulfill({ json: {
+    questions: [{ id: 'host', title: 'Host', prompt: 'Find host', solved: true, answer: 'alpha' }],
+    totalQuestions: 1, solvedQuestions: 1, completed: true, flag,
+  } }));
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.reload();
+    await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+    const value = page.locator('#active-task-answer-value');
+    await expect(value).toHaveText(flag);
+    expect(await value.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
+test('narrow screens can expand a clamped task prompt', async ({ page }) => {
+  const prompt = `Find the account that ${'pivoted through several hosts and '.repeat(8)}reached the domain controller.`;
+  await page.route('**/api/questions', route => route.fulfill({ json: {
+    questions: [{ id: 'long', title: 'Long task', prompt, solved: false }],
+    totalQuestions: 1, solvedQuestions: 0, completed: false,
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const toggle = page.locator('#active-task-prompt-toggle');
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const height = await page.locator('#active-task-prompt').evaluate(element => element.scrollHeight - element.clientHeight);
+  expect(height).toBeLessThanOrEqual(1);
+  await toggle.click();
+  await expect(toggle).toHaveText('Show full task');
 });

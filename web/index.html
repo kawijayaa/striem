@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>striem</title>
+  <title>Striem</title>
   <link rel="preload" href="/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/src/style.css">
 </head>
@@ -20,7 +20,7 @@
 
   <section id="ingestion-screen" class="ingestion-screen" aria-labelledby="ingestion-title" aria-describedby="ingestion-detail" aria-live="polite">
     <div class="ingestion-card">
-      <strong class="brand-name">striem</strong>
+      <strong class="brand-name">Striem</strong>
       <span id="ingestion-challenge-name" class="ingestion-challenge-name hidden"></span>
       <div class="ingestion-spinner" aria-hidden="true"></div>
       <h1 id="ingestion-title">Preparing investigation data</h1>
@@ -35,10 +35,15 @@
     <div class="workspace-shell">
 
   <nav class="app-nav" aria-label="Application">
-    <strong class="brand-name">striem</strong>
+    <strong class="brand-name">Striem</strong>
     <span id="challenge-name" class="challenge-name">Investigation workspace</span>
     <a id="kusto-link" class="hidden" href="/kusto.html">Kusto service</a>
   </nav>
+
+  <div id="access-banner" class="access-banner hidden" role="alert">
+    <strong>Access expired.</strong>
+    <span>Open the access link from your organizers again to keep working. Your query and drafts stay in this browser.</span>
+  </div>
 
   <div class="workspace-context-stack">
     <section id="active-task-bar" class="active-task-bar hidden" aria-labelledby="active-task-title" aria-busy="true">
@@ -46,6 +51,7 @@
         <span id="active-task-progress" class="active-task-progress">Loading investigation tasks</span>
         <h2 id="active-task-title">Preparing workspace</h2>
         <p id="active-task-prompt">Loading the active task. You can query the prepared telemetry while this completes.</p>
+        <button id="active-task-prompt-toggle" class="text-action active-task-prompt-toggle hidden" type="button" aria-controls="active-task-prompt" aria-expanded="false">Show full task</button>
       </div>
       <div class="active-task-links">
         <button id="show-all-tasks" class="secondary" type="button">View all tasks</button>
@@ -57,7 +63,7 @@
         <span id="active-task-cooldown" class="active-task-cooldown hidden" aria-live="polite"></span>
       </form>
       <div id="active-task-resolution" class="active-task-resolution hidden">
-        <input id="active-task-answer-value" type="text" readonly aria-label="Correct answer">
+        <output id="active-task-answer-value" class="active-task-answer-value" aria-label="Correct answer"></output>
         <button id="active-task-next" class="secondary" type="button">Next task</button>
       </div>
       <p id="active-task-feedback" class="active-task-feedback hidden" role="alert"></p>
@@ -102,7 +108,12 @@
             <button id="saved-view" class="tab query-view-tab selected" role="tab" aria-selected="true" aria-controls="saved-query-list" tabindex="0">Saved <span class="count" id="saved-count">0</span></button>
             <button id="history-view" class="tab query-view-tab" role="tab" aria-selected="false" aria-controls="query-history" tabindex="-1">Recent <span class="count" id="history-count">0</span></button>
           </div>
-          <button id="clear-history" class="text-action hidden" type="button">Clear recent</button>
+          <div class="hunt-actions">
+            <button id="export-hunts" class="text-action" type="button">Export</button>
+            <button id="import-hunts" class="text-action" type="button">Import</button>
+            <input id="import-hunts-file" class="hidden" type="file" accept="application/json,.json" tabindex="-1" aria-hidden="true">
+            <button id="clear-history" class="text-action hidden" type="button">Clear recent</button>
+          </div>
         </div>
         <div id="saved-query-list" class="compact-list" role="tabpanel" aria-labelledby="saved-view"></div>
         <div id="query-history" class="compact-list hidden" role="tabpanel" aria-labelledby="history-view"></div>
@@ -113,7 +124,7 @@
       <div class="panel-toolbar">
         <div class="query-toolbar-title"><strong>Query</strong><span>KQL</span></div>
         <div class="toolbar-actions">
-          <button id="run-query" class="primary" type="button" title="Run query (Shift+Enter)" aria-keyshortcuts="Shift+Enter">
+          <button id="run-query" class="primary" type="button" title="Run query (Shift+Enter or Ctrl+Enter)" aria-keyshortcuts="Shift+Enter Control+Enter">
             <span id="run-label">Run query</span>
           </button>
           <button id="save-query" class="secondary" type="button">Save hunt</button>
@@ -137,6 +148,7 @@
       </div>
 
       <p id="results-notice" class="results-notice hidden" role="status" aria-live="polite"></p>
+      <p id="results-truncated" class="results-notice results-truncated hidden" role="status" aria-live="polite"></p>
       <div id="results-content" class="results-content" tabindex="0">
         <div id="result-timeline" class="timeline hidden">
           <div class="timeline-heading">
@@ -155,6 +167,7 @@
             <button id="filter-result-value" class="secondary" type="button">Filter to value</button>
             <button id="exclude-result-value" class="secondary" type="button">Exclude value</button>
             <button id="copy-result-value" class="secondary" type="button">Copy value</button>
+            <button id="copy-result-row" class="secondary" type="button">Copy row</button>
           </div>
         </div>
 
@@ -222,7 +235,7 @@
       </div>
       <div class="dialog-actions">
         <button type="button" class="secondary dialog-cancel">Cancel</button>
-        <button type="submit" class="primary">Save hunt</button>
+        <button id="save-query-submit" type="submit" class="primary">Save hunt</button>
       </div>
     </form>
   </dialog>

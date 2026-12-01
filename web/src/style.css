@@ -1505,7 +1505,9 @@ pre mark {
 }
 
 @media (min-width: 901px) and (max-width: 1180px) {
-  .vim-toggle { display: none; }
+  /* Keep every command reachable on medium screens by wrapping the bar. */
+  .query-panel .panel-toolbar { flex-wrap: wrap; height: auto; min-height: 44px; row-gap: 6px; padding-block: 6px; }
+  .query-panel .toolbar-actions { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1738,7 +1740,7 @@ dialog { box-shadow: 0 24px 64px rgba(0, 0, 0, .55), 0 0 0 1px var(--rule); }
   min-width: 0;
   justify-content: flex-end;
 }
-.active-task-resolution input {
+.active-task-resolution .active-task-answer-value {
   width: min(220px, 100%);
   min-width: 0;
   height: 36px;
@@ -1889,7 +1891,7 @@ dialog { box-shadow: 0 24px 64px rgba(0, 0, 0, .55), 0 0 0 1px var(--rule); }
   .active-task-form input { min-height: 42px; font-size: 16px; }
   .active-task-form .primary { min-height: 42px; }
   .active-task-resolution { justify-content: stretch; }
-  .active-task-resolution input { flex: 1; }
+  .active-task-resolution .active-task-answer-value { flex: 1; }
   .result-value-actions {
     align-items: stretch;
     flex-direction: column;
@@ -2039,7 +2041,7 @@ body::before { background: #f5f5f5; }
   border-color: #005fb8;
   box-shadow: inset 0 -2px #005fb8;
 }
-.active-task-resolution input { color: #107c10; }
+.active-task-resolution .active-task-answer-value { color: #107c10; }
 .active-task-feedback { color: #a4262c; border-top-color: rgba(164, 38, 44, .22); }
 
 .console-layout { background: #f5f5f5; }
@@ -2389,7 +2391,7 @@ body, body::before, .app-shell, .workspace-shell, .console-layout { background: 
   border-color: #75baf2;
   box-shadow: inset 0 -2px #75baf2;
 }
-.active-task-resolution input { color: #8fd18f; }
+.active-task-resolution .active-task-answer-value { color: #8fd18f; }
 .active-task-feedback { color: #f59aa2; border-top-color: #7d3e44; }
 
 .panel, .side-panel, .results-panel, .results-content { color: #f3f2f1; background: #252423; border-color: #3b3a39; }
@@ -2571,7 +2573,7 @@ pre mark { color: #201f1e; background: #f7d774; }
   dialog .secondary,
   dialog .danger { min-height: 42px; }
   .mobile-run-query { min-width: 96px; min-height: 44px; }
-  .queries-pane-head > .text-action { min-height: 40px; }
+  .queries-pane-head .text-action { min-height: 40px; }
 }
 
 .primary:disabled { cursor: not-allowed; }
@@ -2617,7 +2619,7 @@ dialog { max-height: calc(100dvh - 32px); }
   .dialog-search input, .dialog-form-body input { min-height: 42px; font-size: 16px; }
   .dialog-toolbar .muted-inline { flex: 1; }
   .dialog-head > button { width: 42px; }
-  .active-task-resolution input { min-height: 42px; }
+  .active-task-resolution .active-task-answer-value { min-height: 42px; }
   .toast-action { min-height: 42px; }
 }
 @media (max-width: 900px) and (max-height: 600px) {
@@ -2711,3 +2713,41 @@ dialog { max-height: calc(100dvh - 32px); }
 @media (pointer: coarse) {
   .cm-editor .hunting-completions > ul > li { min-height: 40px; }
 }
+
+/* ---------- 27. Production refinements ----------------------------------- */
+
+/* The flag or solved answer wraps instead of hiding behind an ellipsis. */
+.active-task-resolution .active-task-answer-value {
+  display: flex;
+  align-items: center;
+  width: auto;
+  max-width: min(520px, 100%);
+  height: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.active-task-copy p.expanded { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.active-task-prompt-toggle { margin-top: 2px; padding: 0; font-size: 11.5px; }
+
+.access-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 16px;
+  color: #f3f2f1;
+  background: #442726;
+  border-bottom: 1px solid #f1707b;
+  font: 400 12.5px/1.45 var(--font-sans);
+}
+.access-banner.hidden { display: none; }
+
+.results-truncated { color: #f3f2f1; background: #3d3320; border-bottom: 1px solid #c19c00; }
+
+.hunt-actions { display: flex; align-items: center; gap: 10px; }
+
+.mobile-pivot-action { flex: 1 1 0; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pivot buttons name their column, so they get a row of their own. */
+.mobile-result-card-actions { display: flex; grid-row: auto; grid-column: 1 / -1; gap: 6px; }

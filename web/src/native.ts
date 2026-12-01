@@ -51,7 +51,8 @@ form.addEventListener('submit', async event => {
   } finally { controller = null; controls(); }
 });
 query.addEventListener('keydown', event => {
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); form.requestSubmit(); }
+  // Shift+Enter and Ctrl+Enter run, as in the hunting workspace.
+  if (event.key === 'Enter' && !event.altKey && (event.shiftKey || event.ctrlKey || event.metaKey)) { event.preventDefault(); form.requestSubmit(); }
 });
 download.addEventListener('click', () => {
   if (responseText === null) return;

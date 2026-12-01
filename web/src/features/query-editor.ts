@@ -10,9 +10,9 @@ import {
 } from '@codemirror/language';
 import { setDiagnostics } from '@codemirror/lint';
 import { Compartment, EditorState } from '@codemirror/state';
+import type { Extension } from '@codemirror/state';
 import { drawSelection, dropCursor, EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { Vim, vim } from '@replit/codemirror-vim';
 import type { QueryError } from '../types';
 import { queryCompletionContext } from './completion-context';
 import { expressionOperatorDefinitions } from './expression-operators';
@@ -303,7 +303,7 @@ export interface QueryEditor {
   view: EditorView;
   clearDiagnostics(): void;
   showDiagnostic(error: QueryError): void;
-  toggleVim(button: HTMLButtonElement): void;
+  toggleVim(button: HTMLButtonElement): Promise<void>;
 }
 
 export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
@@ -390,11 +390,14 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
         }),
         EditorView.contentAttributes.of({
           'aria-label': 'KQL query editor',
-          'aria-keyshortcuts': 'Shift+Enter Control+Enter Control+Space',
+          'aria-keyshortcuts': 'Shift+Enter Control+Enter Alt+Enter Control+Space',
         }),
         keymap.of([
           { key: 'Shift-Enter', run: () => { options.onRun(); return true; } },
-          { key: 'Ctrl-Enter', run: insertPipelineLine },
+          // Ctrl+Enter runs as on the native console; Alt+Enter starts a new
+          // pipeline line.
+          { key: 'Mod-Enter', run: () => { options.onRun(); return true; } },
+          { key: 'Alt-Enter', run: insertPipelineLine },
           { key: 'Tab', run: view => completionStatus(view.state) === 'active' && acceptCompletion(view) },
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -406,12 +409,21 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
     parent: options.parent,
   });
 
-  Vim.defineEx('write', 'w', options.onRun);
-  for (const mode of ['normal', 'visual']) {
-    Vim.noremap('y', '"+y', mode);
-    Vim.noremap('Y', '"+Y', mode);
-    Vim.noremap('p', '"+p', mode);
-    Vim.noremap('P', '"+P', mode);
+  // Vim bindings are a separate chunk, loaded the first time they are
+  // turned on.
+  let vimExtension: Extension | null = null;
+  async function loadVim(): Promise<Extension> {
+    if (vimExtension) return vimExtension;
+    const { Vim, vim } = await import('@replit/codemirror-vim');
+    Vim.defineEx('write', 'w', options.onRun);
+    for (const mode of ['normal', 'visual']) {
+      Vim.noremap('y', '"+y', mode);
+      Vim.noremap('Y', '"+Y', mode);
+      Vim.noremap('p', '"+p', mode);
+      Vim.noremap('P', '"+P', mode);
+    }
+    vimExtension = vim();
+    return vimExtension;
   }
 
   return {
@@ -431,12 +443,21 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
         message: error.error || error.message || 'Invalid query',
       }]));
     },
-    toggleVim(button) {
-      vimEnabled = !vimEnabled;
+    async toggleVim(button) {
+      const enable = !vimEnabled;
+      let extension: Extension = [];
+      if (enable) {
+        try {
+          extension = await loadVim();
+        } catch {
+          return;
+        }
+      }
+      vimEnabled = enable;
       button.textContent = `Vim: ${vimEnabled ? 'On' : 'Off'}`;
       button.classList.toggle('active', vimEnabled);
       button.setAttribute('aria-pressed', String(vimEnabled));
-      view.dispatch({ effects: vimCompartment.reconfigure(vimEnabled ? vim() : []) });
+      view.dispatch({ effects: vimCompartment.reconfigure(extension) });
     },
   };
 }

@@ -23,6 +23,9 @@ export interface QueryResult {
   rowCount: number;
   durationMs: number;
   visualization?: QueryVisualization;
+  /** Set when the server returned only part of the result, and why. */
+  truncated?: 'rows' | 'size';
+  rowLimit?: number;
 }
 
 export interface FieldMetadata {
@@ -49,6 +52,7 @@ export interface SchemaResponse {
 export interface SchemaTable {
   name: string;
   description: string;
+  eventCount?: number;
 }
 
 export interface SavedQuery {
@@ -82,5 +86,7 @@ export interface ChallengeState {
 export interface AnswerResponse {
   correct: boolean;
   alreadySolved?: boolean;
+  /** The cooldown a wrong answer started, in milliseconds. */
+  retryAfterMs?: number;
   state: ChallengeState;
 }

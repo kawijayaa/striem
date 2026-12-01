@@ -1,5 +1,5 @@
 import type { Completion } from '@codemirror/autocomplete';
-import { request } from './api';
+import { accessRequiredEvent, request } from './api';
 import { createQueryEditor } from './features/query-editor';
 import {
   nextResultSort,
@@ -76,6 +76,8 @@ const timeline = createTimeline({
   end: $('#timeline-end'),
 }, addTimelineFilter);
 const availableTables = new Set(['Events']);
+/** How many recent hunts the browser keeps. */
+const maxQueryHistory = 50;
 
 let commonFields: FieldMetadata[] = [];
 let fieldGroups: FieldGroup[] = [];
@@ -90,6 +92,8 @@ let fieldsController: AbortController | null = null;
 let queryHistory = readQueryHistory(browserStorage);
 let savedQueries = readSavedQueries(browserStorage);
 let queryLibraryView: 'saved' | 'history' = 'saved';
+/** The saved hunt the save dialog renames, if it is renaming one. */
+let renamingHuntId: string | null = null;
 let sidePanelView: 'fields' | 'questions' | 'hunts' = 'fields';
 let lastResult: QueryResult | null = null;
 let lastResultQuery: string | null = null;
@@ -97,7 +101,7 @@ let queryOutcome: 'idle' | 'success' | 'failed' | 'canceled' = 'idle';
 let resultSort: ResultSort = { column: null, direction: 'asc' };
 const resultColumnWidths = new Map<string, number>();
 let selectedResultKey: string | null = null;
-let selectedResultValue: { column: string; value: unknown } | null = null;
+let selectedResultValue: { column: string; value: unknown; row: EventRow } | null = null;
 let queryRunning = false;
 let queryController: AbortController | null = null;
 let validationTimer: number | undefined;
@@ -134,9 +138,10 @@ function nextUnsolvedQuestionId(afterQuestionId: string): string | null {
   return null;
 }
 
+const defaultQuery = 'Events\n| order by TimeGenerated desc\n| take 100';
 const queryEditor = createQueryEditor({
   parent: $('#query'),
-  initialDocument: sharedQuery || 'Events\n| order by TimeGenerated desc\n| take 100',
+  initialDocument: sharedQuery || defaultQuery,
   availableTables,
   getTableCompletions: () => tableCompletions,
   getFieldCompletions: () => {
@@ -281,7 +286,7 @@ async function runQuery() {
       mobileWorkspace.show('results');
     }
     const stats = $('#query-stats');
-    stats.textContent = `${formatCount(result.rowCount, 'row')} · ${result.durationMs} ms`;
+    stats.textContent = `${formatCount(result.rowCount, 'row')}${result.truncated ? ' (truncated)' : ''} · ${result.durationMs} ms`;
     stats.title = '';
     if (result.visualization) {
       // Striem shows rendered results as a table; the annotation is reported.
@@ -306,6 +311,7 @@ async function runQuery() {
     errorBox.classList.remove('hidden');
     $('#query-stats').textContent = 'Query failed';
     queryEditor.showDiagnostic(queryError);
+    if (!lastResult) renderFailedQueryState(Boolean(queryError.position));
   } finally {
     window.clearInterval(elapsedTimer);
     queryRunning = false;
@@ -320,6 +326,18 @@ async function runQuery() {
     $('#results-content').removeAttribute('aria-busy');
     updateResultNotice();
   }
+}
+
+// renderFailedQueryState replaces the first-run prompt after a failure, so
+// the empty results do not offer to run the same failing query again.
+function renderFailedQueryState(positioned: boolean): void {
+  $('#empty-results-title').textContent = 'The query failed';
+  $('#empty-results-detail').textContent = positioned
+    ? 'The error is marked in the editor. Fix it, then run the query again.'
+    : 'Read the error under the editor, adjust the query, then run it again.';
+  const action = $<HTMLButtonElement>('#empty-results-action');
+  action.textContent = 'Edit query';
+  action.dataset.action = 'edit';
 }
 
 function sortedResultRows(result: QueryResult): EventRow[] {
@@ -433,8 +451,8 @@ function createRowAction(
   return button;
 }
 
-function selectResultValue(element: HTMLElement, column: string, value: unknown): void {
-  selectedResultValue = { column, value };
+function selectResultValue(element: HTMLElement, column: string, value: unknown, row: EventRow): void {
+  selectedResultValue = { column, value, row };
   document.querySelectorAll('.result-value-selected').forEach(candidate => candidate.classList.remove('result-value-selected'));
   element.classList.add('result-value-selected');
   const displayValue = resultValue(value);
@@ -507,7 +525,7 @@ function renderMobileResult(row: EventRow, rowKey: string, columns: string[]): H
       valueButton.type = 'button';
       valueButton.textContent = resultValue(row[column]);
       valueButton.title = `Select ${column} value`;
-      valueButton.addEventListener('click', () => selectResultValue(valueButton, column, row[column]));
+      valueButton.addEventListener('click', () => selectResultValue(valueButton, column, row[column], row));
       value.append(valueButton);
       item.append(term, value);
       list.append(item);
@@ -523,13 +541,13 @@ function renderMobileResult(row: EventRow, rowKey: string, columns: string[]): H
     const filter = document.createElement('button');
     filter.className = 'mobile-pivot-action';
     filter.type = 'button';
-    filter.textContent = 'Filter';
+    filter.textContent = `Filter ${pivotColumn}`;
     filter.setAttribute('aria-label', `Filter to ${pivotColumn} ${resultValue(row[pivotColumn])}`);
     filter.addEventListener('click', () => pivotOnValue(pivotColumn, row[pivotColumn], false));
     const exclude = document.createElement('button');
     exclude.className = 'mobile-pivot-action';
     exclude.type = 'button';
-    exclude.textContent = 'Exclude';
+    exclude.textContent = `Exclude ${pivotColumn}`;
     exclude.setAttribute('aria-label', `Exclude ${pivotColumn} ${resultValue(row[pivotColumn])}`);
     exclude.addEventListener('click', () => pivotOnValue(pivotColumn, row[pivotColumn], true));
     actions.append(filter, exclude);
@@ -540,8 +558,16 @@ function renderMobileResult(row: EventRow, rowKey: string, columns: string[]): H
   return card;
 }
 
+const mobileLayout = window.matchMedia('(max-width: 600px)');
+mobileLayout.addEventListener('change', () => {
+  if (lastResult) renderResults(lastResult, false);
+});
+
 function renderResults(result: QueryResult, resetSort = true): void {
   lastResult = result;
+  // Only the layout on screen is built: rendering both the table and the
+  // mobile cards doubled the DOM and slowed sorting.
+  const mobile = mobileLayout.matches;
   clearSelectedResultValue();
   if (resetSort) resultSort = { column: null, direction: 'asc' };
   const head = $('#result-head');
@@ -569,7 +595,8 @@ function renderResults(result: QueryResult, resetSort = true): void {
       th.setAttribute('aria-sort', resultSort.direction === 'asc' ? 'ascending' : 'descending');
       const indicator = document.createElement('span');
       indicator.className = 'sort-indicator';
-      indicator.textContent = resultSort.direction === 'asc' ? 'up' : 'down';
+      indicator.setAttribute('aria-hidden', 'true');
+      indicator.textContent = resultSort.direction === 'asc' ? '▲' : '▼';
       sort.append(indicator);
     } else {
       th.setAttribute('aria-sort', 'none');
@@ -580,6 +607,10 @@ function renderResults(result: QueryResult, resetSort = true): void {
   });
   head.append(headerRow);
   sortedResultRows(result).forEach((row, rowIndex) => {
+    if (mobile) {
+      mobileList.append(renderMobileResult(row, resultRowKey(result, row), result.columns));
+      return;
+    }
     const tr = document.createElement('tr');
     tr.style.setProperty('--row', String(Math.min(rowIndex, 16)));
     const rowKey = resultRowKey(result, row);
@@ -657,8 +688,8 @@ function renderResults(result: QueryResult, resetSort = true): void {
         td.tabIndex = firstFocusableValue ? 0 : -1;
         firstFocusableValue = false;
         td.setAttribute('aria-label', `${column}: ${resultValue(value)}. Press Enter to filter or Shift+Enter to exclude.`);
-        td.addEventListener('focus', () => selectResultValue(td, column, value));
-        td.addEventListener('click', () => selectResultValue(td, column, value));
+        td.addEventListener('focus', () => selectResultValue(td, column, value, row));
+        td.addEventListener('click', () => selectResultValue(td, column, value, row));
         td.addEventListener('keydown', event => {
           if (event.key === 'Enter') {
             event.preventDefault();
@@ -691,7 +722,6 @@ function renderResults(result: QueryResult, resetSort = true): void {
       tr.append(td);
     });
     body.append(tr);
-    mobileList.append(renderMobileResult(row, rowKey, result.columns));
   });
   const emptyState = $('#empty-results');
   emptyState.classList.toggle('hidden', result.rows.length > 0);
@@ -705,7 +735,21 @@ function renderResults(result: QueryResult, resetSort = true): void {
   $('#table-wrap').classList.toggle('hidden', result.rows.length === 0);
   mobileList.classList.toggle('hidden', result.rows.length === 0);
   $('#mobile-result-count').textContent = result.rowCount.toLocaleString();
+  renderTruncation(result);
   timeline.render(result.rows);
+}
+
+// renderTruncation says when the rows shown are only part of the result.
+function renderTruncation(result: QueryResult): void {
+  const notice = $('#results-truncated');
+  const shown = formatCount(result.rowCount, 'row');
+  const message = result.truncated === 'rows'
+    ? `Showing the first ${shown}; the query returned more. Add filters, summarize or take to see the rest.`
+    : result.truncated === 'size'
+      ? `Showing the first ${shown}; the rest exceed the size the server sends. Project fewer columns or add filters.`
+      : '';
+  notice.textContent = message;
+  notice.classList.toggle('hidden', !message);
 }
 
 function addTimelineFilter(start: Date, end: Date): void {
@@ -734,6 +778,16 @@ function pivotOnValue(column: string, value: unknown, negate: boolean): void {
       replaceQuery(previous);
     },
   });
+}
+
+async function copySelectedResultRow(): Promise<void> {
+  if (!selectedResultValue) return;
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(selectedResultValue.row, null, 2));
+    showToast('Copied the row as JSON');
+  } catch {
+    showToast('Could not copy the row. Open its details and copy the JSON there.');
+  }
 }
 
 async function copySelectedResultValue(): Promise<void> {
@@ -766,7 +820,7 @@ function recordQuery(query: string): void {
   queryHistory = [
     { query: normalized, runAt: new Date().toISOString() },
     ...queryHistory.filter(item => item.query !== normalized),
-  ].slice(0, 10);
+  ].slice(0, maxQueryHistory);
   writeStored(storageKeys.history, queryHistory);
   renderQueryLibrary();
 }
@@ -778,6 +832,9 @@ function saveCurrentQuery() {
     editor.focus();
     return;
   }
+  renamingHuntId = null;
+  $('#save-query-title').textContent = 'Save hunt';
+  $('#save-query-submit').textContent = 'Save hunt';
   $<HTMLInputElement>('#save-query-name').value = queryLabel(query);
   $<HTMLDialogElement>('#save-query-dialog').showModal();
   $<HTMLInputElement>('#save-query-name').select();
@@ -831,6 +888,19 @@ function createQueryListItem(item: SavedQuery | QueryHistoryItem): HTMLElement {
   });
   container.append(open);
   if (saved) {
+    const rename = document.createElement('button');
+    rename.className = ui.compactAction;
+    rename.textContent = 'Rename';
+    rename.setAttribute('aria-label', `Rename ${item.name}`);
+    rename.addEventListener('click', () => {
+      renamingHuntId = item.id;
+      $('#save-query-title').textContent = 'Rename hunt';
+      $('#save-query-submit').textContent = 'Rename hunt';
+      $<HTMLInputElement>('#save-query-name').value = item.name;
+      $<HTMLDialogElement>('#save-query-dialog').showModal();
+      $<HTMLInputElement>('#save-query-name').select();
+    });
+    container.append(rename);
     const remove = document.createElement('button');
     remove.className = ui.compactAction;
     remove.textContent = 'Remove';
@@ -881,6 +951,18 @@ function renderQueryLibrary() {
   ));
   savedQueries.forEach(item => savedList.append(createQueryListItem(item)));
   queryHistory.forEach(item => historyList.append(createQueryListItem(item)));
+}
+
+function parseHuntExport(value: unknown): SavedQuery[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid export');
+  const record = value as Record<string, unknown>;
+  if (record.format !== 'striem-hunts' || !Array.isArray(record.saved)) throw new Error('invalid export');
+  return record.saved.filter((item): item is SavedQuery => Boolean(item) && typeof item === 'object'
+    && typeof (item as SavedQuery).name === 'string' && typeof (item as SavedQuery).query === 'string'
+    && (item as SavedQuery).name.trim() !== '' && (item as SavedQuery).query.trim() !== ''
+    && (item as SavedQuery).name.length <= 80 && (item as SavedQuery).query.length <= 32 << 10)
+    .slice(0, 500)
+    .map(item => ({ id: '', name: item.name.trim(), query: item.query, savedAt: typeof item.savedAt === 'string' ? item.savedAt : new Date().toISOString() }));
 }
 
 function createHuntEmpty(title: string, detail: string, action: string, handler: () => void): HTMLElement {
@@ -952,6 +1034,18 @@ function showInvestigationPanel(view: 'questions' | 'hunts'): void {
   });
 }
 
+// startOnLargestTable points the untouched starting query at the largest
+// table: the Events union spreads every table's columns, mostly empty.
+function startOnLargestTable(): void {
+  if (sharedQuery || editor.state.doc.toString() !== defaultQuery) return;
+  const largest = dataSources.filter(source => source.name !== 'Events')
+    .sort((left, right) => (right.eventCount ?? 0) - (left.eventCount ?? 0))[0];
+  if (!largest) return;
+  const query = replaceQuerySource(defaultQuery, largest.name);
+  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: query } });
+  activeTable = largest.name;
+}
+
 function renderDataSources(): void {
   if (!fieldsReady) return;
   const list = $('#source-list');
@@ -1011,10 +1105,21 @@ function updateActiveTaskCooldown(question: InvestigationQuestion): void {
     return;
   }
   const seconds = Math.max(1, Math.ceil(remaining / 1000));
-  status.textContent = `Wait ${seconds} second${seconds === 1 ? '' : 's'} before trying again.`;
+  status.textContent = `You can answer again in ${seconds} second${seconds === 1 ? '' : 's'}.`;
   status.classList.remove('hidden');
   input.disabled = questionSubmitting;
   submit.disabled = true;
+}
+
+// syncPromptToggle offers the full task text when narrow screens clamp it.
+function syncPromptToggle(): void {
+  const prompt = $('#active-task-prompt');
+  const toggle = $<HTMLButtonElement>('#active-task-prompt-toggle');
+  const expanded = prompt.classList.contains('expanded');
+  const clamped = prompt.scrollHeight > prompt.clientHeight + 1;
+  toggle.classList.toggle('hidden', !expanded && !clamped);
+  toggle.textContent = expanded ? 'Show less' : 'Show full task';
+  toggle.setAttribute('aria-expanded', String(expanded));
 }
 
 function renderActiveTask(): void {
@@ -1028,7 +1133,7 @@ function renderActiveTask(): void {
   const input = $<HTMLInputElement>('#active-task-answer');
   const submit = $<HTMLButtonElement>('#active-task-submit');
   const resolution = $('#active-task-resolution');
-  const answerValue = $<HTMLInputElement>('#active-task-answer-value');
+  const answerValue = $<HTMLOutputElement>('#active-task-answer-value');
   const next = $<HTMLButtonElement>('#active-task-next');
   const feedback = $('#active-task-feedback');
   bar.setAttribute('aria-busy', String(!questionsLoaded));
@@ -1058,7 +1163,8 @@ function renderActiveTask(): void {
   prompt.textContent = challengeState.completed
     ? 'Every task is solved. Copy the flag and submit it to the CTF platform.'
     : question.prompt;
-  if (!lastResult) {
+  syncPromptToggle();
+  if (!lastResult && queryOutcome !== 'failed') {
     $('#empty-results-title').textContent = challengeState.completed ? 'Run a query' : `Run a query for “${question.title}”`;
     $('#empty-results-detail').textContent = 'Start with the prepared query, then use Fields to add the evidence you need. Press Shift+Enter to run.';
     const emptyAction = $<HTMLButtonElement>('#empty-results-action');
@@ -1067,7 +1173,7 @@ function renderActiveTask(): void {
   }
 
   if (challengeState.completed && challengeState.flag) {
-    answerValue.value = challengeState.flag;
+    answerValue.textContent = challengeState.flag;
     answerValue.setAttribute('aria-label', `Unlocked flag: ${challengeState.flag}`);
     answerValue.setAttribute('title', challengeState.flag);
     next.textContent = 'Copy flag';
@@ -1077,7 +1183,7 @@ function renderActiveTask(): void {
   }
 
   if (question.solved && question.answer) {
-    answerValue.value = question.answer;
+    answerValue.textContent = question.answer;
     answerValue.setAttribute('aria-label', `Correct answer: ${question.answer}`);
     answerValue.removeAttribute('title');
     const nextQuestion = challengeState.questions.find(candidate => !candidate.solved);
@@ -1168,6 +1274,9 @@ async function submitActiveQuestion(): Promise<void> {
       showToast(message);
     } else {
       questionFeedback.set(question.id, 'That answer does not match. Check the requested format and your evidence, then try again.');
+      // The wrong answer started a cooldown; show it now rather than after
+      // a second answer is refused.
+      if (result.retryAfterMs) questionCooldowns.set(question.id, Date.now() + result.retryAfterMs);
     }
   } catch (error) {
     questionRequestGeneration++;
@@ -1176,7 +1285,7 @@ async function submitActiveQuestion(): Promise<void> {
     if (retry > 0) questionCooldowns.set(question.id, Date.now() + retry);
     const serverMessage = queryError.error || queryError.message;
     const message = retry > 0
-      ? 'Too many attempts. Your answer was not submitted; wait for the retry timer, then try again.'
+      ? 'Answers to this task are paused for a moment. This answer was not checked; send it again when the timer ends.'
       : controller.signal.aborted || !serverMessage || /invalid server response|failed to fetch/i.test(serverMessage)
         ? 'The answer service did not respond. Your draft is kept; try again.'
         : serverMessage;
@@ -1270,7 +1379,7 @@ function renderActiveTaskFailure(): void {
   $('#active-task-prompt').textContent = 'The query editor is still available. Try loading the tasks again.';
   $('#active-task-form').classList.add('hidden');
   $('#active-task-feedback').classList.add('hidden');
-  $<HTMLInputElement>('#active-task-answer-value').value = '';
+  $('#active-task-answer-value').textContent = '';
   const resolution = $('#active-task-resolution');
   const retry = $<HTMLButtonElement>('#active-task-next');
   retry.textContent = 'Retry tasks';
@@ -1394,7 +1503,7 @@ async function loadFields() {
     const challengeLabel = $('#challenge-name');
     challengeLabel.textContent = challengeName;
     challengeLabel.setAttribute('title', challengeName);
-    document.title = `${challengeName} | striem`;
+    document.title = `${challengeName} | Striem`;
     availableTables.clear();
     availableTables.add('Events');
     fieldGroups.forEach(group => availableTables.add(group.table));
@@ -1414,6 +1523,7 @@ async function loadFields() {
       ...fieldGroups.map(group => ({ label: group.table, type: 'class' })),
     ];
     fieldsReady = true;
+    startOnLargestTable();
     renderDataSources();
     renderFields($<HTMLInputElement>('#field-search').value);
   } catch {
@@ -1438,8 +1548,54 @@ document.querySelectorAll<HTMLDialogElement>('.form-dialog').forEach(dialog => {
 
 $('#save-query-form').addEventListener('submit', event => {
   event.preventDefault();
-  saveNamedQuery($<HTMLInputElement>('#save-query-name').value);
+  const name = $<HTMLInputElement>('#save-query-name').value.trim();
+  if (renamingHuntId) {
+    if (name) {
+      savedQueries = savedQueries.map(query => query.id === renamingHuntId ? { ...query, name } : query);
+      if (writeStored(storageKeys.saved, savedQueries)) showToast('Hunt renamed');
+      renderQueryLibrary();
+    }
+    renamingHuntId = null;
+  } else {
+    saveNamedQuery(name);
+  }
   $<HTMLDialogElement>('#save-query-dialog').close();
+});
+
+// Hunts export to a JSON file and import from one, so a team can share
+// proven queries between browsers.
+$('#export-hunts').addEventListener('click', () => {
+  const file = new Blob([JSON.stringify({ format: 'striem-hunts', version: 1, saved: savedQueries }, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'striem-hunts.json';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`Exported ${formatCount(savedQueries.length, 'saved hunt')}`);
+});
+$('#import-hunts').addEventListener('click', () => $<HTMLInputElement>('#import-hunts-file').click());
+$<HTMLInputElement>('#import-hunts-file').addEventListener('change', async event => {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 2 << 20) throw new Error('too large');
+    const imported = parseHuntExport(JSON.parse(await file.text()));
+    const known = new Set(savedQueries.map(query => `${query.name}\u0000${query.query}`));
+    const added = imported.filter(query => !known.has(`${query.name}\u0000${query.query}`)).map(query => ({
+      ...query, id: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`,
+    }));
+    savedQueries = [...added, ...savedQueries];
+    if (writeStored(storageKeys.saved, savedQueries)) {
+      showToast(added.length ? `Imported ${formatCount(added.length, 'hunt')}` : 'These hunts are already saved');
+    }
+    queryLibraryView = 'saved';
+    renderQueryLibrary();
+  } catch {
+    showToast('Could not import hunts. Choose a file exported from Striem.');
+  }
 });
 
 $('#confirm-form').addEventListener('submit', event => {
@@ -1452,7 +1608,7 @@ $('#confirm-form').addEventListener('submit', event => {
   if (persisted) {
     showToast('Recent hunts cleared', { label: 'Undo', handler: () => {
       const recentQueries = new Set(queryHistory.map(item => item.query));
-      queryHistory = [...queryHistory, ...previous.filter(item => !recentQueries.has(item.query))].slice(0, 10);
+      queryHistory = [...queryHistory, ...previous.filter(item => !recentQueries.has(item.query))].slice(0, maxQueryHistory);
       writeStored(storageKeys.history, queryHistory);
       renderQueryLibrary();
     } });
@@ -1466,8 +1622,8 @@ document.addEventListener('keydown', event => {
 
   if (event.defaultPrevented) return;
 
-  const isRunShortcut = event.key === 'Enter' && event.shiftKey
-    && !event.altKey && !event.ctrlKey && !event.metaKey;
+  const isRunShortcut = event.key === 'Enter' && !event.altKey
+    && ((event.shiftKey && !event.ctrlKey && !event.metaKey) || ((event.ctrlKey || event.metaKey) && !event.shiftKey));
   if (!isRunShortcut || document.querySelector('dialog[open]')) return;
   if (inTextField && !inEditor) return;
   event.preventDefault();
@@ -1487,6 +1643,10 @@ $('#active-task-answer').addEventListener('input', event => {
   $('#active-task-feedback').classList.add('hidden');
 });
 $('#show-all-tasks').addEventListener('click', () => showInvestigationPanel('questions'));
+$('#active-task-prompt-toggle').addEventListener('click', () => {
+  $('#active-task-prompt').classList.toggle('expanded');
+  syncPromptToggle();
+});
 $('#active-task-next').addEventListener('click', async event => {
   if (!(event.currentTarget instanceof HTMLButtonElement)) return;
   const action = event.currentTarget.dataset.action;
@@ -1512,6 +1672,7 @@ $('#exclude-result-value').addEventListener('click', () => {
   if (selectedResultValue) pivotOnValue(selectedResultValue.column, selectedResultValue.value, true);
 });
 $('#copy-result-value').addEventListener('click', () => void copySelectedResultValue());
+$('#copy-result-row').addEventListener('click', () => void copySelectedResultRow());
 $('#empty-results-action').addEventListener('click', event => {
   const button = event.currentTarget as HTMLButtonElement;
   if (button.dataset.action === 'edit') {
@@ -1524,7 +1685,7 @@ $('#empty-results-action').addEventListener('click', event => {
 $('#save-query').addEventListener('click', saveCurrentQuery);
 $('#share-query').addEventListener('click', shareCurrentQuery);
 const vimToggle = $<HTMLButtonElement>('#vim-toggle');
-vimToggle.addEventListener('click', () => queryEditor.toggleVim(vimToggle));
+vimToggle.addEventListener('click', () => void queryEditor.toggleVim(vimToggle));
 $('#saved-view').addEventListener('click', () => {
   queryLibraryView = 'saved';
   renderQueryLibrary();
@@ -1549,6 +1710,8 @@ document.querySelectorAll<HTMLButtonElement>('.side-tab').forEach(button => {
 enableTabKeyboardNavigation($('.query-view-tabs'), '.query-view-tab');
 enableTabKeyboardNavigation($('.side-tabs'), '.side-tab');
 
+window.addEventListener(accessRequiredEvent, () => $('#access-banner').classList.remove('hidden'));
+
 renderQueryLibrary();
 renderActiveTask();
 renderSidePanelView();
@@ -1561,6 +1724,7 @@ window.addEventListener('resize', () => {
   window.clearTimeout(timelineResizeTimer);
   timelineResizeTimer = window.setTimeout(() => {
     if (lastResult) timeline.render(lastResult.rows);
+    syncPromptToggle();
   }, 100);
 });
 window.setInterval(() => {

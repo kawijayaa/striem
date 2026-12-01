@@ -14,7 +14,9 @@ export function parseQueryResult(value: unknown): QueryResult {
     || !isCount(value.rowCount) || value.rowCount !== value.rows.length
     || typeof value.durationMs !== 'number' || !Number.isFinite(value.durationMs) || value.durationMs < 0
     || (value.visualization !== undefined && (!isRecord(value.visualization) || typeof value.visualization.type !== 'string'
-      || (value.visualization.properties !== undefined && !isRecord(value.visualization.properties))))) {
+      || (value.visualization.properties !== undefined && !isRecord(value.visualization.properties))))
+    || (value.truncated !== undefined && value.truncated !== 'rows' && value.truncated !== 'size')
+    || (value.rowLimit !== undefined && !isCount(value.rowLimit))) {
     throw new Error('Invalid server response');
   }
   return value as unknown as QueryResult;
@@ -40,7 +42,8 @@ export function parseChallengeState(value: unknown): ChallengeState {
 
 export function parseAnswerResponse(value: unknown): AnswerResponse {
   if (!isRecord(value) || typeof value.correct !== 'boolean'
-    || (value.alreadySolved !== undefined && typeof value.alreadySolved !== 'boolean')) {
+    || (value.alreadySolved !== undefined && typeof value.alreadySolved !== 'boolean')
+    || (value.retryAfterMs !== undefined && !isCount(value.retryAfterMs))) {
     throw new Error('Invalid server response');
   }
   parseChallengeState(value.state);

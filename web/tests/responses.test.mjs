@@ -14,6 +14,11 @@ test('query responses validate result shape and counts before rendering', () => 
   for (const visualization of [null, 'timechart', {}, { type: 1 }, { type: 'table', properties: [] }]) {
     assert.throws(() => parseQueryResult({ ...valid, visualization }), /Invalid server response/);
   }
+  const truncated = { ...valid, truncated: 'rows', rowLimit: 1000 };
+  assert.deepEqual(parseQueryResult(truncated), truncated);
+  for (const extra of [{ truncated: 'yes' }, { truncated: true }, { rowLimit: -1 }, { rowLimit: '1000' }]) {
+    assert.throws(() => parseQueryResult({ ...valid, ...extra }), /Invalid server response/);
+  }
 });
 
 const emptyState = { questions: [], solvedQuestions: 0, totalQuestions: 0, completed: false };
@@ -33,7 +38,8 @@ test('task response validation preserves empty and completed challenges and reje
 test('answer validation rejects malformed results and task states before accepting correctness', () => {
   const result = { correct: false, alreadySolved: false, state };
   assert.deepEqual(parseAnswerResponse(result), result);
-  for (const value of [null, {}, { ...result, correct: 'true' }, { ...result, alreadySolved: 1 }, { ...result, state: {} }]) {
+  assert.deepEqual(parseAnswerResponse({ ...result, retryAfterMs: 3000 }).retryAfterMs, 3000);
+  for (const value of [null, {}, { ...result, correct: 'true' }, { ...result, alreadySolved: 1 }, { ...result, state: {} }, { ...result, retryAfterMs: -5 }, { ...result, retryAfterMs: '3' }]) {
     assert.throws(() => parseAnswerResponse(value), /Invalid server response/);
   }
 });

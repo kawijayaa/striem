@@ -21,7 +21,8 @@ export function parseSchemaResponse(value: unknown): SchemaResponse {
   if (!isRecord(value)
     || (value.challengeName !== undefined && typeof value.challengeName !== 'string')
     || (value.tables !== undefined && (!Array.isArray(value.tables) || !value.tables.every(table => isRecord(table)
-      && typeof table.name === 'string' && typeof table.description === 'string')))
+      && typeof table.name === 'string' && typeof table.description === 'string'
+      && (table.eventCount === undefined || (typeof table.eventCount === 'number' && Number.isSafeInteger(table.eventCount) && table.eventCount >= 0)))))
     || (value.functions !== undefined && (!Array.isArray(value.functions) || !value.functions.every(name => typeof name === 'string')))) {
     throw new Error('Invalid schema response');
   }
