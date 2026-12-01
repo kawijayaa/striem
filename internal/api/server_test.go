@@ -145,7 +145,7 @@ func TestScanRowsPreservesDynamicJSON(t *testing.T) {
 	}
 	defer rows.Close()
 
-	_, results, err := scanRows(rows, map[string]struct{}{"Object": {}, "Array": {}, "Scalar": {}, "Malformed": {}}, nil)
+	_, results, _, err := scanRows(rows, columnTypes{dynamic: map[string]struct{}{"Object": {}, "Array": {}, "Scalar": {}, "Malformed": {}}}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +672,7 @@ func TestScanRowsNormalizesNonFiniteNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	_, results, err := scanRows(rows, nil, nil)
+	_, results, _, err := scanRows(rows, columnTypes{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1521,25 +1521,29 @@ func TestParenthesizedPipelineSourcesThroughAPI(t *testing.T) {
 	}
 }
 
-// Results beyond Kusto's 500,000-record truncation limit are rejected
-// rather than buffered without bound.
-func TestScanRowsRejectsOversizedResults(t *testing.T) {
+// Results past the row limit or the size bound are truncated, and the
+// reason is reported rather than the rows silently dropped.
+func TestScanRowsTruncatesLargeResults(t *testing.T) {
 	store := testStore(t)
-	rows, err := store.DB().QueryContext(t.Context(), `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 500001) SELECT x FROM n`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	if _, _, err := scanRows(rows, nil, nil); err != errResultTooLarge {
-		t.Fatalf("err = %v, want errResultTooLarge", err)
-	}
-	rows, err = store.DB().QueryContext(t.Context(), `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 10) SELECT x FROM n`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	if _, results, err := scanRows(rows, nil, nil); err != nil || len(results) != 10 {
-		t.Fatalf("results %d err %v", len(results), err)
+	for _, test := range []struct {
+		sql        string
+		limit      int
+		rows       int
+		truncation string
+	}{
+		{`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 11) SELECT x FROM n`, 10, 10, truncatedRows},
+		{`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 10) SELECT x FROM n`, 10, 10, ""},
+		{`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 100) SELECT x, zeroblob(1048576) AS big FROM n`, 1000, 32, truncatedSize},
+	} {
+		rows, err := store.DB().QueryContext(t.Context(), test.sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, results, truncation, err := scanRows(rows, columnTypes{}, test.limit)
+		rows.Close()
+		if err != nil || len(results) != test.rows || truncation != test.truncation {
+			t.Errorf("%s: %d rows, truncation %q, err %v; want %d rows, %q", test.sql, len(results), truncation, err, test.rows, test.truncation)
+		}
 	}
 }
 
@@ -1639,5 +1643,32 @@ func TestRunawayQueriesStopAtTheirDeadline(t *testing.T) {
 	if counts[http.StatusBadRequest]+counts[http.StatusTooManyRequests] != 12 ||
 		counts[http.StatusBadRequest] < maxClientQueries || counts[http.StatusTooManyRequests] < 12-maxClientQueries-maxClientWaiting {
 		t.Errorf("runaway query statuses = %v", counts)
+	}
+}
+
+// A result past the row limit says it was truncated, so players do not
+// mistake the first rows for all of them.
+func TestQueryReportsTruncatedResults(t *testing.T) {
+	_, server := testServer(t)
+	for _, test := range []struct {
+		query     string
+		rows      int
+		truncated string
+	}{
+		{`range x from 1 to 5000 step 1`, 1000, "rows"},
+		{`range x from 1 to 1000 step 1`, 1000, ""},
+		{`range x from 1 to 5000 step 1 | take 4000 | summarize count()`, 1, ""},
+	} {
+		response := queryAPI(t, server.URL, test.query)
+		var result struct {
+			RowCount  int    `json:"rowCount"`
+			Truncated string `json:"truncated"`
+			RowLimit  int    `json:"rowLimit"`
+		}
+		err := json.NewDecoder(response.Body).Decode(&result)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || result.RowCount != test.rows || result.Truncated != test.truncated || (test.truncated != "" && result.RowLimit != 1000) {
+			t.Errorf("%s: status %d, %+v, %v", test.query, response.StatusCode, result, err)
+		}
 	}
 }

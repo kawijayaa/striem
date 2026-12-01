@@ -23,7 +23,7 @@ func TestCompileUsesKSQLWithStriemTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fragment := range []string{`FROM "main"."events"`, `"dataset_id" = 42`, `LIMIT 10`, `LIMIT 1000`} {
+	for _, fragment := range []string{`FROM "main"."events"`, `"dataset_id" = 42`, `LIMIT 10`, `LIMIT 1001`} {
 		if !strings.Contains(compiled.SQL, fragment) {
 			t.Fatalf("compiled SQL lacks %q: %s", fragment, compiled.SQL)
 		}
@@ -540,5 +540,17 @@ func TestCompileRejectsOversizedSourceBeforeFullTextParsing(t *testing.T) {
 		if !ok || !strings.Contains(queryError.Message, "MaxSourceBytes") || queryError.Line != 1 || queryError.Column != 1 {
 			t.Fatalf("FullTextIndex=%v: error = %#v", fullText, err)
 		}
+	}
+}
+
+// Counts beyond the result limit are allowed, since they matter before
+// summarize; the result itself is still bounded.
+func TestLargeRowLimitsCompile(t *testing.T) {
+	compiled, err := Compile(`Sysmon | take 5000 | summarize count()`, time.Now(), TableCatalog{"Sysmon": {ID: 42}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(compiled.SQL, "LIMIT 5000") || !strings.HasSuffix(compiled.SQL, "LIMIT 1001") {
+		t.Fatalf("SQL %s", compiled.SQL)
 	}
 }

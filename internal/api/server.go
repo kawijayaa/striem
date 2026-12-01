@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -425,11 +424,14 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 
 	var columns []string
 	var results []map[string]any
+	var truncation string
 	opened := false
 	err := s.store.RunQuery(ctx, compiled.SQL, compiled.Args, func(rows *sql.Rows) error {
 		opened = true
 		var err error
-		columns, results, err = scanRows(rows, compiled.DynamicColumns, compiled.BooleanColumns, compiled.TimespanColumns)
+		columns, results, truncation, err = scanRows(rows, columnTypes{
+			dynamic: compiled.DynamicColumns, boolean: compiled.BooleanColumns, timespan: compiled.TimespanColumns,
+		}, kql.ResultLimit)
 		return err
 	})
 	if err != nil {
@@ -441,6 +443,11 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 		"rows":       results,
 		"rowCount":   len(results),
 		"durationMs": time.Since(started).Milliseconds(),
+	}
+	if truncation != "" {
+		// The player sees only part of the result, so say so and why.
+		response["truncated"] = truncation
+		response["rowLimit"] = kql.ResultLimit
 	}
 	if compiled.Visualization != nil {
 		response["visualization"] = compiled.Visualization
@@ -460,8 +467,6 @@ func (s *Server) writeExecutionError(w http.ResponseWriter, err error, opened bo
 		queryError = errQueryTimeout
 	case isOutOfMemory(err):
 		queryError = errQueryMemory
-	case errors.Is(err, errResultTooLarge):
-		queryError = errResultTooLarge
 	case opened && errors.As(err, &executionError) && executionError.Code == sqlite3.ErrError:
 		// SQL errors during execution carry Striem's own runtime messages,
 		// such as a function's size limit or a failed assert().
@@ -573,11 +578,14 @@ func requireSameOrigin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// Kusto truncates query results at 500,000 records or 64 MB; Striem rejects
-// larger results instead of buffering them without bound.
+// maxResultBytes bounds the result a query sends. Rows past it are cut
+// off as rows past kql.ResultLimit are, and the response says so.
+const maxResultBytes = 32 << 20
+
+// Truncation reasons reported in query responses.
 const (
-	maxResultRows  = 500000
-	maxResultBytes = 64 << 20
+	truncatedRows = "rows"
+	truncatedSize = "size"
 )
 
 // queryTimeLimit bounds a query's compilation and execution together.
@@ -596,22 +604,31 @@ func isOutOfMemory(err error) bool {
 // maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER.
 const maxSafeInteger = 1<<53 - 1
 
-var errResultTooLarge = &kql.Error{Message: fmt.Sprintf("query result exceeds %d records or %d MB; add take, summarize or a filter", maxResultRows, maxResultBytes>>20), Line: 1, Column: 1}
+// columnTypes names the result columns the API converts from SQLite values.
+type columnTypes struct {
+	dynamic, boolean, timespan map[string]struct{}
+}
 
-func scanRows(rows *sql.Rows, dynamicColumns, booleanColumns map[string]struct{}, timespanColumns ...map[string]struct{}) ([]string, []map[string]any, error) {
-	timespans := map[string]struct{}{}
-	if len(timespanColumns) > 0 && timespanColumns[0] != nil {
-		timespans = timespanColumns[0]
-	}
+// cellOverhead approximates what one decoded cell costs beyond its text:
+// its map entry, interface value and JSON punctuation.
+const cellOverhead = 64
+
+// scanRows reads at most limit rows. When more rows exist, or the result
+// would pass maxResultBytes, it stops and names the reason it truncated.
+func scanRows(rows *sql.Rows, types columnTypes, limit int) ([]string, []map[string]any, string, error) {
+	dynamicColumns, booleanColumns, timespans := types.dynamic, types.boolean, types.timespan
 	columns, err := rows.Columns()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	results := make([]map[string]any, 0)
 	size := 0
 	for rows.Next() {
-		if len(results) >= maxResultRows || size > maxResultBytes {
-			return nil, nil, errResultTooLarge
+		if len(results) >= limit {
+			return columns, results, truncatedRows, nil
+		}
+		if size > maxResultBytes {
+			return columns, results, truncatedSize, nil
 		}
 		values := make([]any, len(columns))
 		pointers := make([]any, len(columns))
@@ -619,7 +636,7 @@ func scanRows(rows *sql.Rows, dynamicColumns, booleanColumns map[string]struct{}
 			pointers[index] = &values[index]
 		}
 		if err := rows.Scan(pointers...); err != nil {
-			return nil, nil, err
+			return nil, nil, "", err
 		}
 		row := make(map[string]any, len(columns))
 		for index, column := range columns {
@@ -650,7 +667,7 @@ func scanRows(rows *sql.Rows, dynamicColumns, booleanColumns map[string]struct{}
 			if bytes, ok := value.([]byte); ok {
 				value = string(bytes)
 			}
-			size += 16
+			size += cellOverhead + len(column)
 			if text, ok := value.(string); ok {
 				size += len(text)
 			}
@@ -673,7 +690,7 @@ func scanRows(rows *sql.Rows, dynamicColumns, booleanColumns map[string]struct{}
 		}
 		results = append(results, row)
 	}
-	return columns, results, rows.Err()
+	return columns, results, "", rows.Err()
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {

@@ -16,7 +16,14 @@ import (
 	"github.com/kawijayaa/striem/internal/eventtime"
 )
 
-const resultLimit = 1000
+// ResultLimit is how many rows a query returns; the compiled query fetches
+// one more, so the API can tell the player a result was truncated.
+const ResultLimit = 1000
+
+// maxRowLimit bounds take, top, sample and mv-expand counts. Larger counts
+// than ResultLimit are useful before summarize, and SQLite's memory limit
+// bounds what they cost.
+const maxRowLimit = 10_000_000
 const maxSourceBytes = 32 << 10
 
 // The index stores serialized JSON, while search also examines decoded fields.
@@ -233,7 +240,7 @@ func Compile(source string, now time.Time, compileOptions ...CompileOption) (com
 		ksql.WithSource("table", tableSource(tables, fullTextTerms)),
 		ksql.WithLimits(ksql.Limits{
 			MaxSourceBytes:     maxSourceBytes,
-			MaxOutputRows:      resultLimit,
+			MaxOutputRows:      maxRowLimit,
 			MaxProjectionItems: 256,
 			MaxExpansionItems:  16,
 			MaxRegexBytes:      512,
@@ -295,7 +302,7 @@ func Compile(source string, now time.Time, compileOptions ...CompileOption) (com
 	}
 	query := &sqlast.Select{
 		From:  &sqlast.Subquery{Query: result.Query, Alias: "result"},
-		Limit: &sqlast.Literal{Kind: sqlast.NumberLiteral, Value: fmt.Sprint(resultLimit)},
+		Limit: &sqlast.Literal{Kind: sqlast.NumberLiteral, Value: fmt.Sprint(ResultLimit + 1)},
 	}
 	normalizeDateTimeLiterals(query)
 	sqlText, err := dialect.Render(target, query)
