@@ -1297,11 +1297,17 @@ test('window function autocomplete executes adjacent-row calculations', async ({
   await expect(page.locator('#results-panel')).toContainText('3');
 });
 
-test('render annotations keep tabular results and report the visualization', async ({ page }) => {
+test('render charts what it can and reports the rest with the table', async ({ page }) => {
   await open(page);
+  await edit(page, 'range n from 1 to 3 step 1 | project s=strcat("h", n), n | render columnchart with (title="Counts")');
+  await run(page, 3);
+  await expect(page.locator('#result-chart .chart-title')).toHaveText('Counts');
+  // Nothing numeric to plot beside the x column: the table stays, with the reason.
   await edit(page, 'range n from 1 to 3 step 1 | extend s="a" | render columnchart with (title="Counts")');
   await run(page, 3);
-  await expect(page.locator('#query-stats')).toContainText('render columnchart "Counts"');
+  await expect(page.locator('#query-stats')).toContainText('render columnchart');
+  await expect(page.locator('#query-stats')).toHaveAttribute('title', 'There is no numeric column to chart.');
+  await expect(page.locator('#result-view-tabs')).toBeHidden();
 });
 
 test('hostile column names, values and JSON keys render as text in every result view', async ({ page }) => {
@@ -1667,4 +1673,43 @@ test('query tabs keep their own queries and results across switches and reloads'
   await expect(page.locator('.query-tab')).toHaveCount(2);
   await page.locator('#close-query-tab').click();
   await expect(page.locator('.query-tab')).toHaveCount(1);
+});
+
+test('render draws charts with a readout and a table one tab away', async ({ page }) => {
+  await open(page, 'Telemetry | summarize Events=count() by bin(TimeGenerated, 1s), host | render timechart with (title="Events by host")');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^3 rows ·/);
+  await expect(page.locator('#result-view-chart')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#result-chart .chart-title')).toHaveText('Events by host');
+  await expect(page.locator('#result-chart .chart-legend-item')).toHaveCount(3);
+  const frame = page.getByRole('group', { name: /Line chart of 3 series/ });
+  await frame.focus();
+  await frame.press('ArrowRight');
+  await expect(page.locator('.chart-tooltip')).toBeVisible();
+  await expect(page.locator('.chart-tooltip-heading')).toHaveText('2024-01-01 00:00:00 UTC');
+  await expect(page.locator('.chart-tooltip')).toContainText('alpha');
+  await page.locator('#result-view-table').click();
+  await expect(page.locator('#result-chart')).toBeHidden();
+  await expect(page.locator('#result-body tr')).toHaveCount(3);
+
+  await edit(page, 'Telemetry | summarize Total=sum(score) by host | render columnchart');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#result-chart .chart-marks path')).toHaveCount(3);
+  await expect(page.locator('#result-chart .chart-legend')).toHaveCount(0);
+  await page.locator('#result-chart .chart-frame').hover();
+  await expect(page.locator('.chart-tooltip')).toBeVisible();
+
+  await edit(page, 'Telemetry | summarize Total=sum(score) by host | render piechart');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#result-chart .chart-notes')).toContainText('drawn as bars');
+
+  await edit(page, 'Telemetry | summarize Total=sum(score) | render card');
+  await page.locator('#run-query').click();
+  await expect(page.locator('.chart-card-value')).toHaveText('6');
+
+  await edit(page, 'Telemetry | project host | render treemap');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#result-view-tabs')).toBeHidden();
+  await expect(page.locator('#query-stats')).toContainText('render treemap');
+  await expect(page.locator('#result-body tr')).toHaveCount(3);
 });

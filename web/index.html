@@ -151,12 +151,17 @@
     <section id="results-panel" class="panel results-panel" data-workspace-view="results" aria-label="Query results">
       <div class="panel-toolbar results-toolbar">
         <strong class="results-title">Results</strong>
+        <div id="result-view-tabs" class="tabs result-view-tabs hidden" role="tablist" aria-label="Result view">
+          <button id="result-view-chart" class="tab result-view-tab selected" type="button" role="tab" aria-selected="true" aria-controls="result-chart" tabindex="0">Chart</button>
+          <button id="result-view-table" class="tab result-view-tab" type="button" role="tab" aria-selected="false" aria-controls="results-content" tabindex="-1">Table</button>
+        </div>
         <button id="time-zone-toggle" class="text-action time-zone-toggle" type="button" aria-pressed="false" title="Show times in UTC or in this browser's time zone">Times: UTC</button>
       </div>
 
       <p id="results-notice" class="results-notice hidden" role="status" aria-live="polite"></p>
       <p id="results-truncated" class="results-notice results-truncated hidden" role="status" aria-live="polite"></p>
       <p id="results-time-range" class="results-notice results-time-range hidden" role="status"></p>
+      <section id="result-chart" class="result-chart hidden" role="tabpanel" aria-labelledby="result-view-chart"></section>
       <div id="results-content" class="results-content" tabindex="0">
         <div id="result-timeline" class="timeline hidden">
           <div class="timeline-heading">

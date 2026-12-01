@@ -15,6 +15,9 @@ import type { ResultSort } from './features/results';
 import { createTimeline } from './features/timeline';
 import { formatDatetime, isDatetimeText } from './features/time-format';
 import { fieldFilterTarget, jsonPreview } from './features/json-fields';
+import { buildChart } from './features/chart-model';
+import type { ChartModel } from './features/chart-model';
+import { renderChart } from './features/charts';
 import {
   parseLocalInput,
   parseStoredRange,
@@ -361,11 +364,10 @@ async function runQuery() {
     const stats = $('#query-stats');
     stats.textContent = `${formatCount(result.rowCount, 'row')}${result.truncated ? ' (truncated)' : ''} · ${result.durationMs} ms`;
     stats.title = '';
-    if (result.visualization) {
-      // Striem shows rendered results as a table; the annotation is reported.
-      const title = result.visualization.properties?.title;
-      stats.textContent += ` · render ${result.visualization.type}${typeof title === 'string' ? ` "${title}"` : ''}`;
-      stats.title = 'Charts are not drawn in Striem; results are shown as a table.';
+    if (result.visualization && !chartModel) {
+      // Visualizations Striem does not draw are reported with the table.
+      stats.textContent += ` · render ${result.visualization.type}`;
+      stats.title = chartUnsupported;
     }
   } catch (error) {
     if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
@@ -603,6 +605,12 @@ function closeQueryTab(id: string): void {
 // clearResultsView shows the first-run state for a tab without results.
 function clearResultsView(): void {
   clearSelectedResultValue();
+  chartedResult = null;
+  chartModel = null;
+  $('#result-view-tabs').classList.add('hidden');
+  $('#result-chart').classList.add('hidden');
+  $('#result-chart').replaceChildren();
+  $('#results-content').classList.remove('hidden');
   ['#result-head', '#result-body', '#mobile-result-list'].forEach(selector => $(selector).replaceChildren());
   ['#table-wrap', '#mobile-result-list', '#result-value-actions', '#result-timeline', '#results-truncated', '#results-time-range']
     .forEach(selector => $(selector).classList.add('hidden'));
@@ -1070,6 +1078,49 @@ function renderResults(result: QueryResult, resetSort = true): void {
   renderTruncation(result);
   renderResultTimeRange();
   timeline.render(result.rows);
+  renderResultChart(result);
+}
+
+// ---------- Charts ----------
+
+let chartModel: ChartModel | null = null;
+let chartUnsupported = '';
+/** Rendered results open on their chart; the table stays one tab away. */
+let resultView: 'chart' | 'table' = 'chart';
+let chartedResult: QueryResult | null = null;
+
+function renderResultChart(result: QueryResult): void {
+  if (result !== chartedResult) {
+    chartedResult = result;
+    resultView = 'chart';
+    chartModel = null;
+    chartUnsupported = '';
+    if (result.visualization) {
+      const build = buildChart(result.columns, result.rows, result.visualization);
+      if ('model' in build) chartModel = build.model;
+      else chartUnsupported = build.unsupported;
+    }
+  }
+  const tabs = $('#result-view-tabs');
+  const chart = $('#result-chart');
+  tabs.classList.toggle('hidden', !chartModel);
+  const showChart = Boolean(chartModel) && resultView === 'chart';
+  renderTabSelection(showChart ? 'chart' : 'table', [
+    { name: 'chart', tab: $<HTMLButtonElement>('#result-view-chart'), panel: chart },
+    { name: 'table', tab: $<HTMLButtonElement>('#result-view-table'), panel: $('#results-content') },
+  ]);
+  if (!chartModel) {
+    chart.classList.add('hidden');
+    $('#results-content').classList.remove('hidden');
+    chart.replaceChildren();
+    return;
+  }
+  if (showChart) renderChart(chart, chartModel, { timeZone });
+}
+
+function setResultView(view: 'chart' | 'table'): void {
+  resultView = view;
+  if (lastResult) renderResultChart(lastResult);
 }
 
 // renderResultTimeRange reminds the player that a picked range hid events.
@@ -2213,6 +2264,17 @@ timeZoneToggle.addEventListener('click', () => {
   if (lastResult) renderResults(lastResult, false);
 });
 renderTimeZoneToggle();
+$('#result-view-chart').addEventListener('click', () => setResultView('chart'));
+$('#result-view-table').addEventListener('click', () => setResultView('table'));
+enableTabKeyboardNavigation($('#result-view-tabs'), '.result-view-tab');
+// Charts follow the panel's width.
+let chartWidth = 0;
+new ResizeObserver(entries => {
+  const width = Math.round(entries[0]?.contentRect.width ?? 0);
+  if (!width || width === chartWidth) return;
+  chartWidth = width;
+  if (chartModel && resultView === 'chart' && lastResult) renderChart($('#result-chart'), chartModel, { timeZone });
+}).observe($('#result-chart'));
 $('#copy-result-row').addEventListener('click', () => void copySelectedResultRow());
 $('#matching-events').addEventListener('click', showMatchingEvents);
 $('#empty-results-action').addEventListener('click', event => {

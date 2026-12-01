@@ -330,7 +330,7 @@ mv-expand, mv-apply, union, join, lookup, getschema
 
 `evaluate bag_unpack(AuditData)` turns each property of a dynamic column into its own column (an output schema such as `: (*, UserId:string)` skips data discovery).
 
-A final `render` (for example `| render timechart`) is validated and reported with the results, which stay tabular; Striem does not draw charts.
+A final `render` draws a chart above a **Table** tab that keeps every value: `timechart`, `linechart` and `anomalychart` as lines with a hover and keyboard readout, `areachart` and `stackedareachart` as areas, `columnchart` and `barchart` as bars (`kind=stacked` and `stacked100` stack them), `scatterchart` as points and `card` as one large value. `piechart` draws as sorted bars, which compare slices more accurately. Charts honor `title`, `xtitle`, `ytitle`, `xcolumn`, `ycolumns`, `series`, `ymin`, `ymax`, `legend`, `accumulate`, and log axes. At most eight series get their own color (three for scatter); the rest are combined as Other. `ladderchart`, `pivotchart`, `timepivot`, `treemap` and `table` stay tables, and the status line names the visualization.
 
 After `sort`, `top` or `serialize`, the window functions `prev`, `next`, `row_number`, `row_cumsum`, `row_rank_dense` and `row_rank_min` work in `extend`, `project`, `serialize` and `where`, for example `| sort by Time asc | extend Gap=datetime_diff('second', Time, prev(Time))`.
 
