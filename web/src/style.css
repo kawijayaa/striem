@@ -2830,3 +2830,50 @@ dialog { max-height: calc(100dvh - 32px); }
 .field-value span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-value:hover { color: #f3f2f1; background: #323130; }
 .field-value-count { flex: none; color: #9fd0f5; }
+
+/* Query tabs */
+.query-tabs {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  min-width: 0;
+  height: 32px;
+  background: #201f1e;
+  border-bottom: 1px solid #3b3a39;
+}
+.query-tab-list { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.query-tab {
+  flex: none;
+  max-width: 220px;
+  padding: 0 12px;
+  overflow: hidden;
+  color: #b3b0ad;
+  background: transparent;
+  border: 0;
+  border-right: 1px solid #3b3a39;
+  font: 400 12px/32px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.query-tab:hover { color: #f3f2f1; background: #2d2c2b; }
+.query-tab.selected { color: #f3f2f1; background: #252423; box-shadow: inset 0 -2px 0 #75baf2; }
+.query-tab-command {
+  flex: none;
+  width: 32px;
+  color: #b3b0ad;
+  background: transparent;
+  border: 0;
+  border-right: 1px solid #3b3a39;
+  font: 400 16px/1 var(--font-sans);
+}
+.query-tab-command:hover { color: #f3f2f1; background: #2d2c2b; }
+.query-tab-command:disabled { opacity: .4; }
+.query-tab-command.hidden { display: none; }
+@media (max-width: 600px) {
+  /* A lone tab costs a row the editor needs on a phone. */
+  .query-tabs.single { display: none; }
+}
+@media (max-width: 600px) {
+  /* Keep suggestions and their description on screen below the editor. */
+  .cm-editor .cm-tooltip.hunting-completions > ul { max-height: min(264px, 30dvh); }
+}

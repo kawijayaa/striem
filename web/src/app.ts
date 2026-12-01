@@ -1,4 +1,5 @@
 import type { Completion } from '@codemirror/autocomplete';
+import type { EditorState } from '@codemirror/state';
 import { accessRequiredEvent, request } from './api';
 import { createQueryEditor } from './features/query-editor';
 import {
@@ -218,6 +219,7 @@ const queryEditor = createQueryEditor({
     syncActiveTable();
     $('#query-error').classList.add('hidden');
     scheduleQueryValidation(queryEditor.currentQuery());
+    if (activeTabId) scheduleSaveQueryTabs();
   },
   onSelectionChange: () => {
     updateResultNotice();
@@ -312,6 +314,7 @@ async function runQuery() {
   const mobileRunButton = $<HTMLButtonElement>('#mobile-run-query');
   const block = queryEditor.currentQuery();
   const query = block.text;
+  const tabAtStart = activeTabId;
   if (!query.trim()) {
     queryRunning = false;
     mobileWorkspace.setRunning(false);
@@ -366,6 +369,8 @@ async function runQuery() {
     }
   } catch (error) {
     if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+      // Switching tabs cancels a running query; the new tab keeps its state.
+      if (tabAtStart !== activeTabId) return;
       queryOutcome = 'canceled';
       $('#query-stats').textContent = 'Query canceled';
       return;
@@ -398,6 +403,217 @@ async function runQuery() {
     $('#results-content').removeAttribute('aria-busy');
     updateResultNotice();
   }
+}
+
+// ---------- Query tabs ----------
+
+interface QueryTab {
+  id: string;
+  state: EditorState;
+  result: QueryResult | null;
+  resultQuery: string | null;
+  resultTimeRange: QueryTimeRange | null;
+  outcome: typeof queryOutcome;
+  sort: ResultSort;
+}
+
+const queryTabsStorageKey = 'striem.queryTabs';
+const maxQueryTabs = 12;
+let queryTabs: QueryTab[] = [];
+let activeTabId = '';
+let saveTabsTimer: number | undefined;
+
+function newTabId(): string {
+  return crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+}
+
+function newQueryTab(document: string): QueryTab {
+  return {
+    id: newTabId(), state: queryEditor.createState(document), result: null, resultQuery: null,
+    resultTimeRange: null, outcome: 'idle', sort: { column: null, direction: 'asc' },
+  };
+}
+
+// initializeQueryTabs restores the tabs this browser had open. A shared
+// link opens in a tab of its own, or in the tab that already holds it.
+function initializeQueryTabs(): void {
+  let stored: { active?: unknown; tabs?: unknown } | null = null;
+  try {
+    stored = JSON.parse(window.localStorage.getItem(queryTabsStorageKey) ?? 'null');
+  } catch {
+    stored = null;
+  }
+  const documents = Array.isArray(stored?.tabs)
+    ? stored.tabs.filter((tab): tab is { id: string; doc: string } => Boolean(tab) && typeof tab === 'object'
+      && typeof (tab as { id?: unknown }).id === 'string' && typeof (tab as { doc?: unknown }).doc === 'string'
+      && (tab as { doc: string }).doc.length <= 32 << 10).slice(0, maxQueryTabs)
+    : [];
+  if (!documents.length) {
+    queryTabs = [{ ...newQueryTab(''), state: editor.state }];
+    activeTabId = queryTabs[0]!.id;
+    forgetSharedLink();
+    return;
+  }
+  queryTabs = documents.map(tab => ({ ...newQueryTab(tab.doc), id: tab.id }));
+  let active = queryTabs.find(tab => tab.id === stored?.active) ?? queryTabs[0]!;
+  if (sharedQuery) {
+    active = queryTabs.find(tab => tab.state.doc.toString() === sharedQuery) ?? (() => {
+      const tab = newQueryTab(sharedQuery);
+      queryTabs.push(tab);
+      if (queryTabs.length > maxQueryTabs) queryTabs.shift();
+      return tab;
+    })();
+  }
+  activeTabId = active.id;
+  queryEditor.setState(active.state);
+  forgetSharedLink();
+}
+
+// forgetSharedLink drops an opened share link's query from the address bar,
+// so reloading restores the tabs instead of opening the link again.
+function forgetSharedLink(): void {
+  if (!sharedQuery) return;
+  const url = new URL(window.location.href);
+  ['q', 'from', 'to'].forEach(name => url.searchParams.delete(name));
+  window.history.replaceState(null, '', url);
+}
+
+function activeQueryTab(): QueryTab {
+  return queryTabs.find(tab => tab.id === activeTabId)!;
+}
+
+function saveQueryTabs(): void {
+  window.clearTimeout(saveTabsTimer);
+  activeQueryTab().state = editor.state;
+  writeStored(queryTabsStorageKey, {
+    active: activeTabId,
+    tabs: queryTabs.map(tab => ({ id: tab.id, doc: tab.state.doc.toString() })),
+  });
+}
+
+function scheduleSaveQueryTabs(): void {
+  window.clearTimeout(saveTabsTimer);
+  saveTabsTimer = window.setTimeout(() => {
+    saveQueryTabs();
+    renderQueryTabs();
+  }, 400);
+}
+
+function renderQueryTabs(): void {
+  const list = $('#query-tab-list');
+  const focusedId = (document.activeElement as HTMLElement | null)?.dataset?.tabId;
+  list.replaceChildren();
+  queryTabs.forEach((tab, index) => {
+    const document = tab.id === activeTabId ? editor.state.doc.toString() : tab.state.doc.toString();
+    const button = window.document.createElement('button');
+    button.type = 'button';
+    button.className = 'query-tab';
+    button.id = `query-tab-${tab.id}`;
+    button.dataset.tabId = tab.id;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', 'query');
+    const selected = tab.id === activeTabId;
+    button.setAttribute('aria-selected', String(selected));
+    button.classList.toggle('selected', selected);
+    button.tabIndex = selected ? 0 : -1;
+    const label = document.trim() ? queryLabel(document) : `Query ${index + 1}`;
+    button.textContent = label;
+    button.title = label;
+    button.addEventListener('click', () => switchQueryTab(tab.id));
+    button.addEventListener('auxclick', event => {
+      if (event.button === 1) closeQueryTab(tab.id);
+    });
+    button.addEventListener('keydown', event => {
+      if (event.key === 'Delete') {
+        event.preventDefault();
+        closeQueryTab(tab.id);
+      }
+    });
+    list.append(button);
+  });
+  $('#query').setAttribute('aria-labelledby', `query-tab-${activeTabId}`);
+  $('#close-query-tab').classList.toggle('hidden', queryTabs.length < 2);
+  $('.query-tabs').classList.toggle('single', queryTabs.length < 2);
+  $<HTMLButtonElement>('#new-query-tab').disabled = queryTabs.length >= maxQueryTabs;
+  if (focusedId) list.querySelector<HTMLButtonElement>(`[data-tab-id="${CSS.escape(focusedId)}"]`)?.focus();
+}
+
+// switchQueryTab shows another tab's query and results. A query still
+// running in the old tab is canceled.
+function switchQueryTab(id: string): void {
+  if (id === activeTabId || !queryTabs.some(tab => tab.id === id)) return;
+  if (queryRunning) queryController?.abort();
+  cancelQueryValidation();
+  const current = activeQueryTab();
+  Object.assign(current, {
+    state: editor.state, result: lastResult, resultQuery: lastResultQuery, resultTimeRange: lastResultTimeRange,
+    outcome: queryRunning ? 'canceled' : queryOutcome, sort: resultSort,
+  });
+  activeTabId = id;
+  const next = activeQueryTab();
+  queryEditor.setState(next.state);
+  lastResult = next.result;
+  lastResultQuery = next.resultQuery;
+  lastResultTimeRange = next.resultTimeRange;
+  queryOutcome = next.outcome;
+  resultSort = next.sort;
+  $('#query-error').classList.add('hidden');
+  if (lastResult) {
+    renderResults(lastResult, false);
+    $('#query-stats').textContent = `${formatCount(lastResult.rowCount, 'row')}${lastResult.truncated ? ' (truncated)' : ''} · ${lastResult.durationMs} ms`;
+  } else {
+    clearResultsView();
+  }
+  updateResultNotice();
+  syncActiveTable();
+  saveQueryTabs();
+  renderQueryTabs();
+  scheduleQueryValidation(queryEditor.currentQuery());
+}
+
+function addQueryTab(document = ''): void {
+  if (queryTabs.length >= maxQueryTabs) {
+    showToast(`Close a tab first; at most ${maxQueryTabs} query tabs stay open.`);
+    return;
+  }
+  const tab = newQueryTab(document);
+  queryTabs.push(tab);
+  switchQueryTab(tab.id);
+  editor.focus();
+}
+
+function closeQueryTab(id: string): void {
+  if (queryTabs.length < 2) return;
+  const index = queryTabs.findIndex(tab => tab.id === id);
+  if (index < 0) return;
+  if (id === activeTabId) switchQueryTab((queryTabs[index + 1] ?? queryTabs[index - 1])!.id);
+  const [closed] = queryTabs.splice(index, 1);
+  saveQueryTabs();
+  renderQueryTabs();
+  $<HTMLButtonElement>(`#query-tab-${activeTabId}`).focus();
+  if (closed && closed.state.doc.toString().trim()) {
+    showToast('Query tab closed', { label: 'Undo', handler: () => {
+      if (queryTabs.length >= maxQueryTabs) return;
+      queryTabs.splice(Math.min(index, queryTabs.length), 0, closed);
+      switchQueryTab(closed.id);
+    } });
+  }
+}
+
+// clearResultsView shows the first-run state for a tab without results.
+function clearResultsView(): void {
+  clearSelectedResultValue();
+  ['#result-head', '#result-body', '#mobile-result-list'].forEach(selector => $(selector).replaceChildren());
+  ['#table-wrap', '#mobile-result-list', '#result-value-actions', '#result-timeline', '#results-truncated', '#results-time-range']
+    .forEach(selector => $(selector).classList.add('hidden'));
+  $('#empty-results').classList.remove('hidden');
+  $('#empty-results-title').textContent = 'Run a query to begin';
+  $('#empty-results-detail').textContent = 'Write a query, or choose a data source and fields from the Fields panel. Press Shift+Enter to run.';
+  const action = $<HTMLButtonElement>('#empty-results-action');
+  action.textContent = 'Run current query';
+  action.dataset.action = 'run';
+  $('#query-stats').textContent = 'Ready to run';
+  $('#mobile-result-count').textContent = '0';
 }
 
 // renderFailedQueryState replaces the first-run prompt after a failure, so
@@ -2037,6 +2253,13 @@ enableTabKeyboardNavigation($('.query-view-tabs'), '.query-view-tab');
 enableTabKeyboardNavigation($('.side-tabs'), '.side-tab');
 
 window.addEventListener(accessRequiredEvent, () => $('#access-banner').classList.remove('hidden'));
+
+initializeQueryTabs();
+renderQueryTabs();
+enableTabKeyboardNavigation($('#query-tab-list'), '.query-tab');
+$('#new-query-tab').addEventListener('click', () => addQueryTab());
+$('#close-query-tab').addEventListener('click', () => closeQueryTab(activeTabId));
+window.addEventListener('pagehide', () => saveQueryTabs());
 
 renderQueryLibrary();
 renderActiveTask();

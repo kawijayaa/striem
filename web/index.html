@@ -134,7 +134,12 @@
         </div>
       </div>
 
-      <div id="query" class="editor-shell" aria-label="KQL query editor"></div>
+      <div class="query-tabs">
+        <div id="query-tab-list" class="query-tab-list" role="tablist" aria-label="Query tabs"></div>
+        <button id="close-query-tab" class="query-tab-command hidden" type="button" aria-label="Close this query tab" title="Close this query tab (Delete on a focused tab)">×</button>
+        <button id="new-query-tab" class="query-tab-command" type="button" aria-label="New query tab" title="New query tab">+</button>
+      </div>
+      <div id="query" class="editor-shell" aria-label="KQL query editor" role="tabpanel"></div>
       <div id="query-error" class="error hidden" role="alert"></div>
 
       <div class="query-footer">

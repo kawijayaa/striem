@@ -310,6 +310,10 @@ export interface QueryEditor {
   clearDiagnostics(): void;
   /** Marks error, whose position is relative to block when given. */
   showDiagnostic(error: QueryError, block?: QueryBlock): void;
+  /** A fresh editor state for another query tab. */
+  createState(document: string): EditorState;
+  /** Shows a query tab's state, keeping Vim mode as it is. */
+  setState(state: EditorState): void;
   toggleVim(button: HTMLButtonElement): Promise<void>;
 }
 
@@ -345,78 +349,76 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
     };
   };
 
-  const view = new EditorView({
-    state: EditorState.create({
-      doc: options.initialDocument,
-      extensions: [
-        vimCompartment.of([]),
-        lineNumbers(),
-        history(),
-        drawSelection(),
-        dropCursor(),
-        indentOnInput(),
-        bracketMatching(),
-        closeBrackets(),
-        autocompletion({
-          override: [completionSource], activateOnTyping: true,
-          activateOnTypingDelay: 100,
-          maxRenderedOptions: 60,
-          aboveCursor: false,
-          activateOnCompletion: completion => ['operator', 'keyword', 'function'].includes(completion.type || ''),
-          tooltipClass: () => 'hunting-completions',
-          positionInfo: (_view, list, option, info, space) => {
-            const right = space.right - list.right;
-            const left = list.left - space.left;
-            if (window.innerWidth <= 600 || Math.max(right, left) < 240) {
-              return { style: 'position: static; width: auto; max-width: 100%;', class: 'completion-info-stacked' };
-            }
-            const top = Math.max(space.top - list.top,
-              Math.min(option.top - list.top, space.bottom - list.top - (info.bottom - info.top)));
-            const side = right >= left ? 'left: calc(100% + 4px)' : 'right: calc(100% + 4px)';
-            return { style: `${side}; top: ${top}px; width: ${Math.min(300, Math.max(right, left) - 8)}px;` };
-          },
-          icons: false,
-          addToOptions: [{ position: 20, render: completion => {
-            const icon = document.createElement('span');
-            icon.className = `completion-kind completion-kind-${completion.type}`;
-            icon.setAttribute('aria-hidden', 'true');
-            icon.textContent = completion.type === 'function' ? 'ƒ'
-              : completion.type === 'operator' ? '=' : completion.type === 'keyword' ? '|'
-              : completion.type === 'class' ? '▦' : completion.type === 'constant' ? '#'
-              : completion.type === 'property' ? '{}' : 'a';
-            return icon;
-          } }],
-        }),
-        language,
-        syntaxHighlighting(highlightStyle),
-        editorTheme,
-        EditorView.updateListener.of(update => {
-          if (!update.docChanged) {
-            if (update.selectionSet) options.onSelectionChange?.();
-            return;
-          }
-          options.onDocumentChange();
-          update.view.dispatch(setDiagnostics(update.state, []));
-        }),
-        activeQueryHighlight,
-        EditorView.contentAttributes.of({
-          'aria-label': 'KQL query editor',
-          'aria-keyshortcuts': 'Shift+Enter Control+Enter Alt+Enter Control+Space',
-        }),
-        keymap.of([
-          { key: 'Shift-Enter', run: () => { options.onRun(); return true; } },
-          // Ctrl+Enter runs as on the native console; Alt+Enter starts a new
-          // pipeline line.
-          { key: 'Mod-Enter', run: () => { options.onRun(); return true; } },
-          { key: 'Alt-Enter', run: insertPipelineLine },
-          { key: 'Tab', run: view => completionStatus(view.state) === 'active' && acceptCompletion(view) },
-          ...closeBracketsKeymap,
-          ...defaultKeymap,
-          ...historyKeymap,
-        ]),
-        EditorView.lineWrapping,
-      ],
+  const extensions = [
+    vimCompartment.of([]),
+    lineNumbers(),
+    history(),
+    drawSelection(),
+    dropCursor(),
+    indentOnInput(),
+    bracketMatching(),
+    closeBrackets(),
+    autocompletion({
+      override: [completionSource], activateOnTyping: true,
+      activateOnTypingDelay: 100,
+      maxRenderedOptions: 60,
+      aboveCursor: false,
+      activateOnCompletion: completion => ['operator', 'keyword', 'function'].includes(completion.type || ''),
+      tooltipClass: () => 'hunting-completions',
+      positionInfo: (_view, list, option, info, space) => {
+        const right = space.right - list.right;
+        const left = list.left - space.left;
+        if (window.innerWidth <= 600 || Math.max(right, left) < 240) {
+          return { style: 'position: static; width: auto; max-width: 100%;', class: 'completion-info-stacked' };
+        }
+        const top = Math.max(space.top - list.top,
+          Math.min(option.top - list.top, space.bottom - list.top - (info.bottom - info.top)));
+        const side = right >= left ? 'left: calc(100% + 4px)' : 'right: calc(100% + 4px)';
+        return { style: `${side}; top: ${top}px; width: ${Math.min(300, Math.max(right, left) - 8)}px;` };
+      },
+      icons: false,
+      addToOptions: [{ position: 20, render: completion => {
+        const icon = document.createElement('span');
+        icon.className = `completion-kind completion-kind-${completion.type}`;
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = completion.type === 'function' ? 'ƒ'
+          : completion.type === 'operator' ? '=' : completion.type === 'keyword' ? '|'
+          : completion.type === 'class' ? '▦' : completion.type === 'constant' ? '#'
+          : completion.type === 'property' ? '{}' : 'a';
+        return icon;
+      } }],
     }),
+    language,
+    syntaxHighlighting(highlightStyle),
+    editorTheme,
+    EditorView.updateListener.of(update => {
+      if (!update.docChanged) {
+        if (update.selectionSet) options.onSelectionChange?.();
+        return;
+      }
+      options.onDocumentChange();
+      update.view.dispatch(setDiagnostics(update.state, []));
+    }),
+    activeQueryHighlight,
+    EditorView.contentAttributes.of({
+      'aria-label': 'KQL query editor',
+      'aria-keyshortcuts': 'Shift+Enter Control+Enter Alt+Enter Control+Space',
+    }),
+    keymap.of([
+      { key: 'Shift-Enter', run: () => { options.onRun(); return true; } },
+      // Ctrl+Enter runs as on the native console; Alt+Enter starts a new
+      // pipeline line.
+      { key: 'Mod-Enter', run: () => { options.onRun(); return true; } },
+      { key: 'Alt-Enter', run: insertPipelineLine },
+      { key: 'Tab', run: view => completionStatus(view.state) === 'active' && acceptCompletion(view) },
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...historyKeymap,
+    ]),
+    EditorView.lineWrapping,
+  ];
+  const view = new EditorView({
+    state: EditorState.create({ doc: options.initialDocument, extensions }),
     parent: options.parent,
   });
 
@@ -453,6 +455,13 @@ export function createQueryEditor(options: QueryEditorOptions): QueryEditor {
     },
     clearDiagnostics() {
       view.dispatch(setDiagnostics(view.state, []));
+    },
+    createState(document) {
+      return EditorState.create({ doc: document, extensions });
+    },
+    setState(state) {
+      view.setState(state);
+      view.dispatch({ effects: vimCompartment.reconfigure(vimEnabled && vimExtension ? vimExtension : []) });
     },
     showDiagnostic(error, block) {
       if (!error.position) return;

@@ -1631,3 +1631,40 @@ test('summarized rows open their matching events and fields show their top value
   await page.getByRole('button', { name: 'Top values of details.action' }).click();
   await expect(page.getByRole('list', { name: 'Most common values of details.action in Telemetry' })).toHaveCount(0);
 });
+
+test('query tabs keep their own queries and results across switches and reloads', async ({ page }) => {
+  await open(page, 'Telemetry | project host');
+  await run(page, 3);
+  await expect(page.locator('.query-tab')).toHaveCount(1);
+  await expect(page.locator('#close-query-tab')).toBeHidden();
+  await page.locator('#new-query-tab').click();
+  await expect(page.locator('.query-tab')).toHaveCount(2);
+  await expect(page.locator('.query-tab').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#empty-results-title')).toHaveText('Run a query to begin');
+  await edit(page, 'CSV | project identifier');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^1 row ·/);
+  await expect(page.locator('.query-tab').nth(1)).toHaveText('CSV | project identifier');
+  await page.locator('.query-tab').first().click();
+  await expect(page.locator('.cm-content')).toHaveText('Telemetry | project host');
+  await expect(page.locator('#result-body tr')).toHaveCount(3);
+  await expect(page.locator('#query-stats')).toHaveText(/^3 rows ·/);
+  // Undo history belongs to each tab.
+  await page.locator('.cm-content').press('ControlOrMeta+z');
+  await expect(page.locator('.cm-content')).toHaveText('Telemetry | project host');
+  await page.locator('.query-tab').first().press('ArrowRight');
+  await expect(page.locator('.query-tab').nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#result-body')).toContainText('00123');
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(page.locator('.query-tab')).toHaveText(['Telemetry | project host', 'CSV | project identifier']);
+  await expect(page.locator('.cm-content')).toHaveText('CSV | project identifier');
+  await page.locator('.query-tab').nth(1).press('Delete');
+  await expect(page.locator('.query-tab')).toHaveCount(1);
+  await page.locator('#toast-action').click();
+  await expect(page.locator('.query-tab')).toHaveCount(2);
+  await page.locator('#close-query-tab').click();
+  await expect(page.locator('.query-tab')).toHaveCount(1);
+});
