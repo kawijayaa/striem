@@ -2754,3 +2754,29 @@ dialog { max-height: calc(100dvh - 32px); }
 
 .results-toolbar { justify-content: space-between; }
 .time-zone-toggle { font-size: 11.5px; }
+
+/* Dynamic cells preview their value on one line. */
+.raw-value {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font: 400 11.5px/1.4 var(--font-mono);
+  letter-spacing: 0;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Event viewer: JSON and Fields views. */
+.dialog-views { flex: none; height: 34px; padding: 0 14px; background: #252423; border-bottom: 1px solid #3b3a39; }
+.dialog-view-tab { padding: 0 10px; }
+.raw-fields { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0; background: #1b1a19; }
+.raw-field-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.raw-field-table th, .raw-field-table td { padding: 6px 12px; border-bottom: 1px solid #323130; text-align: left; vertical-align: top; }
+.raw-field-table th { width: 34%; font-weight: 400; }
+.raw-field-table th code { color: #9fd0f5; font: 400 11.5px/1.45 var(--font-mono); overflow-wrap: anywhere; }
+.raw-field-value { color: #f3f2f1; font: 400 11.5px/1.45 var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.raw-field-value.nil { color: #a19f9d; }
+.raw-field-actions { width: 1%; white-space: nowrap; }
+.raw-field-actions .compact-action + .compact-action { margin-left: 4px; }
+.raw-fields > .muted { padding: 14px; }

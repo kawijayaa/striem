@@ -1538,3 +1538,28 @@ test('result times read the same everywhere and can switch to the local zone', a
   await page.locator('#time-zone-toggle').click();
   await context.close();
 });
+
+test('dynamic cells preview their value and the Fields view pivots on nested values', async ({ page }) => {
+  await open(page, 'Telemetry | project host, details | order by host asc');
+  await run(page, 3);
+  const preview = page.locator('#result-body tr').first().getByRole('button', { name: 'Open details JSON' });
+  await expect(preview).toContainText('{"action":"login"');
+  await preview.click();
+  await page.locator('#raw-view-fields').click();
+  await expect(page.locator('#raw-fields')).toContainText('details.nested.ok');
+  await expect(page.locator('#raw-search-status')).toHaveText('2 fields');
+  await page.locator('#raw-search').fill('action');
+  await expect(page.locator('#raw-search-status')).toHaveText('1 field');
+  await page.getByRole('button', { name: 'Filter to details.action login' }).click();
+  await expect(page.locator('#raw-dialog')).toBeHidden();
+  await expect(page.locator('.cm-content')).toContainText('| where tostring(details.action) == "login"');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^1 row ·/);
+  // A whole row's Fields view pivots on columns and nested values alike.
+  await page.getByRole('button', { name: 'View event details for row 1' }).click();
+  await page.locator('#raw-view-fields').click();
+  await page.getByRole('button', { name: 'Exclude host alpha' }).click();
+  await expect(page.locator('.cm-content')).toContainText('| where host != "alpha"');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#query-stats')).toHaveText(/^0 rows ·/);
+});

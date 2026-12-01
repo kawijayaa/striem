@@ -13,6 +13,7 @@ import {
 import type { ResultSort } from './features/results';
 import { createTimeline } from './features/timeline';
 import { formatDatetime, isDatetimeText } from './features/time-format';
+import { fieldFilterTarget, jsonPreview } from './features/json-fields';
 import type { TimeZoneMode } from './features/time-format';
 import { parseFieldsResponse, parseSchemaResponse } from './features/schema';
 import { parseAnswerResponse, parseChallengeState, parseQueryResult } from './features/responses';
@@ -70,7 +71,15 @@ const browserStorage = createBrowserStorage(() => {
 });
 const writeStored = <T>(key: string, value: T) => browserStorage.write(key, value);
 const eventDialog = createEventDialog(document, showToast);
-const showRaw = (value: unknown) => eventDialog.show(value);
+// The event viewer's Fields view pivots on a field of the row or dynamic
+// value it shows.
+const showRaw = (value: unknown, base?: string) => eventDialog.show(value, {
+  ...(base === undefined ? {} : { base }),
+  onPivot: (field, negate) => {
+    const target = fieldFilterTarget(field);
+    pivotOnValue(target.expression, target.value, negate);
+  },
+});
 const mobileWorkspace = createMobileWorkspace(document, () => runQuery());
 // Result times show in UTC, as stored, unless the player switches to the
 // browser's zone; the choice persists in this browser.
@@ -704,7 +713,8 @@ function renderResults(result: QueryResult, resetSort = true): void {
         const dynamic = document.createElement('button');
         dynamic.className = ui.rawValue;
         dynamic.type = 'button';
-        dynamic.textContent = 'JSON';
+        // A one-line preview reads the value without opening it.
+        dynamic.textContent = jsonPreview(value);
         dynamic.title = `Open ${column} JSON`;
         dynamic.setAttribute('aria-label', `Open ${column} JSON`);
         dynamic.tabIndex = firstFocusableValue ? 0 : -1;
@@ -716,7 +726,7 @@ function renderResults(result: QueryResult, resetSort = true): void {
           event.stopPropagation();
           clearSelectedResultValue();
           selectRow();
-          showRaw(value);
+          showRaw(value, column);
         });
         td.append(dynamic);
       } else {

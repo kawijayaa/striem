@@ -220,7 +220,12 @@
       <span id="raw-search-status" class="muted-inline" aria-live="polite"></span>
       <button id="copy-raw" class="secondary" type="button">Copy JSON</button>
     </div>
-    <pre id="raw-json" tabindex="0"></pre>
+    <div class="tabs dialog-views" role="tablist" aria-label="Event view">
+      <button id="raw-view-json" class="tab dialog-view-tab selected" type="button" role="tab" aria-selected="true" aria-controls="raw-json" tabindex="0">JSON</button>
+      <button id="raw-view-fields" class="tab dialog-view-tab" type="button" role="tab" aria-selected="false" aria-controls="raw-fields" tabindex="-1">Fields</button>
+    </div>
+    <pre id="raw-json" tabindex="0" role="tabpanel" aria-labelledby="raw-view-json"></pre>
+    <div id="raw-fields" class="raw-fields hidden" role="tabpanel" aria-labelledby="raw-view-fields" tabindex="0"></div>
   </dialog>
 
   <dialog id="save-query-dialog" class="form-dialog" aria-labelledby="save-query-title">

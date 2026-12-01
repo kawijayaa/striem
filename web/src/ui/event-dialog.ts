@@ -1,7 +1,17 @@
 import { findJSONSearchMatches } from './json-search';
+import { jsonFields } from '../features/json-fields';
+import type { JSONField } from '../features/json-fields';
+import { enableTabKeyboardNavigation, renderTabSelection } from './tabs';
+
+export interface EventDialogOptions {
+  /** The column a dynamic value came from; omitted for a whole result row. */
+  base?: string;
+  /** Adds a filter on field to the query; Fields view offers it when set. */
+  onPivot?: (field: JSONField, negate: boolean) => void;
+}
 
 export interface EventDialogController {
-  show(value: unknown): void;
+  show(value: unknown, options?: EventDialogOptions): void;
   isOpen(): boolean;
 }
 
@@ -23,7 +33,75 @@ export function createEventDialog(
   const searchStatus = required(root, '#raw-search-status', HTMLElement);
   const copyButton = required(root, '#copy-raw', HTMLButtonElement);
   const output = required(root, '#raw-json', HTMLPreElement);
+  const fieldsPanel = required(root, '#raw-fields', HTMLDivElement);
+  const jsonTab = required(root, '#raw-view-json', HTMLButtonElement);
+  const fieldsTab = required(root, '#raw-view-fields', HTMLButtonElement);
   let currentValue: unknown = null;
+  let currentOptions: EventDialogOptions = {};
+  let view: 'json' | 'fields' = 'json';
+
+  function renderView(): void {
+    renderTabSelection(view, [
+      { name: 'json', tab: jsonTab, panel: output },
+      { name: 'fields', tab: fieldsTab, panel: fieldsPanel },
+    ]);
+    if (view === 'json') renderJson();
+    else renderFields();
+  }
+
+  // renderFields lists every scalar with its path, and filter and exclude
+  // actions that add it to the query.
+  function renderFields(): void {
+    const query = search.value.trim().toLowerCase();
+    const fields = jsonFields(currentValue, currentOptions.base ?? '');
+    const shown = query ? fields.filter(field => field.path.toLowerCase().includes(query)
+      || String(field.value).toLowerCase().includes(query)) : fields;
+    const table = document.createElement('table');
+    table.className = 'raw-field-table';
+    const caption = document.createElement('caption');
+    caption.className = 'sr-only';
+    caption.textContent = 'Event fields';
+    const body = document.createElement('tbody');
+    shown.forEach(field => {
+      const row = document.createElement('tr');
+      const path = document.createElement('th');
+      path.scope = 'row';
+      const code = document.createElement('code');
+      code.textContent = field.path;
+      path.append(code);
+      const value = document.createElement('td');
+      value.className = field.value === null ? 'raw-field-value nil' : 'raw-field-value';
+      value.textContent = field.value === null || field.value === undefined ? 'null' : typeof field.value === 'string' ? field.value : JSON.stringify(field.value);
+      row.append(path, value);
+      const actions = document.createElement('td');
+      actions.className = 'raw-field-actions';
+      if (currentOptions.onPivot) {
+        for (const negate of [false, true]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'compact-action';
+          button.textContent = negate ? 'Exclude' : 'Filter';
+          button.setAttribute('aria-label', `${negate ? 'Exclude' : 'Filter to'} ${field.path} ${value.textContent}`);
+          button.addEventListener('click', () => {
+            dialog.close();
+            currentOptions.onPivot?.(field, negate);
+          });
+          actions.append(button);
+        }
+      }
+      row.append(actions);
+      body.append(row);
+    });
+    table.append(caption, body);
+    fieldsPanel.replaceChildren(table);
+    if (!shown.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = fields.length ? 'No fields match the search.' : 'This value has no fields.';
+      fieldsPanel.replaceChildren(empty);
+    }
+    searchStatus.textContent = query ? `${shown.length} field${shown.length === 1 ? '' : 's'}` : `${fields.length} field${fields.length === 1 ? '' : 's'}`;
+  }
 
   function renderJson(): void {
     const query = search.value.trim();
@@ -69,15 +147,19 @@ export function createEventDialog(
     searchStatus.textContent = query ? `${matches.length} match${matches.length === 1 ? '' : 'es'}` : '';
   }
 
-  function show(value: unknown): void {
+  function show(value: unknown, options: EventDialogOptions = {}): void {
     currentValue = value;
+    currentOptions = options;
     search.value = '';
-    renderJson();
+    renderView();
     dialog.showModal();
   }
 
   closeButton.addEventListener('click', () => dialog.close());
-  search.addEventListener('input', renderJson);
+  search.addEventListener('input', renderView);
+  jsonTab.addEventListener('click', () => { view = 'json'; renderView(); });
+  fieldsTab.addEventListener('click', () => { view = 'fields'; renderView(); });
+  enableTabKeyboardNavigation(jsonTab.parentElement!, '.dialog-view-tab');
   copyButton.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(JSON.stringify(currentValue, null, 2) ?? String(currentValue));
