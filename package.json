@@ -22,7 +22,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.10.0",
     "@playwright/test": "^1.63.0",
-    "@tailwindcss/vite": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
     "esbuild": "^0.28.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
