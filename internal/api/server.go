@@ -583,7 +583,10 @@ func (s *Server) compileQuery(ctx context.Context, w http.ResponseWriter, r *htt
 		BagKeys:       s.bagKeys(ctx),
 		Values:        s.discoveredValues(ctx),
 	})
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// Discovery queries run during compilation under their own shorter
+	// deadline; compiler diagnostics carry its error only as text.
+	if err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) ||
+		strings.Contains(err.Error(), context.DeadlineExceeded.Error())) {
 		writeQueryError(w, errQueryTimeout)
 		return kql.CompiledQuery{}, false
 	}

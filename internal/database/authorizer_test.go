@@ -24,6 +24,10 @@ func TestQueryConnectionsDenySensitiveAccess(t *testing.T) {
 		"PRAGMA table_info(investigation_progress)",
 		"ATTACH DATABASE ':memory:' AS other",
 		"SELECT load_extension('x')",
+		"PRAGMA journal_mode",
+		"PRAGMA data_version = 2",
+		"CREATE TEMP TABLE scratch(x)",
+		"SAVEPOINT probe",
 	} {
 		rows, err := store.QueryDB().QueryContext(t.Context(), query)
 		if err == nil {
@@ -34,6 +38,10 @@ func TestQueryConnectionsDenySensitiveAccess(t *testing.T) {
 		}
 	}
 	var count int
+	// Full-text search reads this pragma internally.
+	if err := store.QueryDB().QueryRowContext(t.Context(), "PRAGMA data_version").Scan(&count); err != nil {
+		t.Errorf("query pool cannot read data_version: %v", err)
+	}
 	if err := store.QueryDB().QueryRowContext(t.Context(), "SELECT count(*) FROM events JOIN datasets ON datasets.id = events.dataset_id").Scan(&count); err != nil {
 		t.Errorf("query pool cannot read events: %v", err)
 	}

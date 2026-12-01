@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/kawijayaa/striem/internal/deployment"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1726,5 +1729,32 @@ func TestQueryTimeRangeLimitsEveryTable(t *testing.T) {
 		if status, _ := query(body); status != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", body, status)
 		}
+	}
+}
+
+// Full-text search runs on the restricted query pool: FTS5 reads a pragma
+// while querying, which the authorizer must allow.
+func TestFullTextSearchRunsOnTheQueryPool(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "events.ndjson"), []byte(`{"ts":"2024-01-01T00:00:00Z","host":"alpha"}
+{"ts":"2024-01-01T00:00:01Z","host":"beta"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(manifest, []byte("fullTextIndex: true\ndatasets:\n  - name: fixture\n    table: Fixture\n    path: events.ndjson\n    source: test\n    timestampPath: ts\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := database.Open(filepath.Join(directory, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := deployment.Load(t.Context(), store, manifest); err != nil {
+		t.Fatal(err)
+	}
+	server := serveStore(t, store)
+	rows := queryRows(t, server.URL, `Fixture | search "alpha" | count`)
+	if len(rows) != 1 || fmt.Sprint(rows[0]["Count"]) != "1" {
+		t.Fatalf("rows = %v", rows)
 	}
 }

@@ -35,7 +35,8 @@ func restrictQueryConnection(connection *sqlite3.SQLiteConn) error {
 const sqliteRecursive = 33
 
 // authorizeQuery allows only what a read-only query needs: SELECT, reads
-// of event tables, function calls and recursive CTEs. Everything else, such
+// of event tables, function calls, recursive CTEs and the data_version
+// pragma that full-text search reads. Everything else, such
 // as ATTACH, PRAGMA, transactions or temporary tables, is denied, so the
 // connection stays read-only even if the compiler emitted unintended SQL.
 func authorizeQuery(action int, first, second, _ string) int {
@@ -48,6 +49,12 @@ func authorizeQuery(action int, first, second, _ string) int {
 		}
 	case sqlite3.SQLITE_FUNCTION:
 		if !strings.EqualFold(second, "load_extension") {
+			return sqlite3.SQLITE_OK
+		}
+	case sqlite3.SQLITE_PRAGMA:
+		// FTS5 reads data_version while querying its index; reading it
+		// changes nothing. Every other pragma stays denied.
+		if strings.EqualFold(first, "data_version") && second == "" {
 			return sqlite3.SQLITE_OK
 		}
 	}
