@@ -609,3 +609,22 @@ func TestValidateChallengeMaxSubmissionCooldown(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRejectsUnknownInvalidTimestampsMode(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "events.ndjson"), []byte(`{"ts":"2024-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(directory, "datasets.yaml")
+	if err := os.WriteFile(manifestPath, []byte("datasets:\n  - name: challenge\n    table: Challenge\n    path: events.ndjson\n    source: fixture\n    timestampPath: ts\n    invalidTimestamps: ignore\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := database.Open(filepath.Join(directory, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := Load(t.Context(), store, manifestPath); err == nil || !strings.Contains(err.Error(), "invalidTimestamps must be fail or skip") {
+		t.Fatalf("err = %v", err)
+	}
+}

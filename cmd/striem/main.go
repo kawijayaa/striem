@@ -168,6 +168,9 @@ func prepareDeployment(ctx context.Context, logger *slog.Logger, store *database
 		var eventCount int64
 		for _, dataset := range datasets {
 			eventCount += dataset.EventCount
+			if dataset.SkippedEvents > 0 {
+				logger.Warn("Skipped records with invalid timestamps", "dataset", dataset.Name, "skipped", dataset.SkippedEvents)
+			}
 		}
 		logger.Info("Deployment loaded", "datasets", len(datasets), "events", eventCount)
 		if state, err := store.ChallengeState(ctx); err == nil && state.Total > 0 && accessKey == "" {

@@ -42,15 +42,18 @@ type Question struct {
 }
 
 type Dataset struct {
-	Name            string   `json:"name" yaml:"name"`
-	Table           string   `json:"table" yaml:"table"`
-	Path            string   `json:"path" yaml:"path"`
-	Format          string   `json:"format" yaml:"format"`
-	Source          string   `json:"source" yaml:"source"`
-	SourcePath      string   `json:"sourcePath" yaml:"sourcePath"`
-	TimestampPath   string   `json:"timestampPath" yaml:"timestampPath"`
-	TimestampFormat string   `json:"timestampFormat" yaml:"timestampFormat"`
-	IndexedPaths    []string `json:"indexedPaths" yaml:"indexedPaths"`
+	Name            string `json:"name" yaml:"name"`
+	Table           string `json:"table" yaml:"table"`
+	Path            string `json:"path" yaml:"path"`
+	Format          string `json:"format" yaml:"format"`
+	Source          string `json:"source" yaml:"source"`
+	SourcePath      string `json:"sourcePath" yaml:"sourcePath"`
+	TimestampPath   string `json:"timestampPath" yaml:"timestampPath"`
+	TimestampFormat string `json:"timestampFormat" yaml:"timestampFormat"`
+	// InvalidTimestamps is "fail" (the default) or "skip", which drops
+	// records whose timestamp is missing or unparseable and logs how many.
+	InvalidTimestamps string   `json:"invalidTimestamps" yaml:"invalidTimestamps"`
+	IndexedPaths      []string `json:"indexedPaths" yaml:"indexedPaths"`
 }
 
 type preparedDataset struct {
@@ -128,6 +131,11 @@ func Load(ctx context.Context, store *database.Store, manifestPath string) (load
 		relativePath, err := filepath.Rel(baseDirectory, path)
 		if err != nil || !filepath.IsLocal(relativePath) {
 			return nil, fmt.Errorf("dataset %q path %q escapes the base directory", configured.Name, configured.Path)
+		}
+		switch configured.InvalidTimestamps {
+		case "", "fail", "skip":
+		default:
+			return nil, fmt.Errorf("dataset %q invalidTimestamps must be fail or skip", configured.Name)
 		}
 		format, err := datasetFormat(path, configured.Format)
 		if err != nil {
@@ -213,15 +221,16 @@ func Load(ctx context.Context, store *database.Store, manifestPath string) (load
 			return nil, fmt.Errorf("open dataset %q: %w", configured.Name, err)
 		}
 		result, importErr := service.Import(ctx, input, strings.EqualFold(filepath.Ext(dataset.path), ".gz"), ingest.Mapping{
-			Name:            configured.Name,
-			Table:           configured.Table,
-			Signature:       dataset.signature,
-			Format:          dataset.format,
-			Source:          configured.Source,
-			SourcePath:      configured.SourcePath,
-			TimestampPath:   configured.TimestampPath,
-			TimestampFormat: configured.TimestampFormat,
-			ReplaceExisting: true,
+			Name:                  configured.Name,
+			Table:                 configured.Table,
+			Signature:             dataset.signature,
+			Format:                dataset.format,
+			Source:                configured.Source,
+			SourcePath:            configured.SourcePath,
+			TimestampPath:         configured.TimestampPath,
+			TimestampFormat:       configured.TimestampFormat,
+			SkipInvalidTimestamps: configured.InvalidTimestamps == "skip",
+			ReplaceExisting:       true,
 		})
 		closeErr := input.Close()
 		if importErr != nil {
@@ -230,6 +239,7 @@ func Load(ctx context.Context, store *database.Store, manifestPath string) (load
 		if closeErr != nil {
 			return nil, fmt.Errorf("close dataset %q: %w", configured.Name, closeErr)
 		}
+		result.Dataset.SkippedEvents = int64(result.SkippedRecords)
 		loaded = append(loaded, result.Dataset)
 	}
 	if err := store.DeleteDatasetsExcept(ctx, names); err != nil {

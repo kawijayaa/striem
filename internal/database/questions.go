@@ -102,9 +102,7 @@ func (r AnswerResult) Refused() bool {
 // the flag.
 func (s *Store) ConfigureChallenge(ctx context.Context, challenge ChallengeDefinition) error {
 	err := s.immediateTransaction(ctx, func(conn *sql.Conn) error {
-		retained := make(map[string]struct{}, len(challenge.Questions))
 		for _, question := range challenge.Questions {
-			retained[question.ID] = struct{}{}
 			fingerprint := question.answerFingerprint()
 			var revision int
 			var solvedAt, answer, storedFingerprint sql.NullString
@@ -146,33 +144,9 @@ UPDATE investigation_progress SET answers_fingerprint = ? WHERE question_id = ?`
 				return fmt.Errorf("configure question %q: %w", question.ID, err)
 			}
 		}
-		rows, err := conn.QueryContext(ctx, "SELECT question_id FROM investigation_progress")
-		if err != nil {
-			return fmt.Errorf("list configured questions: %w", err)
-		}
-		var removed []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan configured question: %w", err)
-			}
-			if _, keep := retained[id]; !keep {
-				removed = append(removed, id)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("list configured questions: %w", err)
-		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("close configured questions: %w", err)
-		}
-		for _, id := range removed {
-			if _, err := conn.ExecContext(ctx, "DELETE FROM investigation_progress WHERE question_id = ?", id); err != nil {
-				return fmt.Errorf("remove question %q: %w", id, err)
-			}
-		}
+		// Progress for questions no longer configured is kept, so taking a
+		// question out of the manifest and back does not lose its solve;
+		// only configured questions are ever read.
 		return nil
 	})
 	if err != nil {

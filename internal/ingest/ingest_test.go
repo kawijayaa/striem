@@ -689,3 +689,44 @@ func TestDecodeNDJSONRejectsOversizedLineBeforeReadingItAll(t *testing.T) {
 		t.Fatalf("read too much of oversized record: %d bytes remain", input.Len())
 	}
 }
+
+// With SkipInvalidTimestamps, records whose timestamp is missing or
+// unparseable are dropped and counted, including on the parallel workers
+// past the discovery sample; without it they fail the import.
+func TestImportSkipsInvalidTimestampsWhenAsked(t *testing.T) {
+	var input strings.Builder
+	for index := range 6000 {
+		switch index % 1000 {
+		case 10:
+			input.WriteString(`{"host":"no-time"}` + "\n")
+		case 20:
+			input.WriteString(`{"ts":"yesterday","host":"bad-time"}` + "\n")
+		default:
+			fmt.Fprintf(&input, `{"ts":"2024-01-01T00:00:00Z","host":"h%d"}`+"\n", index)
+		}
+	}
+	store := openTestStore(t)
+	result, err := New(store).Import(context.Background(), strings.NewReader(input.String()), false, Mapping{
+		Name: "fixture", Table: "Sysmon", Source: "sysmon", TimestampPath: "ts", SkipInvalidTimestamps: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SkippedRecords != 12 || result.Dataset.EventCount != 6000-12 {
+		t.Fatalf("skipped %d, imported %d", result.SkippedRecords, result.Dataset.EventCount)
+	}
+	var stored int
+	if err := store.DB().QueryRow("SELECT count(*) FROM events").Scan(&stored); err != nil || stored != 6000-12 {
+		t.Fatalf("stored %d, %v", stored, err)
+	}
+	if _, err := New(openTestStore(t)).Import(context.Background(), strings.NewReader(input.String()), false, Mapping{
+		Name: "fixture", Table: "Sysmon", Source: "sysmon", TimestampPath: "ts",
+	}); err == nil || !strings.Contains(err.Error(), "record 11") {
+		t.Fatalf("strict import err = %v", err)
+	}
+	if _, err := New(openTestStore(t)).Import(context.Background(), strings.NewReader(`{"host":"a"}`), false, Mapping{
+		Name: "fixture", Table: "Sysmon", Source: "sysmon", TimestampPath: "ts", SkipInvalidTimestamps: true,
+	}); err == nil || !strings.Contains(err.Error(), "every one of the 1 records") {
+		t.Fatalf("all-invalid import err = %v", err)
+	}
+}

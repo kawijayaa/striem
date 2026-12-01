@@ -49,12 +49,23 @@ type Mapping struct {
 	SourcePath      string `json:"sourcePath"`
 	TimestampPath   string `json:"timestampPath"`
 	TimestampFormat string `json:"timestampFormat"`
-	ReplaceExisting bool   `json:"-"`
+	// SkipInvalidTimestamps drops records whose timestamp is missing or
+	// unparseable instead of failing the import, and counts them.
+	SkipInvalidTimestamps bool `json:"-"`
+	ReplaceExisting       bool `json:"-"`
 }
 
 type Result struct {
 	Dataset database.Dataset `json:"dataset"`
+	// SkippedRecords counts records dropped for invalid timestamps.
+	SkippedRecords int `json:"skippedRecords"`
 }
+
+// timestampError reports a record whose timestamp is missing or invalid.
+type timestampError struct{ err error }
+
+func (e *timestampError) Error() string { return e.err.Error() }
+func (e *timestampError) Unwrap() error { return e.err }
 
 type Service struct {
 	store *database.Store
@@ -256,6 +267,11 @@ VALUES (?, ?, ?, ?, ?, ?)`, mapping.Name, mapping.Table, mapping.Signature, mapp
 	defer func() { stopWorkers(true) }()
 
 	pendingJobs := 0
+	skippedRecords := 0
+	skippable := func(err error) bool {
+		var invalidTimestamp *timestampError
+		return mapping.SkipInvalidTimestamps && errors.As(err, &invalidTimestamp)
+	}
 	nextRecord := 1
 	buffered := make(map[int]prepareResult, workerCount*3)
 	acceptResult := func(result prepareResult) error {
@@ -266,6 +282,11 @@ VALUES (?, ?, ?, ?, ?, ?)`, mapping.Name, mapping.Table, mapping.Signature, mapp
 				return nil
 			}
 			delete(buffered, nextRecord)
+			if ready.err != nil && skippable(ready.err) {
+				skippedRecords++
+				nextRecord++
+				continue
+			}
 			if ready.err != nil {
 				return ready.err
 			}
@@ -307,7 +328,7 @@ VALUES (?, ?, ?, ?, ?, ?)`, mapping.Name, mapping.Table, mapping.Signature, mapp
 				if err := acceptResult(result); err != nil {
 					return err
 				}
-				if result.err != nil {
+				if result.err != nil && !skippable(result.err) {
 					stopAfterBufferedError = true
 					return errPipelineStopped
 				}
@@ -345,7 +366,7 @@ VALUES (?, ?, ?, ?, ?, ?)`, mapping.Name, mapping.Table, mapping.Signature, mapp
 				if err := acceptResult(result); err != nil {
 					return err
 				}
-				if result.err != nil {
+				if result.err != nil && !skippable(result.err) {
 					stopAfterBufferedError = true
 					return errPipelineStopped
 				}
@@ -369,7 +390,10 @@ VALUES (?, ?, ?, ?, ?, ?)`, mapping.Name, mapping.Table, mapping.Signature, mapp
 	if ready, exists := buffered[nextRecord]; exists && ready.err != nil {
 		return Result{}, ready.err
 	}
-	count := decodedCount
+	count := decodedCount - skippedRecords
+	if count == 0 && skippedRecords > 0 {
+		return Result{}, fmt.Errorf("every one of the %d records has a missing or invalid timestamp", skippedRecords)
+	}
 	if count == 0 {
 		return Result{}, errors.New("input contains no events")
 	}
@@ -406,7 +430,7 @@ INSERT OR IGNORE INTO dataset_fields(dataset_id, path, type) VALUES (?, ?, ?)`)
 		TimestampPath: mapping.TimestampPath,
 		EventCount:    int64(count),
 		CreatedAt:     createdAt,
-	}}, nil
+	}, SkippedRecords: skippedRecords}, nil
 }
 
 // ValidTableName reports whether value can name a dataset's table.
@@ -544,11 +568,11 @@ func prepareParsedEvent(raw json.RawMessage, parsed gjson.Result, index int, map
 
 	timestampValue := parsed.Get(mapping.TimestampPath)
 	if !timestampValue.Exists() {
-		return nil, fmt.Errorf("record %d has no timestamp at %q", index, mapping.TimestampPath)
+		return nil, &timestampError{fmt.Errorf("record %d has no timestamp at %q", index, mapping.TimestampPath)}
 	}
 	timestamp, err := parseTimestamp(timestampValue, mapping.TimestampFormat)
 	if err != nil {
-		return nil, fmt.Errorf("record %d timestamp: %w", index, err)
+		return nil, &timestampError{fmt.Errorf("record %d timestamp: %w", index, err)}
 	}
 
 	source := mapping.Source

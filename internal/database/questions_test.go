@@ -316,3 +316,33 @@ func TestChangedAnswersReopenStaleSolves(t *testing.T) {
 		t.Fatalf("state after identical redeploy = %#v, %v", state, err)
 	}
 }
+
+// Taking a question out of the manifest and putting it back keeps its
+// solve; removed questions never count toward completion.
+func TestRemovedQuestionsKeepTheirProgress(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	a := QuestionDefinition{ID: "a", Revision: 1, Title: "A", Prompt: "P", AcceptedAnswers: []string{"x"}}
+	b := QuestionDefinition{ID: "b", Revision: 1, Title: "B", Prompt: "P", AcceptedAnswers: []string{"y"}}
+	if err := store.ConfigureChallenge(t.Context(), ChallengeDefinition{Flag: "f", Questions: []QuestionDefinition{a, b}}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := store.SubmitAnswer(t.Context(), "a", "x", time.Now()); err != nil || !result.Correct {
+		t.Fatalf("solve = %#v, %v", result, err)
+	}
+	if err := store.ConfigureChallenge(t.Context(), ChallengeDefinition{Flag: "f", Questions: []QuestionDefinition{b}}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.ChallengeState(t.Context()); err != nil || state.Total != 1 || state.Solved != 0 {
+		t.Fatalf("state without a = %#v, %v", state, err)
+	}
+	if err := store.ConfigureChallenge(t.Context(), ChallengeDefinition{Flag: "f", Questions: []QuestionDefinition{a, b}}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.ChallengeState(t.Context()); err != nil || !state.Questions[0].Solved {
+		t.Fatalf("state with a restored = %#v, %v", state, err)
+	}
+}

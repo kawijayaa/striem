@@ -38,6 +38,9 @@ type Dataset struct {
 	TimestampPath string    `json:"timestampPath"`
 	EventCount    int64     `json:"eventCount"`
 	CreatedAt     time.Time `json:"createdAt"`
+	// SkippedEvents counts records dropped for invalid timestamps during
+	// this start's import; it is not stored.
+	SkippedEvents int64 `json:"-"`
 }
 
 type Field struct {
