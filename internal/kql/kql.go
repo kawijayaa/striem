@@ -156,6 +156,7 @@ func fieldScalarType(value string) ksql.ScalarType {
 }
 
 type compileSettings struct {
+	timeRange     *TimeRange
 	tables        TableCatalog
 	fullTextIndex bool
 	parameters    map[string]any
@@ -171,7 +172,16 @@ func (catalog TableCatalog) apply(settings *compileSettings) {
 	settings.tables = catalog
 }
 
+// TimeRange limits every table a query reads to events from Start,
+// inclusive, to End, exclusive, as Sentinel's time range picker does.
+type TimeRange struct {
+	Start, End time.Time
+}
+
 type CompileConfig struct {
+	// TimeRange, when set, applies to every table source in the query,
+	// including joins, unions and discovery queries.
+	TimeRange     *TimeRange
 	Tables        TableCatalog
 	FullTextIndex bool
 	Parameters    map[string]any
@@ -184,6 +194,7 @@ type CompileConfig struct {
 
 func (config CompileConfig) apply(settings *compileSettings) {
 	settings.tables = config.Tables
+	settings.timeRange = config.TimeRange
 	settings.fullTextIndex = config.FullTextIndex
 	settings.parameters = config.Parameters
 	settings.bagKeys = config.BagKeys
@@ -237,7 +248,7 @@ func Compile(source string, now time.Time, compileOptions ...CompileOption) (com
 	options = append(options,
 		ksql.WithQueryParameters(settings.parameters),
 		ksql.WithCatalog(catalog),
-		ksql.WithSource("table", tableSource(tables, fullTextTerms)),
+		ksql.WithSource("table", tableSource(tables, fullTextTerms, settings.timeRange)),
 		ksql.WithLimits(ksql.Limits{
 			MaxSourceBytes:     maxSourceBytes,
 			MaxOutputRows:      maxRowLimit,
@@ -495,7 +506,7 @@ func (catalog striemCatalog) TableNames() []string {
 	return names
 }
 
-func tableSource(tables TableCatalog, fullTextTerms map[int]string) ksql.SourceRule {
+func tableSource(tables TableCatalog, fullTextTerms map[int]string, timeRange *TimeRange) ksql.SourceRule {
 	return func(context ksql.LoweringContext, source ksqlkql.Source) (ksql.Relation, error) {
 		name := unquoteName(source.Name)
 		table, ok := context.Catalog().ResolveTable(name)
@@ -551,6 +562,22 @@ func tableSource(tables TableCatalog, fullTextTerms map[int]string) ksql.SourceR
 				} else {
 					query.Where = &sqlast.Binary{Left: query.Where, Operator: "OR", Right: predicate}
 				}
+			}
+		}
+		if timeRange != nil {
+			// Stored times share one fixed-width UTC layout, so text
+			// comparison orders them chronologically and can use the
+			// time index.
+			column := &sqlast.Identifier{Parts: []string{"time_generated"}}
+			predicate := sqlast.Expr(&sqlast.Binary{
+				Left:     &sqlast.Binary{Left: column, Operator: ">=", Right: context.Bind(eventtime.Format(timeRange.Start))},
+				Operator: "AND",
+				Right:    &sqlast.Binary{Left: column, Operator: "<", Right: context.Bind(eventtime.Format(timeRange.End))},
+			})
+			if query.Where == nil {
+				query.Where = predicate
+			} else {
+				query.Where = &sqlast.Binary{Left: query.Where, Operator: "AND", Right: predicate}
 			}
 		}
 		if _, found := fullTextTerms[source.Span.Offset]; found {

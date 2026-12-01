@@ -583,6 +583,16 @@ func (s *Store) Compact(ctx context.Context) (int64, error) {
 	return reclaimed, nil
 }
 
+// EventTimeSpan returns the earliest and latest stored event times, as
+// stored (fixed-width UTC text), or empty strings when there are no events.
+func (s *Store) EventTimeSpan(ctx context.Context) (string, string, error) {
+	var first, last sql.NullString
+	if err := s.db.QueryRowContext(ctx, "SELECT min(time_generated), max(time_generated) FROM events").Scan(&first, &last); err != nil {
+		return "", "", fmt.Errorf("read event time span: %w", err)
+	}
+	return first.String, last.String, nil
+}
+
 // QueryConnections is how many user queries can run at once.
 func (s *Store) QueryConnections() int {
 	return s.queryConns

@@ -335,14 +335,25 @@ func (s *Server) schema(w http.ResponseWriter, r *http.Request) {
 			"name": dataset.Table, "description": strings.Join(datasetNames, ", "), "eventCount": eventCount, "columns": schemaColumns(tableCatalog.Columns(dataset.Table)),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	first, last, err := s.store.EventTimeSpan(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load workspace metadata", nil)
+		return
+	}
+	response := map[string]any{
 		"challengeName": challengeName,
 		"tables":        tables,
 		"statements":    []string{"let", "declare query_parameters"},
 		"operators":     []string{"where", "filter", "search", "project", "project-away", "project-keep", "project-rename", "project-reorder", "extend", "summarize", "distinct", "order by", "sort by", "top", "take", "limit", "sample", "sample-distinct", "count", "serialize", "as", "mv-expand", "mv-apply", "union", "join", "lookup", "invoke", "parse", "parse-where", "parse-kv", "render", "evaluate bag_unpack", "make-series"},
 		"commands":      []string{".show tables", ".show table <name> cslschema", ".show table <name> kqlschema", ".show table <name> schema as json"},
 		"functions":     []string{"prev", "next", "row_number", "row_cumsum", "row_rank_dense", "row_rank_min", "now", "ago", "datetime", "bool", "boolean", "toscalar", "materialize", "arg_max", "arg_min", "argmax", "argmin", "tostring", "toguid", "toint", "tolong", "toreal", "todouble", "todatetime", "tolower", "toupper", "isnull", "isnotnull", "isempty", "isnotempty", "parse_json", "parse_csv", "parse_xml", "extract_all", "extractall", "parsejson", "todynamic", "toobject", "array_length", "repeat", "array_concat", "array_iff", "array_iif", "array_index_of", "array_sum", "series_sum", "zip", "array_reverse", "array_slice", "array_split", "array_rotate_left", "array_rotate_right", "array_shift_left", "array_shift_right", "bag_keys", "bag_has_key", "bag_merge", "bag_zip", "bag_remove_keys", "bag_set_key", "set_has_element", "set_union", "set_intersect", "set_difference", "set_equals", "jaccard_index", "gzip_compress_to_base64_string", "gzip_decompress_from_base64_string", "zlib_compress_to_base64_string", "zlib_decompress_from_base64_string", "base64_decode_tostring", "base64_decodestring", "base64_encode_tostring", "base64_encodestring", "base64_decode_toarray", "base64_encode_fromarray", "range", "binary_all_and", "binary_all_or", "binary_all_xor", "tohex", "make_datetime", "datetime_add", "datetime_diff", "unixtime_seconds_todatetime", "unixtime_milliseconds_todatetime", "unixtime_microseconds_todatetime", "unixtime_nanoseconds_todatetime", "datetime_part", "datepart", "getyear", "getmonth", "monthofyear", "dayofmonth", "dayofyear", "hourofday", "week_of_year", "totimespan", "totime", "rand", "bin_at", "row_window_session", "hash", "hash_many", "hash_combine", "gettype", "parse_version", "parse_user_agent", "punycode_from_string", "punycode_to_string", "punycode_domain_to_string", "punycode_domain_from_string", "column_ifexists", "columnifexists", "bag_pack_columns", "array_strcat", "arraylength", "hash_xxhash64", "parse_command_line", "parse_path", "regex_quote", "indexof_regex", "has_any_index", "extract_json", "extractjson", "dynamic_to_json", "around", "buildschema", "bin_auto", "make_list_if", "make_set_if", "make_list_with_nulls", "makelist", "makeset", "has_ipv4", "has_ipv4_prefix", "has_any_ipv4", "has_any_ipv4_prefix", "percentile", "percentiles", "percentiles_array", "percentilew", "percentilesw", "percentilesw_array", "tdigest", "tdigest_merge", "merge_tdigest", "percentile_tdigest", "percentiles_array_tdigest", "rank_tdigest", "percentrank_tdigest", "hll", "hll_if", "hll_merge", "dcount_hll", "pack_all", "column_names_of", "string_size", "base64_encode_fromguid", "base64_decode_toguid", "datetime_utc_to_local", "datetime_local_to_utc", "new_guid", "array_sort_asc", "array_sort_desc", "format_datetime", "format_timespan", "make_timespan", "dayofweek", "typeof", "pi", "degrees", "radians", "cot", "exp2", "exp10", "log2", "gamma", "loggamma", "erf", "erfc", "isfinite", "isinf", "isnan", "max_of", "min_of", "strcmp", "isascii", "isutf8", "notempty", "notnull", "weekofyear", "countof", "strcat_array", "strcat_delim", "strrep", "translate", "reverse", "binary_and", "binary_or", "binary_xor", "binary_not", "binary_shift_left", "binary_shift_right", "bitset_count_ones", "unicode_codepoints_from_string", "unicode_codepoints_to_string", "to_utf8", "make_string", "hash_md5", "hash_sha1", "hash_sha256", "url_decode", "url_encode", "url_encode_component", "parse_url", "parseurl", "parse_urlquery", "parseurlquery", "ipv4_is_private", "ipv4_is_in_range", "parse_ipv4", "parse_ipv4_mask", "format_ipv4", "format_ipv4_mask", "ipv4_netmask_suffix", "ipv4_compare", "ipv4_is_match", "ipv4_range_to_cidr_list", "parse_ipv6", "parse_ipv6_mask", "ipv6_compare", "ipv6_is_match", "ipv6_is_in_range", "ipv4_is_in_any_range", "ipv6_is_in_any_range", "iff", "case", "coalesce", "strlen", "substring", "strcat", "split", "extract", "trim", "replace_string", "count", "countif", "sumif", "sum", "min", "minif", "max", "maxif", "avg", "avgif", "make_set", "make_list", "take_any", "take_anyif", "any", "anyif"},
-	})
+	}
+	if first != "" {
+		// The time range picker offers ranges relative to the data, which in a
+		// CTF is usually far from now.
+		response["timeSpan"] = map[string]string{"start": first, "end": last}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func schemaColumns(fields []kql.Field) []map[string]string {
@@ -356,6 +367,26 @@ func schemaColumns(fields []kql.Field) []map[string]string {
 type queryRequest struct {
 	Query      string               `json:"query"`
 	Parameters localParameterValues `json:"parameters"`
+	// TimeRange limits every table in the query, like Sentinel's picker.
+	TimeRange *queryTimeRange `json:"timeRange"`
+}
+
+type queryTimeRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+// parse validates the range: RFC 3339 instants with start before end.
+func (r *queryTimeRange) parse() (*kql.TimeRange, error) {
+	if r == nil {
+		return nil, nil
+	}
+	start, startErr := time.Parse(time.RFC3339Nano, r.Start)
+	end, endErr := time.Parse(time.RFC3339Nano, r.End)
+	if startErr != nil || endErr != nil || !start.Before(end) {
+		return nil, errors.New("timeRange needs RFC 3339 start and end datetimes, with start before end")
+	}
+	return &kql.TimeRange{Start: start.UTC(), End: end.UTC()}, nil
 }
 
 type answerRequest struct {
@@ -536,10 +567,16 @@ func (s *Server) compileQuery(ctx context.Context, w http.ResponseWriter, r *htt
 		return kql.CompiledQuery{}, false
 	}
 
+	timeRange, err := request.TimeRange.parse()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), nil)
+		return kql.CompiledQuery{}, false
+	}
 	s.mu.RLock()
 	tableCatalog := s.tableCatalog
 	s.mu.RUnlock()
 	compiled, err := kql.Compile(request.Query, time.Now(), kql.CompileConfig{
+		TimeRange:     timeRange,
 		Parameters:    localQueryParameters(request.Parameters),
 		Tables:        tableCatalog,
 		FullTextIndex: s.store.FullTextIndexEnabled(),

@@ -2780,3 +2780,16 @@ dialog { max-height: calc(100dvh - 32px); }
 .raw-field-actions { width: 1%; white-space: nowrap; }
 .raw-field-actions .compact-action + .compact-action { margin-left: 4px; }
 .raw-fields > .muted { padding: 14px; }
+
+/* Time range picker */
+.time-range-button.active { color: #9fd0f5; background: #20384c; border-color: #75baf2; }
+.time-range-presets { display: grid; gap: 8px; margin: 12px 0; padding: 0; border: 0; }
+.time-range-presets label { display: flex; align-items: center; gap: 8px; color: #f3f2f1; font-size: 13px; }
+.time-range-presets input { accent-color: #75baf2; }
+.time-range-custom { display: grid; gap: 4px; }
+.time-range-custom label { margin-top: 6px; }
+.time-range-custom input { height: 34px; padding: 0 10px; color-scheme: dark; }
+.time-range-custom input:disabled { opacity: .55; }
+.field-error { margin: 8px 0 0; color: #f1707b; font-size: 12px; }
+.field-error.hidden { display: none; }
+.results-time-range { color: #d2d0ce; background: #20384c; border-bottom: 1px solid #315c7d; }

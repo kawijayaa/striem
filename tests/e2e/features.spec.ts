@@ -1563,3 +1563,44 @@ test('dynamic cells preview their value and the Fields view pivots on nested val
   await page.locator('#run-query').click();
   await expect(page.locator('#query-stats')).toHaveText(/^0 rows ·/);
 });
+
+test('a time range limits every table the query reads until it is cleared', async ({ page }) => {
+  await open(page, 'Telemetry | project TimeGenerated, host');
+  await page.evaluate(() => localStorage.removeItem('striem.timeRange'));
+  await page.reload();
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await expect(page.locator('#time-range-button')).toHaveText('Time range: Set in query');
+  await page.locator('#time-range-button').click();
+  await expect(page.locator('#time-range-span')).toContainText('The latest event is at');
+  await page.getByLabel('Custom range').check();
+  await page.locator('#time-range-start').fill('2024-01-01T00:00:01');
+  await page.locator('#time-range-end').fill('2024-01-01T00:00:01');
+  await page.locator('#time-range-form button[type="submit"]').click();
+  await expect(page.locator('#time-range-error')).toBeVisible();
+  await page.locator('#time-range-end').fill('2024-01-01T00:00:03');
+  await page.locator('#time-range-form button[type="submit"]').click();
+  await expect(page.locator('#time-range-button')).toHaveText('Time range: Custom');
+  await page.locator('#run-query').click();
+  // The fixture's events are at 00:00:00, 00:00:01 and 00:00:02 in each of two tables.
+  await expect(page.locator('#query-stats')).toHaveText(/^2 rows ·/);
+  await expect(page.locator('#results-time-range')).toContainText('2024-01-01 00:00:01 UTC to 2024-01-01 00:00:03 UTC');
+  await edit(page, 'Telemetry | join kind=inner (Compressed | project TimeGenerated, other=host) on TimeGenerated | count');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#result-body')).toContainText('2');
+  // The range survives a reload and travels in share links.
+  await page.reload();
+  await expect(page.locator('#ingestion-screen')).toHaveCount(0);
+  await expect(page.locator('#time-range-button')).toHaveText('Time range: Custom');
+  await page.locator('#time-range-button').click();
+  await page.getByLabel('Last hour of the data').check();
+  await page.locator('#time-range-form button[type="submit"]').click();
+  await expect(page.locator('#time-range-button')).toHaveText('Time range: Last hour of data');
+  await page.locator('#time-range-button').click();
+  await page.getByLabel('Set in query').check();
+  await page.locator('#time-range-form button[type="submit"]').click();
+  await expect(page.locator('#time-range-button')).toHaveText('Time range: Set in query');
+  await edit(page, 'Telemetry | count');
+  await page.locator('#run-query').click();
+  await expect(page.locator('#result-body')).toContainText('3');
+  await expect(page.locator('#results-time-range')).toBeHidden();
+});

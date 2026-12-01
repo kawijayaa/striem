@@ -45,6 +45,8 @@ export interface FieldsResponse {
 
 export interface SchemaResponse {
   challengeName?: string;
+  /** Earliest and latest event times, when there are events. */
+  timeSpan?: { start: string; end: string };
   functions?: string[];
   tables?: SchemaTable[];
 }

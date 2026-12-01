@@ -1672,3 +1672,59 @@ func TestQueryReportsTruncatedResults(t *testing.T) {
 		}
 	}
 }
+
+// A time range limits every table the query reads, including both sides of
+// a join, and invalid ranges are refused.
+func TestQueryTimeRangeLimitsEveryTable(t *testing.T) {
+	store := testStore(t)
+	events := `{"ts":"2024-01-01T00:00:00Z","host":"a"}
+{"ts":"2024-01-01T00:00:01Z","host":"b"}
+{"ts":"2024-01-01T00:00:02Z","host":"c"}
+{"ts":"2024-01-01T00:00:03Z","host":"d"}`
+	if _, err := ingest.New(store).Import(t.Context(), strings.NewReader(events), false, ingest.Mapping{
+		Name: "demo", Table: "Sysmon", Source: "sysmon", TimestampPath: "ts", TimestampFormat: "auto",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := serveStore(t, store)
+	query := func(body string) (int, map[string]any) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/api/query", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Striem-Request", "1")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var result map[string]any
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, result
+	}
+	status, result := query(`{"query":"Events | count","timeRange":{"start":"2024-01-01T00:00:01Z","end":"2024-01-01T00:00:03Z"}}`)
+	if status != http.StatusOK || fmt.Sprint(result["rows"]) != "[map[Count:2]]" {
+		t.Fatalf("ranged count: %d %v", status, result)
+	}
+	status, result = query(`{"query":"Events | join kind=inner (Events | project TimeGenerated, other=host) on TimeGenerated | count","timeRange":{"start":"2024-01-01T00:00:02Z","end":"2024-01-01T00:00:03Z"}}`)
+	if status != http.StatusOK || fmt.Sprint(result["rows"]) != "[map[Count:1]]" {
+		t.Fatalf("ranged join: %d %v", status, result)
+	}
+	status, result = query(`{"query":"Events | count"}`)
+	if status != http.StatusOK || fmt.Sprint(result["rows"]) != "[map[Count:4]]" {
+		t.Fatalf("unranged count: %d %v", status, result)
+	}
+	for _, body := range []string{
+		`{"query":"Events | count","timeRange":{"start":"yesterday","end":"2024-01-01T00:00:03Z"}}`,
+		`{"query":"Events | count","timeRange":{"start":"2024-01-01T00:00:03Z","end":"2024-01-01T00:00:01Z"}}`,
+		`{"query":"Events | count","timeRange":{"start":"2024-01-01T00:00:01Z"}}`,
+	} {
+		if status, _ := query(body); status != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", body, status)
+		}
+	}
+}

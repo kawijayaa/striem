@@ -14,6 +14,16 @@ import type { ResultSort } from './features/results';
 import { createTimeline } from './features/timeline';
 import { formatDatetime, isDatetimeText } from './features/time-format';
 import { fieldFilterTarget, jsonPreview } from './features/json-fields';
+import {
+  parseLocalInput,
+  parseStoredRange,
+  presetRange,
+  timeRangeDescription,
+  timeRangeLabel,
+  timeRangeRequest,
+  toLocalInput,
+} from './features/time-range';
+import type { QueryTimeRange } from './features/time-range';
 import type { TimeZoneMode } from './features/time-format';
 import { parseFieldsResponse, parseSchemaResponse } from './features/schema';
 import { parseAnswerResponse, parseChallengeState, parseQueryResult } from './features/responses';
@@ -145,6 +155,23 @@ let questionController: AbortController | null = null;
 let questionsLoaded = false;
 let questionSubmitting = false;
 const sharedQuery = new URL(window.location.href).searchParams.get('q');
+const timeRangeStorageKey = 'striem.timeRange';
+// A shared link's range wins over the one this browser last used.
+let queryTimeRange: QueryTimeRange | null = (() => {
+  const parameters = new URL(window.location.href).searchParams;
+  if (parameters.has('from') && parameters.has('to')) {
+    return parseStoredRange({ start: parameters.get('from'), end: parameters.get('to'), preset: 'custom' });
+  }
+  try {
+    return parseStoredRange(JSON.parse(window.localStorage.getItem(timeRangeStorageKey) ?? 'null'));
+  } catch {
+    return null;
+  }
+})();
+/** The latest event time, for presets relative to the data. */
+let latestEventTime: string | null = null;
+/** The range the shown results were produced with. */
+let lastResultTimeRange: QueryTimeRange | null = null;
 
 function persistQuestionDrafts(): void {
   writeStored(storageKeys.questionDrafts, Array.from(questionDrafts, ([id, value]) => ({ id, value })));
@@ -239,6 +266,7 @@ function updateResultNotice(): void {
     else if (queryOutcome === 'failed') message = 'Query failed. Showing results from the last successful run.';
     else if (queryOutcome === 'canceled') message = 'Query canceled. Showing results from the last successful run.';
     else if (queryEditor.currentQuery().text !== lastResultQuery) message = 'Query changed. Run it to update these results.';
+    else if (lastResultTimeRange !== queryTimeRange) message = 'Time range changed. Run the query to update these results.';
   }
   notice.textContent = message;
   notice.classList.toggle('hidden', !message);
@@ -256,7 +284,7 @@ function scheduleQueryValidation(block: QueryBlock): void {
       await request<void>('/api/query/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query, timeRange: timeRangeRequest(queryTimeRange) }),
         signal: controller.signal,
       });
     } catch (error) {
@@ -309,10 +337,11 @@ async function runQuery() {
     $('#query-stats').textContent = `Running KQL query · ${elapsed} s`;
   }, 1000);
   try {
+    const ranAt = queryTimeRange;
     const rawResult = await request<unknown>('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, timeRange: timeRangeRequest(ranAt) }),
       signal: controller.signal,
     });
     if (controller.signal.aborted || queryEditor.currentQuery().text !== query) {
@@ -320,6 +349,7 @@ async function runQuery() {
     }
     const result = parseQueryResult(rawResult);
     lastResultQuery = query;
+    lastResultTimeRange = ranAt;
     queryOutcome = 'success';
     renderResults(result);
     if (window.matchMedia('(max-width: 900px)').matches) {
@@ -788,7 +818,16 @@ function renderResults(result: QueryResult, resetSort = true): void {
   mobileList.classList.toggle('hidden', result.rows.length === 0);
   $('#mobile-result-count').textContent = result.rowCount.toLocaleString();
   renderTruncation(result);
+  renderResultTimeRange();
   timeline.render(result.rows);
+}
+
+// renderResultTimeRange reminds the player that a picked range hid events.
+function renderResultTimeRange(): void {
+  const notice = $('#results-time-range');
+  const range = lastResult ? lastResultTimeRange : null;
+  notice.textContent = range ? `Time range: ${timeRangeDescription(range, timeZone)}. Events outside it were not searched.` : '';
+  notice.classList.toggle('hidden', !range);
 }
 
 // renderTruncation says when the rows shown are only part of the result.
@@ -934,6 +973,14 @@ function saveNamedQuery(name: string): void {
 async function shareCurrentQuery() {
   const url = new URL(window.location.href);
   url.searchParams.set('q', editor.state.doc.toString());
+  const range = timeRangeRequest(queryTimeRange);
+  if (range) {
+    url.searchParams.set('from', range.start);
+    url.searchParams.set('to', range.end);
+  } else {
+    url.searchParams.delete('from');
+    url.searchParams.delete('to');
+  }
   if (url.toString().length > 7000) {
     showToast('This query is too long for a share link.');
     return;
@@ -1578,6 +1625,7 @@ async function loadFields() {
     commonFields = result.common;
     fieldGroups = result.tables;
     dataSources = schema.tables ?? [];
+    latestEventTime = schema.timeSpan?.end ?? null;
     const challengeName = schema.challengeName?.trim() || 'Investigation workspace';
     const challengeLabel = $('#challenge-name');
     challengeLabel.textContent = challengeName;
@@ -1751,6 +1799,83 @@ $('#exclude-result-value').addEventListener('click', () => {
   if (selectedResultValue) pivotOnValue(selectedResultValue.column, selectedResultValue.value, true);
 });
 $('#copy-result-value').addEventListener('click', () => void copySelectedResultValue());
+const timeRangeButton = $<HTMLButtonElement>('#time-range-button');
+function renderTimeRangeButton(): void {
+  timeRangeButton.textContent = `Time range: ${timeRangeLabel(queryTimeRange)}`;
+  timeRangeButton.classList.toggle('active', queryTimeRange !== null);
+  timeRangeButton.title = queryTimeRange
+    ? `Every table is limited to ${timeRangeDescription(queryTimeRange, timeZone)}`
+    : 'Limit every table the query reads to a time range';
+}
+function setQueryTimeRange(range: QueryTimeRange | null): void {
+  queryTimeRange = range;
+  try {
+    if (range) window.localStorage.setItem(timeRangeStorageKey, JSON.stringify({ ...timeRangeRequest(range), preset: range.preset }));
+    else window.localStorage.removeItem(timeRangeStorageKey);
+  } catch {
+    // The range still applies until the page reloads.
+  }
+  renderTimeRangeButton();
+  updateResultNotice();
+  scheduleQueryValidation(queryEditor.currentQuery());
+}
+const timeRangeDialog = $<HTMLDialogElement>('#time-range-dialog');
+const timeRangeForm = $<HTMLFormElement>('#time-range-form');
+const timeRangeStart = $<HTMLInputElement>('#time-range-start');
+const timeRangeEnd = $<HTMLInputElement>('#time-range-end');
+function selectedTimeRangeChoice(): string {
+  return timeRangeForm.querySelector<HTMLInputElement>('input[name="time-range"]:checked')?.value ?? 'query';
+}
+function syncTimeRangeInputs(): void {
+  const custom = selectedTimeRangeChoice() === 'custom';
+  timeRangeStart.disabled = !custom;
+  timeRangeEnd.disabled = !custom;
+  $('#time-range-error').classList.add('hidden');
+}
+timeRangeButton.addEventListener('click', () => {
+  const choice = queryTimeRange?.preset ?? 'query';
+  timeRangeForm.querySelectorAll<HTMLInputElement>('input[name="time-range"]').forEach(input => {
+    input.checked = input.value === choice;
+    input.disabled = ['1h', '24h', '7d'].includes(input.value) && !latestEventTime;
+  });
+  document.querySelectorAll('.time-range-zone').forEach(zone => { zone.textContent = timeZone === 'utc' ? 'UTC' : 'local time'; });
+  const latest = latestEventTime ? new Date(Date.parse(latestEventTime) + 1) : new Date();
+  timeRangeStart.value = toLocalInput(queryTimeRange?.start ?? new Date(latest.getTime() - 86_400_000), timeZone);
+  timeRangeEnd.value = toLocalInput(queryTimeRange?.end ?? latest, timeZone);
+  $('#time-range-span').textContent = latestEventTime
+    ? `Applies to every table the query reads. The latest event is at ${displayValue(latestEventTime)}.`
+    : 'Applies to every table the query reads.';
+  syncTimeRangeInputs();
+  timeRangeDialog.showModal();
+});
+timeRangeForm.addEventListener('change', syncTimeRangeInputs);
+timeRangeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const choice = selectedTimeRangeChoice();
+  const error = $('#time-range-error');
+  let range: QueryTimeRange | null = null;
+  if (choice === '1h' || choice === '24h' || choice === '7d') {
+    range = latestEventTime ? presetRange(choice, latestEventTime) : null;
+  } else if (choice === 'custom') {
+    const start = parseLocalInput(timeRangeStart.value, timeZone);
+    const end = parseLocalInput(timeRangeEnd.value, timeZone);
+    if (!start || !end || start >= end) {
+      error.textContent = 'Enter a start and an end, with the start first.';
+      error.classList.remove('hidden');
+      (start ? timeRangeEnd : timeRangeStart).focus();
+      return;
+    }
+    range = { start, end, preset: 'custom' };
+  }
+  setQueryTimeRange(range);
+  timeRangeDialog.close();
+  showToast(range ? `Time range set: ${timeRangeDescription(range, timeZone)}` : 'Time range is set in the query', {
+    label: 'Run query',
+    handler: () => void runQuery(),
+  });
+});
+renderTimeRangeButton();
+
 const timeZoneToggle = $<HTMLButtonElement>('#time-zone-toggle');
 function renderTimeZoneToggle(): void {
   timeZoneToggle.textContent = timeZone === 'utc' ? 'Times: UTC' : 'Times: local';
@@ -1764,6 +1889,7 @@ timeZoneToggle.addEventListener('click', () => {
     // The choice still applies until the page reloads.
   }
   renderTimeZoneToggle();
+  renderTimeRangeButton();
   if (lastResult) renderResults(lastResult, false);
 });
 renderTimeZoneToggle();

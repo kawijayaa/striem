@@ -127,6 +127,7 @@
           <button id="run-query" class="primary" type="button" title="Run the query at the cursor (Shift+Enter or Ctrl+Enter)" aria-keyshortcuts="Shift+Enter Control+Enter">
             <span id="run-label">Run query</span>
           </button>
+          <button id="time-range-button" class="secondary time-range-button" type="button" aria-haspopup="dialog" aria-controls="time-range-dialog">Time range: Set in query</button>
           <button id="save-query" class="secondary" type="button">Save hunt</button>
           <button id="share-query" class="secondary" type="button">Copy link</button>
           <button id="vim-toggle" class="secondary vim-toggle" type="button" title="Turn Vim keybindings on or off" aria-pressed="false">Vim: Off</button>
@@ -150,6 +151,7 @@
 
       <p id="results-notice" class="results-notice hidden" role="status" aria-live="polite"></p>
       <p id="results-truncated" class="results-notice results-truncated hidden" role="status" aria-live="polite"></p>
+      <p id="results-time-range" class="results-notice results-time-range hidden" role="status"></p>
       <div id="results-content" class="results-content" tabindex="0">
         <div id="result-timeline" class="timeline hidden">
           <div class="timeline-heading">
@@ -242,6 +244,37 @@
       <div class="dialog-actions">
         <button type="button" class="secondary dialog-cancel">Cancel</button>
         <button id="save-query-submit" type="submit" class="primary">Save hunt</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="time-range-dialog" class="form-dialog" aria-labelledby="time-range-title">
+    <form id="time-range-form" novalidate>
+      <div class="dialog-head">
+        <h2 id="time-range-title">Time range</h2>
+        <button type="button" class="dialog-close" aria-label="Close time range dialog"><svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg></button>
+      </div>
+      <div class="dialog-form-body">
+        <p id="time-range-span" class="field-help">Applies to every table the query reads, as in Sentinel.</p>
+        <fieldset class="time-range-presets">
+          <legend class="sr-only">Range</legend>
+          <label><input type="radio" name="time-range" value="query" checked> Set in query</label>
+          <label><input type="radio" name="time-range" value="1h"> Last hour of the data</label>
+          <label><input type="radio" name="time-range" value="24h"> Last 24 hours of the data</label>
+          <label><input type="radio" name="time-range" value="7d"> Last 7 days of the data</label>
+          <label><input type="radio" name="time-range" value="custom"> Custom range</label>
+        </fieldset>
+        <div id="time-range-custom" class="time-range-custom">
+          <label for="time-range-start">Start, inclusive (<span class="time-range-zone">UTC</span>)</label>
+          <input id="time-range-start" type="datetime-local" step="1">
+          <label for="time-range-end">End, exclusive (<span class="time-range-zone">UTC</span>)</label>
+          <input id="time-range-end" type="datetime-local" step="1">
+        </div>
+        <p id="time-range-error" class="field-error hidden" role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary dialog-cancel">Cancel</button>
+        <button type="submit" class="primary">Apply</button>
       </div>
     </form>
   </dialog>

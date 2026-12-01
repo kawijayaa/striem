@@ -307,6 +307,8 @@ Events
 
 Press `Shift+Enter` or `Ctrl+Enter` in the query editor to run the query at the cursor, as on the native console page. As in Sentinel, one editor can hold several queries separated by blank lines: the one under the cursor is marked and runs, or the selection when text is selected. Error positions, pivots and time filters apply to that query. Press `Alt+Enter` to insert a new pipeline line beginning with `|`. Vim keybindings load the first time they are turned on. Dynamic cells show a one-line preview of their value; selecting one opens it in the searchable event viewer, whose **Fields** view lists every nested value with Filter and Exclude actions (nested values compare as text, such as `tostring(details.action) == "login"`). Selecting a value offers filter, exclude, copy value and copy row (as JSON). When a result is cut off at 1,000 rows, a notice above the results says so.
 
+**Time range** limits every table a query reads, including both sides of joins and unions, as Sentinel's picker does: choose the last hour, day or week before the latest event (CTF data is rarely near the current time) or a custom start and end. The range persists in the browser, travels in share links, and a notice above the results names it. Leave it at **Set in query** to filter with `where` instead.
+
 The navigation bar shows the project and challenge names. The browser keeps the 50 most recent hunts, named saved hunts, and answer drafts in local storage. Saved hunts can be renamed, exported to a JSON file and imported in another browser. If the access cookie expires, a banner asks for the access link again. Copy link creates a URL containing the current query. Results that include `TimeGenerated` display a selectable histogram of the visible rows. Datetimes read the same in the table, cards, value toolbar and histogram, as `2024-01-01 00:00:00.5 UTC` with their stored precision; **Times: UTC** switches them to the browser's zone, and copying or pivoting still uses the stored value.
 
 KQL parsing, schema binding, and relational SQL lowering are provided by [`github.com/kawijayaa/ksql`](https://github.com/kawijayaa/ksql) from the independent sibling checkout at `../ksql`. Supported tabular operators are:
@@ -409,6 +411,8 @@ There are no user accounts; `STRIEM_ACCESS_KEY` gates every route except the two
 `GET /api/health` reports whether the database is reachable; use it for liveness checks. `GET /api/ready` returns `503` while deployment ingestion is running and changes to `200` only after ingestion, indexing, optimization, and query-catalog publication finish; use it to decide when to route traffic, not to restart the container. Data API routes also return `503` during that window; static web assets remain available.
 
 State-changing API requests require `Content-Type: application/json` and `X-Striem-Request: 1`. Browser requests are additionally checked using `Origin` and `Sec-Fetch-Site`; cross-origin submissions are rejected. These checks provide CSRF protection but do not replace authentication or proxy access controls.
+
+`POST /api/query` and `POST /api/query/validate` accept an optional `"timeRange": {"start": "…", "end": "…"}` of RFC 3339 instants (start inclusive, end exclusive) that limits every table the query reads. `GET /api/schema` reports the earliest and latest event times as `timeSpan`.
 
 `POST /api/query/validate` parses and compiles a query without executing it. Valid queries return `204 No Content`; invalid queries return the same positioned diagnostic as `POST /api/query`.
 
