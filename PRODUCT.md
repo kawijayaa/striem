@@ -20,16 +20,16 @@ Striem combines a bounded KQL investigation environment with the challenge's tas
 
 ## Operating Context
 
-Players write and validate KQL, inspect sortable results and raw event JSON, pivot on values and time ranges, save or share hunts, and submit task answers. Progress is shared by everyone using the deployment. The service is deployed per team behind a CTF platform or authenticating reverse proxy.
+Players write and validate KQL, inspect sortable results and raw event JSON, pivot on values and time ranges, save or share hunts, and submit task answers. Progress is shared by everyone using the deployment. The service is deployed per team, locked with that team's access key and served over HTTPS.
 
 ## Capabilities and Constraints
 
-- Queries have a five-second execution deadline, a 32 KiB source limit, and a 1,000-row result bound.
+- Queries have a five-second execution deadline, a 32 KiB source limit, and a 1,000-row result bound; truncated results say so.
 - The player interface has no ingestion or dataset-management controls.
 - Supported prepared inputs are NDJSON, JSON arrays, CSV, Windows EVTX, and gzip-compressed variants.
 - Browser-local state includes recent hunts, saved hunts, and answer drafts.
 - The interface supports desktop and mobile investigation workflows.
-- There is intentionally no built-in authentication.
+- There are no user accounts; an optional per-deployment access key admits a team.
 
 ## Brand Commitments
 

@@ -27,10 +27,18 @@ HTTPS is required and redirects are refused.
 
 `STRIEM_KUSTO_MANAGEMENT=true` additionally enables management execution. It is
 disabled by default. This permits mutations, scripts, ingest and export commands
-authorized by the configured principal. Native routes have the same origin
-checks as other Striem POST routes; those checks are not user authentication.
-Deployments must restrict access to these routes according to that principal's
-permissions, for example through their authenticated reverse proxy.
+authorized by the configured principal, so Striem refuses to start with it
+when the manifest configures challenge questions: every player could run them.
+Native routes have the same origin checks as other Striem POST routes, and
+`STRIEM_ACCESS_KEY` gates them like every other route.
+
+Every player acts with the principal's rights. Queries are sent with
+`request_readonly`, which blocks writes but not reads elsewhere: the principal
+can still read other databases on the cluster, other clusters it can reach,
+and storage through `externaldata` with `;impersonate`. Use a principal that
+holds only the Viewer role on the one database players should see, give it no
+storage permissions, and keep the cluster's callout policy closed so
+`http_request` and `sql_request` plugins cannot reach other services.
 
 ## Requests
 

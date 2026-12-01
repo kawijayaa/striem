@@ -56,11 +56,11 @@ web/src/             TypeScript application and Tailwind/CSS interface
 
 Read-only management commands use the logical database namespace `striem`: `.show tables`, `.show tables (Telemetry)`, and `.show table Telemetry cslschema` or `schema as json`. Their results support ordinary query pipelines, such as `.show tables | project TableName`. See [KQL implementation status](docs/KQL_IMPLEMENTATION.md) for remaining management and service work. See [production readiness](docs/PRODUCTION_READINESS.md) for the verified security and deployment checklist.
 
-The local query API parses and compiles queries into parameterized SQLite SQL. `POST /api/query/validate` stops after compilation, while `POST /api/query` executes the same compiled representation with a five-second deadline and a 1,000-row result bound.
+The local query API parses and compiles queries into parameterized SQLite SQL. `POST /api/query/validate` stops after compilation, while `POST /api/query` executes the same compiled representation with a five-second deadline. Results stop at 1,000 rows (or 32 MB); a truncated response carries `truncated` (`"rows"` or `"size"`) and `rowLimit`, and the interface says the rows shown are not the whole result. `take`, `top` and `sample` accept larger counts, which matter before `summarize`.
 
-Each client may run two queries at a time. Up to eight more wait as long as five seconds for one of the client's slots; beyond that, queries get HTTP 429. Clients are identified by their connection address, with IPv6 addresses grouped by /64. Behind a reverse proxy every request comes from the proxy, so set `STRIEM_CLIENT_IP_HEADER` to the header the proxy writes the client address into, such as `CF-Connecting-IP` for Cloudflare Tunnel, `X-Real-IP`, or `X-Forwarded-For` (Striem uses its last entry). Set it only when Striem is reachable solely through that proxy: clients that reach Striem directly can forge the header.
+Each client may run two queries at a time. Up to eight more wait as long as five seconds for a slot; beyond that, queries get HTTP 429. All clients share the query connections: when every connection is busy, a freed one goes to the waiting client running the fewest queries, then to the client served least recently, so a few busy clients cannot keep the others waiting. Clients are identified by their connection address, with IPv6 addresses grouped by /64. Behind a reverse proxy every request comes from the proxy, so set `STRIEM_CLIENT_IP_HEADER` to the header the proxy writes the client address into, such as `CF-Connecting-IP` for Cloudflare Tunnel, `X-Real-IP`, or `X-Forwarded-For` (Striem uses its last entry). Set it only when Striem is reachable solely through that proxy: clients that reach Striem directly can forge the header.
 
-Striem has no user accounts. Anyone who can reach a deployment can query it, submit answers and, once every question is solved, read the flag. For team CTFs, give each team its own deployment and set `STRIEM_ACCESS_KEY` to a random key of at least 16 letters, digits, `-`, `_`, `.` or `~` (for example `openssl rand -hex 24`). Give the team the link `https://host/?key=<key>`: opening it stores the key in an HttpOnly cookie and removes it from the address bar. Scripts can send `Authorization: Bearer <key>` instead. Every route except `/api/health` and `/api/ready` returns 401 without the key. Serve deployments over HTTPS so the key cannot be read in transit.
+Striem has no user accounts. Anyone who can reach a deployment can query it, submit answers and, once every question is solved, read the flag. For team CTFs, give each team its own deployment and set `STRIEM_ACCESS_KEY` to a random key of at least 16 letters, digits, `-`, `_`, `.` or `~` (for example `openssl rand -hex 24`). Give the team the link `https://host/?key=<key>`: opening it stores a session token derived from the key in an HttpOnly cookie and removes the key from the address bar. Over HTTPS the cookie is `Secure` with the `__Host-` prefix. Behind a TLS-terminating proxy, Striem trusts the proxy's `X-Forwarded-Proto` when `STRIEM_CLIENT_IP_HEADER` is set; set `STRIEM_SECURE_COOKIES=true` when only the scheme should be trusted. Scripts can send `Authorization: Bearer <key>` instead. Every route except `/api/health` and `/api/ready` returns 401 without the key, and `/api/ready` omits the challenge name without it. Serve deployments over HTTPS so the key cannot be read in transit.
 
 [Query parameters](docs/QUERY_PARAMETERS.md) can supply typed JSON values through
 the local API or scalar literal defaults through `declare query_parameters(...)`.
@@ -79,8 +79,11 @@ Configuration:
 | `STRIEM_CONFIG` | unset | Deployment YAML manifest |
 | `STRIEM_MAX_INPUT_BYTES` | `2147483648` | Maximum expanded input size in bytes |
 | `STRIEM_SQLITE_MEMORY_LIMIT` | `1073741824` | Memory SQLite may allocate, in bytes; a query beyond it fails |
+| `GOMEMLIMIT` | `1GiB` | Soft limit for the Go heap (Go's own variable); Striem sets 1 GiB when unset |
 | `STRIEM_ACCESS_KEY` | unset | Key every visitor must present; see below |
 | `STRIEM_CLIENT_IP_HEADER` | unset | Header a trusted reverse proxy sets to the client address, such as `CF-Connecting-IP` |
+| `STRIEM_SECURE_COOKIES` | `false` | Trust `X-Forwarded-Proto: https` from the proxy to mark the access cookie Secure |
+| `STRIEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; `debug` adds one line per HTTP request |
 | `STRIEM_KUSTO_ENDPOINT` | unset | Optional native Kusto cluster HTTPS URL |
 | `STRIEM_KUSTO_DATABASE` | unset | Native service database |
 | `STRIEM_KUSTO_TOKEN_FILE` | unset | Server-side bearer token file |
@@ -91,15 +94,15 @@ Configuration:
 Striem writes compact, human-readable logs to standard output. Normal startup output summarizes the loaded deployment instead of printing one line per dataset:
 
 ```text
-23:48:35 INFO  Deployment loaded  datasets=3  events=805192
-23:48:35 INFO  Server listening  address=:8080
+2026-12-01 23:48:35 INFO  Server listening  address=:8080
+2026-12-01 23:48:35 INFO  Deployment loaded  datasets=3  events=805192
 ```
 
-Routine HTTP access messages are logged at debug level and are omitted from the default output. Warnings and errors remain visible; multiline errors are printed as indented text rather than escaped `\n` sequences. Container deployments can collect the same stream through `docker logs` or their configured logging driver.
+Routine HTTP access messages are logged at debug level (`STRIEM_LOG_LEVEL=debug`) and are omitted from the default output. Each answer is logged with whether it was correct and the challenge's progress. Warnings and errors remain visible; multiline errors are printed as indented text rather than escaped `\n` sequences. Container deployments can collect the same stream through `docker logs` or their configured logging driver.
 
 ## Provision datasets
 
-The browser interface has no ingestion or dataset-management controls. Set `STRIEM_CONFIG` to a manifest mounted alongside the prepared logs. Striem opens its HTTP listener while datasets are imported. The loading screen remains visible until provisioning finishes; failures show an error screen and keep readiness at HTTP 503.
+The browser interface has no ingestion or dataset-management controls. Set `STRIEM_CONFIG` to a manifest mounted alongside the prepared logs. Striem opens its HTTP listener while datasets are imported. The loading screen remains visible until provisioning finishes. If provisioning fails, Striem logs the error and exits with status 1, so a restart policy retries transient failures such as a full disk and orchestration sees permanent ones. `SIGINT` or `SIGTERM` during ingestion stops it cleanly; the next start resumes with the datasets that were not yet imported.
 
 Example manifest:
 
@@ -129,7 +132,7 @@ datasets:
     indexedPaths: [ClientIP, AuditData.ActorIpAddress]
 ```
 
-`challengeName` is optional, limited to 120 characters, and displayed in the navigation bar. Each dataset requires a `table` name, and multiple datasets may use the same name to combine several inputs into one logical KQL table. Shared table names must use identical casing. Table names must be KQL identifiers and `Events` is reserved for the union of all configured datasets. Relative paths are resolved from the manifest directory. Supported inputs are NDJSON, JSON arrays, CSV with a header row, Windows EVTX, and gzip-compressed variants. The optional `format` is `auto`, `json`, `csv`, or `evtx`; auto-detection selects CSV for `.csv` and `.csv.gz`, EVTX for `.evtx` and `.evtx.gz`, and JSON otherwise. Explicit `format` can override the extension.
+`challengeName` is optional, limited to 120 characters, and displayed in the navigation bar. Each dataset requires a `table` name, and multiple datasets may use the same name to combine several inputs into one logical KQL table. Shared table names must use identical casing. Table names must be KQL identifiers and `Events`, in any casing, is reserved for the union of all configured datasets. Relative paths are resolved from the manifest directory. Supported inputs are NDJSON, JSON arrays, CSV with a header row, Windows EVTX, and gzip-compressed variants. The optional `format` is `auto`, `json`, `csv`, or `evtx`; auto-detection selects CSV for `.csv` and `.csv.gz`, EVTX for `.evtx` and `.evtx.gz`, and JSON otherwise. Explicit `format` can override the extension.
 
 For example, two EVTX inputs can contribute to the same `Sysmon` table while retaining their machine identity in `Source`:
 
@@ -155,19 +158,19 @@ The deployment schema change causes configured datasets to be re-ingested on the
 
 `fullTextIndex` defaults to `false`. Enabling it builds a contentless FTS5 trigram index over raw JSON plus the system timestamp and source, which accelerates a literal `search` when it is the first operator after a physical table source. The original KQL search remains as an exact recheck. Plan for at least an additional 1.5-2.5x the raw JSON size in disk usage and comparable extra ingestion work; trigram density can cost more. The bundled 805,192-event corpus measured 2.29 GB of additional database space, about 3.2x its source files. Local binaries need `go run -tags sqlite_fts5`; the Docker image includes this build tag by default.
 
-Investigation questions are optional. Omit both `questions` and `flag` to use Striem as a normal SIEM workspace; the task strip and Tasks tab are then removed from the interface. When configured, questions share progress across everyone using the deployment. Question IDs must be unique lowercase identifiers. Answers are trimmed and matched case-insensitively by default; `acceptedAnswers` can contain aliases. Incorrect submissions are tracked and limited by `submissionCooldown`, which defaults to three seconds. After ten wrong answers to a question, each further wrong answer doubles its cooldown, up to `maxSubmissionCooldown` (default two minutes, at most one hour), so short answer lists cannot be guessed exhaustively. Set `submissionCooldown: 0s` to disable cooldowns entirely. The final `flag` is returned only after every configured question is solved. Increment a question's `revision` when changing its accepted answers to reset that question's progress. The successfully submitted answer is persisted with shared progress and shown after a task is solved. Configured accepted answers and the flag remain in process memory, so the YAML manifest must be supplied on every startup and kept inaccessible to users.
+Investigation questions are optional. Omit both `questions` and `flag` to use Striem as a normal SIEM workspace; the task strip and Tasks tab are then removed from the interface. When configured, questions share progress across everyone using the deployment. Question IDs must be unique lowercase identifiers. Answers are matched case-insensitively by default after Unicode NFKC normalization, so full-width digits and decomposed accents match their ordinary forms, and runs of whitespace count as one space; `acceptedAnswers` can contain aliases. Incorrect submissions are tracked and limited by `submissionCooldown`, which defaults to three seconds. After ten wrong answers to a question, each further wrong answer doubles its cooldown, up to `maxSubmissionCooldown` (default two minutes, at most one hour), so short answer lists cannot be guessed exhaustively. With `submissionCooldown: 0s` the first ten wrong answers wait for nothing, and escalation then starts from one second, so guessing stays bounded. A wrong answer's response reports the cooldown it starts. The final `flag` is returned only after every configured question is solved. Increment a question's `revision` to reset that question's progress. Changing `acceptedAnswers` or `caseSensitive` without a new revision keeps solves whose recorded answer is still accepted and reopens the others, so a corrected answer cannot leave stale solves unlocking the flag. A `flag` without questions is refused, since it could never be revealed. The successfully submitted answer is persisted with shared progress and shown after a task is solved. Configured accepted answers and the flag remain in process memory, so the YAML manifest must be supplied on every startup and kept inaccessible to users.
 
 CSV headers become top-level query columns and cells remain strings, preserving identifiers such as `00123`. Empty or duplicate headers and inconsistent row lengths are rejected. Numeric CSV timestamps require an explicit `unix` or `unix_ms` timestamp format. Headers containing dots use escaped [GJSON paths](https://github.com/tidwall/gjson/blob/master/SYNTAX.md) for `timestampPath` or `sourcePath`, such as `host\.name`.
 
 EVTX records expose the dynamic top-level columns `System`, `EventData`, and any `UserData`. Common paths include `System.TimeCreated.SystemTime` for `timestampPath` and `System.Provider.Name` for `sourcePath`; values can then be queried directly as `System.EventID.Value`, `System.Computer`, or `EventData.Image`. Human-readable Windows messages are not embedded in most EVTX files.
 
-`timestampPath` and `sourcePath` use GJSON paths for every format. JSON objects or arrays encoded inside string fields are parsed automatically, including JSON stored in CSV cells, so fields such as `AuditData.ClientIP` can be queried directly. Embedded JSON paths discovered during sampling are normalized on later records, and every stored `RawData` object is minified without changing JSON scalar types or number text. Changed datasets atomically replace previous datasets with the same name, while unchanged files and configuration reuse their existing imported data. Datasets absent from the manifest are removed. Timestamps are normalized to UTC but are not rebased.
+`timestampPath` and `sourcePath` use GJSON paths for every format. JSON objects or arrays encoded inside string fields are parsed automatically, including JSON stored in CSV cells, so fields such as `AuditData.ClientIP` can be queried directly. Embedded JSON paths discovered during sampling are normalized on later records, and every stored `RawData` object is minified without changing JSON scalar types or number text. Changed datasets atomically replace previous datasets with the same name, while unchanged files and configuration reuse their existing imported data. Changes are detected by hashing each file's content, so edits that keep a file's size and modification time are still imported. Each start reads every dataset file once to hash it. Datasets absent from the manifest are removed. Timestamps are normalized to UTC but are not rebased.
 
 Valid root-level JSON keys are automatically exposed as logical KQL columns backed by `json_extract`; Striem does not create a physical SQLite column for each field. Nested objects remain dynamic, so a discovered root `process` can be queried as `process.name`. `TimeGenerated`, `Source`, and `RawData` are reserved system names. A conflicting raw key remains available through `RawData`, as do keys that are not valid KQL identifiers. Root keys that differ only by case are omitted from any schema in which they collide because KQL names are case-insensitive.
 
 The field catalogue drives both logical schemas and editor autocomplete. Striem fully discovers fields in records 1 through 5,000 inclusive. After record 5,000, it performs full discovery only for the first record whose exact set of top-level key names has not appeared earlier in the input. Consequently, a nested field first appearing after record 5,000 under an already-seen top-level key set remains queryable but may be absent from autocomplete.
 
-Expanded input is limited to 2 GiB by default and each event is limited to 4 MiB. Set `STRIEM_MAX_INPUT_BYTES` to a positive base-10 integer number of bytes to change the expanded-input limit; invalid, zero, negative, or overflowing values stop import with a configuration error. The expanded limit applies after gzip decompression.
+Expanded input is limited to 2 GiB by default and each event is limited to 4 MiB. Set `STRIEM_MAX_INPUT_BYTES` to a positive base-10 integer number of bytes to change the expanded-input limit; invalid, zero, negative, or overflowing values stop startup with a configuration error. The expanded limit applies after gzip decompression.
 
 ## Docker
 
@@ -187,6 +190,8 @@ docker run --name striem --restart unless-stopped -p 8080:8080 \
 ```
 
 Open <http://localhost:8080>. The web server is available during startup and shows an ingestion screen until the deployment is fully loaded and indexed. To upgrade, pull the desired tag and recreate the container; the named `striem-data` volume preserves the database.
+
+Give the container a hard memory limit, such as `--memory 3g`. SQLite may use up to 1 GiB (`STRIEM_SQLITE_MEMORY_LIMIT`) and the Go heap aims to stay under 1 GiB (`GOMEMLIMIT`); hostile queries are refused rather than allowed past those limits, and the hard limit keeps the host safe if they are raised.
 
 ### Docker Compose
 
@@ -211,12 +216,16 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    mem_limit: 3g
+    stop_grace_period: 30s
+    # Liveness: /api/health answers while datasets are still ingesting, so
+    # a long import is never restarted. Use /api/ready, which stays 503
+    # until ingestion finishes, only to decide when to route players.
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/ready"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
       interval: 10s
       timeout: 3s
       retries: 6
-      start_period: 90s
 
 volumes:
   striem-data:
@@ -235,7 +244,18 @@ Set the image tag in `compose.yaml` to a published version such as `1.2.3` when 
 echo "$CR_PAT" | docker login ghcr.io -u USERNAME --password-stdin
 ```
 
-Striem has no built-in authentication. Do not expose it directly to untrusted networks; place it behind the CTF platform or an authenticating reverse proxy.
+Striem has no user accounts. Set `STRIEM_ACCESS_KEY` for each team's deployment (see above), serve it over HTTPS, and when a reverse proxy sits in front, publish the container port only to that proxy (for example `127.0.0.1:8080:8080`) so clients cannot bypass it or forge `STRIEM_CLIENT_IP_HEADER`.
+
+### Backups and resets
+
+All state lives in `/data/striem.db`: imported events, indexes and the team's challenge progress. Ingested data can always be rebuilt from the manifest, so the progress is what needs protecting during an event. The database runs in WAL mode, so copying the file while Striem runs can produce a corrupt copy. Back up a running deployment with SQLite's online backup instead:
+
+```bash
+# Run on the host, against the volume's directory, with the sqlite3 CLI.
+sqlite3 /var/lib/docker/volumes/striem-data/_data/striem.db "VACUUM INTO '/backups/striem-$(date +%F).db'"
+```
+
+`VACUUM INTO` reads a consistent snapshot while Striem keeps serving. Alternatively, stop the container and copy the volume. To reset a team's progress, stop the container and delete the database (events are re-imported on the next start), or bump each question's `revision` to keep the imported data. After a replaced or removed dataset leaves more than 1 GiB, or half the file, unused, Striem reclaims the space with `VACUUM` at startup; that needs as much free disk space as the database while it runs.
 
 ### Build locally
 
@@ -369,7 +389,7 @@ selectedEvents
 
 Bindings are resolved case-insensitively and can be reused as the main source or inside relational pipelines.
 
-This is a relational KQL subset, not a complete Kusto engine. Recognized features without a safe SQLite lowering return a line and column diagnostic rather than being passed through as unchecked SQL. Query source is limited to 32 KiB, execution to five seconds, and returned results to 1,000 rows.
+This is a relational KQL subset, not a complete Kusto engine. Recognized features without a safe SQLite lowering return a line and column diagnostic rather than being passed through as unchecked SQL. Query source is limited to 32 KiB, execution to five seconds, and returned results to 1,000 rows; truncated results are reported as such.
 
 ## API
 
@@ -384,9 +404,9 @@ GET    /api/health
 GET    /api/ready
 ```
 
-There is intentionally no built-in authentication. Deploy the service per team behind the CTF platform or an authenticating reverse proxy.
+There are no user accounts; `STRIEM_ACCESS_KEY` gates every route except the two health checks.
 
-`GET /api/health` reports whether the database is reachable. `GET /api/ready` returns `503` while deployment ingestion is running and changes to `200` only after ingestion, indexing, optimization, and query-catalog publication finish. Data API routes also return `503` during that window; static web assets remain available.
+`GET /api/health` reports whether the database is reachable; use it for liveness checks. `GET /api/ready` returns `503` while deployment ingestion is running and changes to `200` only after ingestion, indexing, optimization, and query-catalog publication finish; use it to decide when to route traffic, not to restart the container. Data API routes also return `503` during that window; static web assets remain available.
 
 State-changing API requests require `Content-Type: application/json` and `X-Striem-Request: 1`. Browser requests are additionally checked using `Origin` and `Sec-Fetch-Site`; cross-origin submissions are rejected. These checks provide CSRF protection but do not replace authentication or proxy access controls.
 

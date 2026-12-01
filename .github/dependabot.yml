@@ -1,0 +1,23 @@
+# Base images and actions are pinned by digest or commit, so security fixes
+# arrive as weekly update pull requests instead of silently.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # KSQL is a sibling checkout pinned by commit in the workflows.
+      - dependency-name: github.com/kawijayaa/ksql
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
