@@ -1,5 +1,5 @@
 # Base images are pinned by digest; Dependabot proposes updates weekly.
-FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web
+FROM node:26-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
