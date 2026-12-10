@@ -88,6 +88,14 @@ func (x *executor) compileCall(n *syntax.CallExpression, e *env) (*cexpr, error)
 		return x.callUserScalar(n, b, e)
 	}
 	lower := strings.ToLower(name)
+	switch lower {
+	case "rand", "new_guid", "row_number", "row_cumsum", "row_rank_dense", "row_rank_min", "row_window_session":
+		x.volatiles++
+	default:
+		if fn, ok := scalarFns[lower]; ok && fn.volatile {
+			x.volatiles++
+		}
+	}
 	if e.aggs != nil {
 		if spec, ok := aggregateFns[lower]; ok {
 			return x.compileAggregate(n, lower, spec, e)

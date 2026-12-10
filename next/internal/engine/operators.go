@@ -250,11 +250,68 @@ func (x *executor) materialize(c *cexpr, rows int) table.Vector {
 	return out
 }
 
+// deferredShare is the share of the byte budget one computed column may
+// take before it is computed on read instead of stored.
+const deferredShare = 4
+
+// materializeOrDefer stores a computed column, unless its values grow past
+// a share of the byte budget: then a deterministic expression is left to
+// be computed again on each read, which costs time but keeps memory flat
+// for queries like extend s = tostring(RawData) | where s has "x".
+func (x *executor) materializeOrDefer(c *cexpr, rows int) table.Vector {
+	if c.isConst || c.vector != nil || c.volatile {
+		return x.materialize(c, rows)
+	}
+	x.charge(rows)
+	out := make(table.Slice, rows)
+	f := c.eval
+	limit := x.opts.MaxBytes / deferredShare
+	var stored int64
+	for i := range out {
+		x.check()
+		out[i] = f(i)
+		n := payloadSize(out[i], 3)
+		stored += int64(n)
+		if stored > limit {
+			// Give back what was charged for the stored values.
+			x.bytes -= stored - int64(n)
+			return deferred{n: rows, f: func(i int) any {
+				v := f(i)
+				x.pace(payloadSize(v, 0))
+				return v
+			}}
+		}
+		if n > 0 {
+			x.chargeBytes(n)
+		}
+	}
+	return out
+}
+
+// deferred is a column computed on each read.
+type deferred struct {
+	n int
+	f evalFn
+}
+
+func (d deferred) Len() int      { return d.n }
+func (d deferred) Get(i int) any { return d.f(i) }
+
 // materializeTyped converts results to the declared type, so a column of
 // type real never holds an int64.
 func (x *executor) materializeTyped(c *cexpr, rows int) table.Vector {
-	v := x.materialize(c, rows)
+	v := x.materializeOrDefer(c, rows)
 	if c.typ == value.Real {
+		if d, ok := v.(deferred); ok {
+			f := d.f
+			return deferred{n: d.n, f: func(i int) any {
+				v := f(i)
+				if n, ok := v.(int64); ok {
+					return float64(n)
+				}
+				return v
+			}}
+		}
 		if s, ok := v.(table.Slice); ok {
 			for i, item := range s {
 				if n, ok := item.(int64); ok {
@@ -277,6 +334,7 @@ type assignment struct {
 func (x *executor) assignments(items []syntax.Expression, e *env) ([]assignment, error) {
 	var out []assignment
 	for _, item := range items {
+		before, start := x.volatiles, len(out)
 		switch n := item.(type) {
 		case *syntax.NamedExpression:
 			c, err := x.compile(n.Value, e)
@@ -307,6 +365,11 @@ func (x *executor) assignments(items []syntax.Expression, e *env) ([]assignment,
 				return nil, err
 			}
 			out = append(out, assignment{name: c.name, expr: c, node: item})
+		}
+		if x.volatiles != before {
+			for k := start; k < len(out); k++ {
+				out[k].expr.volatile = true
+			}
 		}
 	}
 	for _, a := range out {

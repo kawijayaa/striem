@@ -192,7 +192,6 @@ func TestLimits(t *testing.T) {
 	}
 	// Large computed strings count by their bytes, not as single cells.
 	for _, q := range []string{
-		`range x from 1 to 3000 step 1 | extend s = strrep(tostring(x), 250000) | summarize count()`,
 		`range x from 1 to 3000 step 1 | summarize make_list(strrep(tostring(x), 250000))`,
 		`range x from 1 to 3000 step 1 | summarize dcount(strrep(tostring(x), 250000))`,
 	} {
@@ -206,6 +205,26 @@ func TestLimits(t *testing.T) {
 		if grew := m.TotalAlloc - before; grew > 256<<20 {
 			t.Errorf("%s allocated %d MB", q, grew>>20)
 		}
+	}
+	// A huge computed column is computed on read, not stored, and reads
+	// still stop at the deadline.
+	short, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+	started := time.Now()
+	_, err := Run(short, fixture(), `range x from 1 to 100000 step 1 | extend s = strrep(tostring(x), 250000) | summarize max(strlen(s))`, Options{MaxBytes: 64 << 20})
+	stop()
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second {
+		t.Errorf("deferred deadline: %v after %v", err, time.Since(started))
+	}
+	// A large computed column within budget overall is computed on read
+	// rather than refused.
+	r, err := Run(ctx, fixture(), `range x from 1 to 3000 step 1 | extend s = strrep(tostring(x % 10), 20000) | where s startswith "1" | extend n = strlen(s) | summarize count(), max(n)`, Options{MaxBytes: 64 << 20})
+	if err != nil || render(r) != "count_:long,max_n:long\n300|20000" {
+		t.Errorf("deferred column: %v %v", err, r)
+	}
+	// Volatile columns are stored, so reads agree.
+	r, err = Run(ctx, fixture(), `range x from 1 to 3000 step 1 | extend s = strcat(new_guid(), strrep("x", 20000)) | where s != "" | summarize dcount(s)`, Options{MaxBytes: 64 << 20})
+	if !errors.Is(err, ErrBudget) {
+		t.Errorf("volatile column: %v", err)
 	}
 	expired, cancel := context.WithTimeout(ctx, time.Millisecond)
 	defer cancel()

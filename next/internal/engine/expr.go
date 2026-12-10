@@ -26,6 +26,10 @@ type cexpr struct {
 	column int
 	// vector is the vector a column or path reference reads, if any.
 	vector table.Vector
+	// volatile marks expressions that may give a different value when
+	// evaluated again, or that depend on evaluation order, such as rand()
+	// and row_cumsum(). Set by assignments.
+	volatile bool
 }
 
 func constant(v any, t value.Type) *cexpr {

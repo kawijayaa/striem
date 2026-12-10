@@ -101,6 +101,8 @@ type executor struct {
 	// unchecked counts bytes charged since the context was last checked,
 	// so building large values cannot outrun cancellation.
 	unchecked int64
+	// volatiles counts compiled calls of volatile or stateful functions.
+	volatiles int
 	render    *Render
 	checks    int
 	depth     int
@@ -223,6 +225,12 @@ func (x *executor) chargeBytes(n int) {
 	if x.bytes > x.opts.MaxBytes {
 		panic(stopError{ErrBudget})
 	}
+	x.pace(n)
+}
+
+// pace checks the context after every few megabytes computed, so building
+// large values cannot outrun cancellation.
+func (x *executor) pace(n int) {
 	x.unchecked += int64(n)
 	if x.unchecked > 8<<20 {
 		x.unchecked = 0
