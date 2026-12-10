@@ -12,31 +12,40 @@ type expansion struct {
 	typ  value.Type
 }
 
-func (x *executor) expansions(items []syntax.MvExpansion, e *env) ([]expansion, error) {
+// expansions compiles the expanded items and the limit, -1 without one.
+func (x *executor) expansions(items []syntax.MvExpansion, limitExpr syntax.Expression, e *env) ([]expansion, int64, error) {
 	var out []expansion
 	for _, item := range items {
 		c, err := x.compile(item.Expression, e)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		name := unquoteName(item.Name)
 		if name == "" {
 			name = c.name
 		}
 		if name == "" {
-			return nil, errorAt(item.Expression, "name the expanded column: Name = expression")
+			return nil, 0, errorAt(item.Expression, "name the expanded column: Name = expression")
 		}
 		typ := value.Dynamic
 		if item.Type != "" {
 			t, ok := value.ParseType(item.Type)
 			if !ok {
-				return nil, errorAt(item.Expression, "unknown type %s", item.Type)
+				return nil, 0, errorAt(item.Expression, "unknown type %s", item.Type)
 			}
 			typ = outputType(t)
 		}
 		out = append(out, expansion{name: name, expr: c, typ: typ})
 	}
-	return out, nil
+	limit := int64(-1)
+	if limitExpr != nil {
+		c, err := x.compile(limitExpr, e.with(nil))
+		if err != nil {
+			return nil, 0, err
+		}
+		limit, _ = toLong(c.eval(0))
+	}
+	return out, limit, nil
 }
 
 // elements lists the values one row expands into.
@@ -62,17 +71,9 @@ func elements(v any, bagAsArray bool) []any {
 }
 
 func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax.Operator, e *env) (*table.Table, error) {
-	items, err := x.expansions(spec.Items, e)
+	items, limit, err := x.expansions(spec.Items, spec.Limit, e)
 	if err != nil {
 		return nil, err
-	}
-	limit := int64(-1)
-	if spec.Limit != nil {
-		c, err := x.compile(spec.Limit, e.with(nil))
-		if err != nil {
-			return nil, err
-		}
-		limit, _ = toLong(c.eval(0))
 	}
 	bagAsArray := spec.Kind == "array"
 	var rows []int32
@@ -130,17 +131,9 @@ func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax
 }
 
 func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.Operator, e *env) (*table.Table, error) {
-	items, err := x.expansions(spec.Items, e)
+	items, limit, err := x.expansions(spec.Items, spec.Limit, e)
 	if err != nil {
 		return nil, err
-	}
-	limit := int64(-1)
-	if spec.Limit != nil {
-		c, err := x.compile(spec.Limit, e.with(nil))
-		if err != nil {
-			return nil, err
-		}
-		limit, _ = toLong(c.eval(0))
 	}
 	var results []*table.Table
 	var outerRows []int32
