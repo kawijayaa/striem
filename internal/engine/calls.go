@@ -194,25 +194,11 @@ func arity(min, max int) string {
 // specialCall compiles functions that need their unevaluated arguments.
 func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*cexpr, bool, error) {
 	switch name {
-	case "iff", "iif":
-		if len(n.Args) != 3 {
+	case "iff", "iif", "case":
+		// iff(p, a, b) is case(p, a, b).
+		if name != "case" && len(n.Args) != 3 {
 			return nil, true, errorAt(n, "iff() takes 3 arguments")
 		}
-		args, err := x.compileArgs(n.Args, e)
-		if err != nil {
-			return nil, true, err
-		}
-		typ := unify(args[1], args[2])
-		c, t, f := args[0].eval, args[1].eval, args[2].eval
-		tt, ft := args[1].typ, args[2].typ
-		out := dynamicExpr(typ, func(i int) any {
-			if truthy(c(i)) {
-				return coerce(t(i), tt, typ)
-			}
-			return coerce(f(i), ft, typ)
-		})
-		return fold(out, args...), true, nil
-	case "case":
 		if len(n.Args) < 3 || len(n.Args)%2 == 0 {
 			return nil, true, errorAt(n, "case() takes predicate, value pairs and an else value")
 		}
@@ -259,60 +245,38 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 		if len(n.Args) != 1 {
 			return nil, true, errorAt(n, "toscalar() takes 1 argument")
 		}
-		var t *table.Table
-		var err error
-		switch a := n.Args[0].(type) {
-		case *syntax.PipelineExpression:
-			t, err = x.pipeline(a.Pipeline, e.scope)
-		case *syntax.NameExpression:
-			t, err = x.tableByName(unquoteName(a.Name), a, e.scope)
+		switch n.Args[0].(type) {
+		case *syntax.PipelineExpression, *syntax.NameExpression:
 		default:
-			c, cerr := x.compile(a, e)
-			if cerr != nil {
-				return nil, true, cerr
-			}
-			return c, true, nil
+			c, err := x.compile(n.Args[0], e)
+			return c, true, err
 		}
+		t, err := x.tabularArgument(n.Args[0], e.scope)
 		if err != nil {
 			return nil, true, err
 		}
 		if len(t.Columns) == 0 {
 			return nil, true, errorAt(n, "toscalar() needs a column")
 		}
-		var v any
-		if t.Rows > 0 {
-			v = t.Vectors[0].Get(0)
-		}
-		return constant(v, t.Columns[0].Type), true, nil
+		return firstValue(t), true, nil
 	case "materialize":
 		return nil, true, errorAt(n, "materialize() binds a table in a let statement")
 	case "column_names_of":
 		return x.columnNamesOf(n, e)
-	case "isnull", "isnotnull", "notnull":
+	case "isnull", "isnotnull", "notnull", "isempty", "isnotempty", "notempty":
 		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
 		}
-		want := name == "isnull"
-		f, t := a.eval, a.typ
+		// Strings are never null, but empty ones are empty.
+		want, empty := name == "isnull" || name == "isempty", strings.HasSuffix(name, "empty")
+		f, isString := a.eval, a.typ == value.String
 		out := dynamicExpr(value.Bool, func(i int) any {
-			if t == value.String {
+			if isString && !empty {
 				return !want
 			}
-			return (f(i) == nil) == want
-		})
-		return fold(out, a), true, nil
-	case "isempty", "isnotempty", "notempty":
-		a, err := x.oneArg(n, name, e)
-		if err != nil {
-			return nil, true, err
-		}
-		want := name == "isempty"
-		f := a.eval
-		out := dynamicExpr(value.Bool, func(i int) any {
 			v := f(i)
-			empty := v == nil || v == ""
-			return empty == want
+			return (v == nil || (empty && v == "")) == want
 		})
 		return fold(out, a), true, nil
 	case "now":
@@ -485,9 +449,7 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 			return nil, true, err
 		}
 		t, _ := value.ParseType(name)
-		if t == value.Guid || t == value.Decimal {
-			t = map[value.Type]value.Type{value.Guid: value.String, value.Decimal: value.Real}[t]
-		}
+		t = outputType(t)
 		if !a.isConst {
 			return nil, true, errorAt(n, "%s() takes a literal; use to%s() to convert", name, t)
 		}
@@ -565,6 +527,16 @@ func newGUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// firstValue is the first value of a table's first column, as a
+// constant.
+func firstValue(t *table.Table) *cexpr {
+	var v any
+	if t.Rows > 0 {
+		v = t.Vectors[0].Get(0)
+	}
+	return constant(v, t.Columns[0].Type)
+}
+
 // callUserScalar inlines a let function: its parameters are bound to the
 // argument expressions in a new scope.
 func (x *executor) callUserScalar(n *syntax.CallExpression, b *binding, e *env) (*cexpr, error) {
@@ -578,11 +550,7 @@ func (x *executor) callUserScalar(n *syntax.CallExpression, b *binding, e *env) 
 		if len(t.Columns) == 0 {
 			return constant(nil, value.Dynamic), nil
 		}
-		var v any
-		if t.Rows > 0 {
-			v = t.Vectors[0].Get(0)
-		}
-		return constant(v, t.Columns[0].Type), nil
+		return firstValue(t), nil
 	}
 	x.depth++
 	defer func() { x.depth-- }()
@@ -671,12 +639,7 @@ func (x *executor) bindArguments(n *syntax.CallExpression, f *syntax.FunctionDef
 			return err
 		}
 		if want, ok := value.ParseType(p.Type); ok && want != value.Dynamic && c.typ != want {
-			if want == value.Guid {
-				want = value.String
-			}
-			if want == value.Decimal {
-				want = value.Real
-			}
+			want = outputType(want)
 			inner, from := c.eval, c.typ
 			converted := dynamicExpr(want, func(i int) any {
 				v := inner(i)
