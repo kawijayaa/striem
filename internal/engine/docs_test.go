@@ -79,7 +79,6 @@ var docKnown = map[int]string{
 	270: "dropped", // sliding-window-counts-plugin.md
 	274: "todo",    // startofweek-function.md
 	296: "todo",    // todatetime-function.md
-	320: "todo",    // union-operator.md
 }
 
 type docExample struct {

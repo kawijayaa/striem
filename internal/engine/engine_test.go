@@ -151,6 +151,7 @@ func TestQueries(t *testing.T) {
 		{`range x from 1 to 3 step 1 | extend k = long(null) | summarize arg_max(k, x), arg_min(k, x)`, "k:long,x:long,k1:long,x1:long\nnull|1|null|1"},
 		{`Logs | summarize count(Bytes), countif(isnotnull(Bytes)), dcount(Bytes)`, "count_Bytes:long,countif_:long,dcount_Bytes:long\n4|3|3"},
 		{`let V1 = view () { print x=1 }; let V2 = view () { print x=2 }; let V3 = () { print x=3 }; union withsource=T V*, Lo* | summarize count() by T | sort by T asc`, "T:string,count_:long\nLogs|4\nV1|1\nV2|1"},
+		{`union (print x=1), (print x=toint(2)), (print x_long=3)`, "x_long1:long,x_int:int,x_long:long\n1|null|null\nnull|2|null\nnull|null|3"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

@@ -355,13 +355,20 @@ func unionTables(tables []*table.Table, inner bool) *table.Table {
 	for _, t := range tables {
 		out.Rows += t.Rows
 	}
+	taken := map[string]bool{}
 	for _, c := range order {
 		if inner && present[c.Name] != len(tables) {
 			continue
 		}
 		name := c.Name
 		if len(typesByName[c.Name]) > 1 {
+			// A typed name that is already a column name gets a number,
+			// as x_long1 beside a real x_long.
 			name = c.Name + "_" + c.Type.String()
+			for k := 1; typesByName[name] != nil || taken[name]; k++ {
+				name = c.Name + "_" + c.Type.String() + itoa(k)
+			}
+			taken[name] = true
 		}
 		var parts []table.Vector
 		for _, t := range tables {
