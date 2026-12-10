@@ -129,8 +129,7 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 		if name == "" {
 			name = names.column()
 		}
-		out.Columns = append(out.Columns, table.Column{Name: names.unique(name), Type: outputType(a.expr.typ)})
-		out.Vectors = append(out.Vectors, groups.keys[k])
+		out.Add(table.Column{Name: names.unique(name), Type: outputType(a.expr.typ)}, groups.keys[k])
 	}
 	for _, item := range spec.Items {
 		collector := &aggCollector{}
@@ -177,8 +176,7 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 		if name == "" {
 			name = c.name
 		}
-		out.Columns = append(out.Columns, table.Column{Name: names.unique(unquoteName(name)), Type: value.Dynamic})
-		out.Vectors = append(out.Vectors, series)
+		out.Add(table.Column{Name: names.unique(unquoteName(name)), Type: value.Dynamic}, series)
 	}
 	axisValues := make([]any, bins)
 	for b := range axisValues {
@@ -188,8 +186,7 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 	for g := range axisColumn {
 		axisColumn[g] = axisValues
 	}
-	out.Columns = append(out.Columns, table.Column{Name: names.unique(axis.name), Type: value.Dynamic})
-	out.Vectors = append(out.Vectors, axisColumn)
+	out.Add(table.Column{Name: names.unique(axis.name), Type: value.Dynamic}, axisColumn)
 	return out, nil
 }
 

@@ -142,8 +142,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 		} else {
 			name = names.unique(name)
 		}
-		out.Columns = append(out.Columns, table.Column{Name: name, Type: outputType(a.expr.typ)})
-		out.Vectors = append(out.Vectors, groups.keys[k])
+		out.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, groups.keys[k])
 	}
 	byNames := map[string]bool{}
 	for _, c := range out.Columns {
@@ -191,8 +190,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 						vector[g] = tuple[c]
 					}
 				}
-				out.Columns = append(out.Columns, table.Column{Name: names.unique(name), Type: outputType(column.Type)})
-				out.Vectors = append(out.Vectors, vector)
+				out.Add(table.Column{Name: names.unique(name), Type: outputType(column.Type)}, vector)
 			}
 			continue
 		}
@@ -216,8 +214,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 				}
 			}
 		}
-		out.Columns = append(out.Columns, table.Column{Name: name, Type: outputType(o.expr.typ)})
-		out.Vectors = append(out.Vectors, vector)
+		out.Add(table.Column{Name: name, Type: outputType(o.expr.typ)}, vector)
 	}
 	return out, nil
 }

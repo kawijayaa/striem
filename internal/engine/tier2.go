@@ -142,8 +142,7 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 	out := &table.Table{Rows: len(groupOut)}
 	timelineName := t.Columns[timeline.column].Name
 	for k, d := range dims {
-		out.Columns = append(out.Columns, table.Column{Name: d.name, Type: d.expr.typ})
-		out.Vectors = append(out.Vectors, table.Select(groups.keys[k], groupOut))
+		out.Add(table.Column{Name: d.name, Type: d.expr.typ}, table.Select(groups.keys[k], groupOut))
 	}
 	for k, s := range steps {
 		if times[k] == nil {
@@ -151,14 +150,12 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 		}
 		values := make(table.Slice, len(times[k]))
 		copy(values, times[k])
-		out.Columns = append(out.Columns, table.Column{Name: s.name + "_" + timelineName, Type: value.Datetime})
-		out.Vectors = append(out.Vectors, values)
+		out.Add(table.Column{Name: s.name + "_" + timelineName, Type: value.Datetime}, values)
 	}
 	if durations == nil {
 		durations = table.Slice{}
 	}
-	out.Columns = append(out.Columns, table.Column{Name: "Duration", Type: value.Timespan})
-	out.Vectors = append(out.Vectors, durations)
+	out.Add(table.Column{Name: "Duration", Type: value.Timespan}, durations)
 	// Order by the first step's time.
 	order := make([]int32, out.Rows)
 	for i := range order {
@@ -329,8 +326,7 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			if values == nil {
 				values = table.Slice{}
 			}
-			out.Columns = append(out.Columns, table.Column{Name: names.unique(column.Name), Type: column.Type})
-			out.Vectors = append(out.Vectors, values)
+			out.Add(table.Column{Name: names.unique(column.Name), Type: column.Type}, values)
 		}
 	}
 	return out, nil
@@ -481,8 +477,7 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	var ctx *sequence
 	eval := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...)}
 	add := func(name string, typ value.Type, fn func(int) any) {
-		eval.Columns = append(eval.Columns, table.Column{Name: name, Type: typ})
-		eval.Vectors = append(eval.Vectors, funcVector{n: t.Rows, fn: fn})
+		eval.Add(table.Column{Name: name, Type: typ}, funcVector{n: t.Rows, fn: fn})
 	}
 	for k, d := range decls {
 		add(d.name, d.typ, func(int) any {
@@ -595,16 +590,14 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 		for r := range values {
 			values[r] = outDecl[r][k]
 		}
-		out.Columns = append(out.Columns, table.Column{Name: d.name, Type: d.typ})
-		out.Vectors = append(out.Vectors, values)
+		out.Add(table.Column{Name: d.name, Type: d.typ}, values)
 	}
 	if spec.MatchID != "" {
 		values := make(table.Slice, len(rows))
 		for r := range values {
 			values[r] = outMatch[r]
 		}
-		out.Columns = append(out.Columns, table.Column{Name: unquoteName(spec.MatchID), Type: value.Long})
-		out.Vectors = append(out.Vectors, values)
+		out.Add(table.Column{Name: unquoteName(spec.MatchID), Type: value.Long}, values)
 	}
 	return out, nil
 }

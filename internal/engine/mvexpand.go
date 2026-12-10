@@ -118,20 +118,13 @@ func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax
 		if expanded[k] == nil {
 			vector = table.Slice{}
 		}
-		if index := out.Index(item.name); index >= 0 {
-			out.Columns[index] = table.Column{Name: item.name, Type: item.typ}
-			out.Vectors[index] = vector
-		} else {
-			out.Columns = append(out.Columns, table.Column{Name: item.name, Type: item.typ})
-			out.Vectors = append(out.Vectors, vector)
-		}
+		out.Set(table.Column{Name: item.name, Type: item.typ}, vector)
 	}
 	if spec.ItemIndex != "" {
 		if indexes == nil {
 			indexes = table.Slice{}
 		}
-		out.Columns = append(out.Columns, table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long})
-		out.Vectors = append(out.Vectors, indexes)
+		out.Add(table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long}, indexes)
 	}
 	return out, nil
 }
@@ -170,8 +163,7 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 			if itemNamed(items, c.Name) {
 				continue
 			}
-			sub.Columns = append(sub.Columns, c)
-			sub.Vectors = append(sub.Vectors, table.Const{Value: t.Vectors[k].Get(i), N: longest})
+			sub.Add(c, table.Const{Value: t.Vectors[k].Get(i), N: longest})
 		}
 		for k, item := range items {
 			values := make(table.Slice, longest)
@@ -183,16 +175,14 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 					}
 				}
 			}
-			sub.Columns = append(sub.Columns, table.Column{Name: item.name, Type: item.typ})
-			sub.Vectors = append(sub.Vectors, values)
+			sub.Add(table.Column{Name: item.name, Type: item.typ}, values)
 		}
 		if spec.ItemIndex != "" {
 			values := make(table.Slice, longest)
 			for j := range values {
 				values[j] = int64(j)
 			}
-			sub.Columns = append(sub.Columns, table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long})
-			sub.Vectors = append(sub.Vectors, values)
+			sub.Add(table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long}, values)
 		}
 		result := sub
 		for k := range spec.Operators {
@@ -216,8 +206,7 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 		if inner.Index(c.Name) >= 0 {
 			continue
 		}
-		out.Columns = append(out.Columns, c)
-		out.Vectors = append(out.Vectors, table.Select(t.Vectors[k], outerRows))
+		out.Add(c, table.Select(t.Vectors[k], outerRows))
 	}
 	out.Columns = append(out.Columns, inner.Columns...)
 	out.Vectors = append(out.Vectors, inner.Vectors...)

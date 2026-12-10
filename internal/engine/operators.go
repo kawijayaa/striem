@@ -411,8 +411,7 @@ func (x *executor) projectByNames(t *table.Table, op *syntax.Operator, e *env) (
 			for _, k := range matchColumns(t, toStr(name)) {
 				if !seen[k] {
 					seen[k] = true
-					out.Columns = append(out.Columns, t.Columns[k])
-					out.Vectors = append(out.Vectors, t.Vectors[k])
+					out.Add(t.Columns[k], t.Vectors[k])
 				}
 			}
 		}
@@ -459,8 +458,7 @@ func (x *executor) project(t *table.Table, op *syntax.Operator, e *env) (*table.
 		} else {
 			vector = x.materializeTyped(a.expr, t.Rows)
 		}
-		out.Columns = append(out.Columns, table.Column{Name: name, Type: outputType(a.expr.typ)})
-		out.Vectors = append(out.Vectors, vector)
+		out.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, vector)
 	}
 	return out, nil
 }
@@ -498,8 +496,7 @@ func (x *executor) extend(t *table.Table, items []syntax.Expression, e *env) (*t
 				next.Vectors[index] = vector
 			} else {
 				names.used[name] = true
-				next.Columns = append(next.Columns, table.Column{Name: name, Type: outputType(a.expr.typ)})
-				next.Vectors = append(next.Vectors, vector)
+				next.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, vector)
 			}
 		}
 		out = next
@@ -548,8 +545,7 @@ func (x *executor) selectColumns(t *table.Table, op *syntax.Operator) (*table.Ta
 	}
 	out := &table.Table{Rows: t.Rows}
 	add := func(k int) {
-		out.Columns = append(out.Columns, t.Columns[k])
-		out.Vectors = append(out.Vectors, t.Vectors[k])
+		out.Add(t.Columns[k], t.Vectors[k])
 	}
 	switch op.Kind {
 	case "project-away":
@@ -634,8 +630,7 @@ func (x *executor) distinctOf(t *table.Table, items []syntax.Expression, e *env)
 		} else {
 			name = names.unique(name)
 		}
-		out.Columns = append(out.Columns, table.Column{Name: name, Type: outputType(a.expr.typ)})
-		out.Vectors = append(out.Vectors, groups.keys[k])
+		out.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, groups.keys[k])
 	}
 	return out, nil
 }

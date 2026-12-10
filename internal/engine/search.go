@@ -296,8 +296,7 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 					vectors = append(vectors, table.Const{N: p.Rows})
 				}
 			}
-			out.Columns = append(out.Columns, table.Column{Name: name, Type: typ})
-			out.Vectors = append(out.Vectors, table.NewConcat(append(vectors, table.Slice{})))
+			out.Add(table.Column{Name: name, Type: typ}, table.NewConcat(append(vectors, table.Slice{})))
 		}
 		if !spec.PackAll {
 			return out, nil
@@ -308,8 +307,7 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 	for _, p := range parts {
 		packs = append(packs, packVector{t: p})
 	}
-	out.Columns = append(out.Columns, table.Column{Name: "pack_", Type: value.Dynamic})
-	out.Vectors = append(out.Vectors, table.NewConcat(append(packs, table.Slice{})))
+	out.Add(table.Column{Name: "pack_", Type: value.Dynamic}, table.NewConcat(append(packs, table.Slice{})))
 	return out, nil
 }
 

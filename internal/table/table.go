@@ -38,6 +38,21 @@ func (t *Table) Index(name string) int {
 	return -1
 }
 
+// Add appends a column.
+func (t *Table) Add(c Column, v Vector) {
+	t.Columns = append(t.Columns, c)
+	t.Vectors = append(t.Vectors, v)
+}
+
+// Set replaces the column named c.Name, or appends c if there is none.
+func (t *Table) Set(c Column, v Vector) {
+	if k := t.Index(c.Name); k >= 0 {
+		t.Columns[k], t.Vectors[k] = c, v
+		return
+	}
+	t.Add(c, v)
+}
+
 // Slice is a materialized vector.
 type Slice []any
 

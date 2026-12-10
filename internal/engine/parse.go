@@ -150,13 +150,7 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 	}
 	out = &table.Table{Columns: append([]table.Column(nil), out.Columns...), Vectors: append([]table.Vector(nil), out.Vectors...), Rows: len(keep)}
 	for k, c := range columns {
-		if index := out.Index(c.name); index >= 0 {
-			out.Columns[index] = table.Column{Name: c.name, Type: c.typ}
-			out.Vectors[index] = values[k]
-		} else {
-			out.Columns = append(out.Columns, table.Column{Name: c.name, Type: c.typ})
-			out.Vectors = append(out.Vectors, values[k])
-		}
+		out.Set(table.Column{Name: c.name, Type: c.typ}, values[k])
 	}
 	return out, nil
 }
@@ -278,13 +272,7 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	}
 	out := &table.Table{Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...), Rows: t.Rows}
 	for k, kk := range keys {
-		if index := out.Index(kk.name); index >= 0 {
-			out.Columns[index] = table.Column{Name: kk.name, Type: kk.typ}
-			out.Vectors[index] = values[k]
-		} else {
-			out.Columns = append(out.Columns, table.Column{Name: kk.name, Type: kk.typ})
-			out.Vectors = append(out.Vectors, values[k])
-		}
+		out.Set(table.Column{Name: kk.name, Type: kk.typ}, values[k])
 	}
 	return out, nil
 }

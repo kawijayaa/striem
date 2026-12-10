@@ -236,8 +236,7 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 	}
 	names := newNamer(nil)
 	for k, c := range left.Columns {
-		out.Columns = append(out.Columns, table.Column{Name: names.unique(c.Name), Type: c.Type})
-		out.Vectors = append(out.Vectors, table.Select(left.Vectors[k], leftRows))
+		out.Add(table.Column{Name: names.unique(c.Name), Type: c.Type}, table.Select(left.Vectors[k], leftRows))
 	}
 	skip := map[int]bool{}
 	if lookup {
@@ -251,8 +250,7 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 		if skip[k] {
 			continue
 		}
-		out.Columns = append(out.Columns, table.Column{Name: names.unique(c.Name), Type: c.Type})
-		out.Vectors = append(out.Vectors, table.Select(right.Vectors[k], rightRows))
+		out.Add(table.Column{Name: names.unique(c.Name), Type: c.Type}, table.Select(right.Vectors[k], rightRows))
 	}
 	return out, nil
 }
@@ -386,8 +384,7 @@ func unionTables(tables []*table.Table, inner bool) *table.Table {
 				parts = append(parts, table.Const{N: t.Rows})
 			}
 		}
-		out.Columns = append(out.Columns, table.Column{Name: name, Type: c.Type})
-		out.Vectors = append(out.Vectors, table.NewConcat(parts))
+		out.Add(table.Column{Name: name, Type: c.Type}, table.NewConcat(parts))
 	}
 	return out
 }

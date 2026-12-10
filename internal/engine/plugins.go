@@ -59,8 +59,7 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 				vector = table.Mapped{Base: vector, Fn: func(v any) any { return value.Convert(v, typ) }}
 			}
 		}
-		shaped.Columns = append(shaped.Columns, table.Column{Name: name, Type: typ})
-		shaped.Vectors = append(shaped.Vectors, vector)
+		shaped.Add(table.Column{Name: name, Type: typ}, vector)
 	}
 	if spec.Wildcard {
 		// * keeps the input columns the plugin passes through, not the
@@ -185,8 +184,7 @@ func (x *executor) ipv4Lookup(t *table.Table, spec syntax.EvaluateSpec, op *synt
 	out.Columns = slices.Clone(out.Columns)
 	for k, c := range lookup.Columns {
 		if t.Index(c.Name) < 0 {
-			out.Columns = append(out.Columns, c)
-			out.Vectors = append(out.Vectors, table.Select(lookup.Vectors[k], right))
+			out.Add(c, table.Select(lookup.Vectors[k], right))
 		}
 	}
 	return out, nil
@@ -273,8 +271,7 @@ func (x *executor) bagUnpack(t *table.Table, spec syntax.EvaluateSpec, op *synta
 		if source.column == k {
 			continue
 		}
-		out.Columns = append(out.Columns, c)
-		out.Vectors = append(out.Vectors, t.Vectors[k])
+		out.Add(c, t.Vectors[k])
 	}
 	x.charge(t.Rows * len(keys))
 	for _, key := range keys {
@@ -306,8 +303,7 @@ func (x *executor) bagUnpack(t *table.Table, spec syntax.EvaluateSpec, op *synta
 			}
 			continue
 		}
-		out.Columns = append(out.Columns, table.Column{Name: name, Type: typ})
-		out.Vectors = append(out.Vectors, values)
+		out.Add(table.Column{Name: name, Type: typ}, values)
 	}
 	return out, nil
 }
@@ -367,8 +363,7 @@ func (x *executor) pivot(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Op
 	out := &table.Table{Rows: len(groups.first)}
 	names := newNamer(nil)
 	for k, a := range by {
-		out.Columns = append(out.Columns, table.Column{Name: names.unique(a.name), Type: a.expr.typ})
-		out.Vectors = append(out.Vectors, groups.keys[k])
+		out.Add(table.Column{Name: names.unique(a.name), Type: a.expr.typ}, groups.keys[k])
 	}
 	order := make([]int, np)
 	for p := range order {
@@ -387,8 +382,7 @@ func (x *executor) pivot(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Op
 			}
 		}
 		name := value.ToString(pivots.keys[0].Get(p))
-		out.Columns = append(out.Columns, table.Column{Name: names.unique(name), Type: agg.typ})
-		out.Vectors = append(out.Vectors, values)
+		out.Add(table.Column{Name: names.unique(name), Type: agg.typ}, values)
 	}
 	return out, nil
 }
