@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -47,15 +48,25 @@ func healthcheck(addr string) int {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	client := http.Client{Timeout: 3 * time.Second}
-	response, err := client.Get("http://" + net.JoinHostPort(host, port) + "/api/ready")
+	// A bare HTTP/1.0 request keeps the HTTP client out of the binary.
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 3*time.Second)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		fmt.Fprintln(os.Stderr, "not ready:", response.Status)
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := fmt.Fprintf(conn, "GET /api/ready HTTP/1.0\r\nHost: %s\r\n\r\n", net.JoinHostPort(host, port)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	status, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if fields := strings.Fields(status); len(fields) < 2 || fields[1] != "200" {
+		fmt.Fprintln(os.Stderr, "not ready:", strings.TrimSpace(status))
 		return 1
 	}
 	return 0
