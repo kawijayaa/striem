@@ -185,12 +185,8 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 			matches = index[string(key)]
 		}
 		switch kind {
-		case "leftanti":
-			if len(matches) == 0 {
-				emit(int32(i), -1)
-			}
-		case "leftsemi":
-			if len(matches) > 0 {
+		case "leftanti", "leftsemi":
+			if (len(matches) > 0) == (kind == "leftsemi") {
 				emit(int32(i), -1)
 			}
 		case "rightanti", "rightsemi":
@@ -211,13 +207,8 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 		}
 	}
 	switch kind {
-	case "rightouter", "fullouter":
-		for r := 0; r < right.Rows; r++ {
-			if !matchedRight[r] {
-				emit(-1, int32(r))
-			}
-		}
-	case "rightanti", "rightsemi":
+	case "rightouter", "fullouter", "rightanti", "rightsemi":
+		// rightsemi keeps the matched right rows, the others the unmatched.
 		for r := 0; r < right.Rows; r++ {
 			if matchedRight[r] == (kind == "rightsemi") {
 				emit(-1, int32(r))
