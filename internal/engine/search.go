@@ -31,33 +31,50 @@ func (x *executor) searchTables(names []string, hasTables bool, sc *scope) []str
 	return out
 }
 
-func (x *executor) searchSource(s *syntax.Source, sc *scope) (*table.Table, error) {
-	spec := s.Search
+// searchEach runs keep over each table a search or find reads, leaving out
+// the tables it returns nil for, and returns the parts and their names.
+func (x *executor) searchEach(names []string, hasTables bool, node syntax.Node, sc *scope,
+	keep func(t *table.Table, e *env) (*table.Table, error)) ([]*table.Table, []string, error) {
 	var parts []*table.Table
 	var labels []string
-	for _, name := range x.searchTables(spec.Tables, spec.HasTables, sc) {
-		t, err := x.tableByName(name, s, sc)
+	for _, name := range x.searchTables(names, hasTables, sc) {
+		t, err := x.tableByName(name, node, sc)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		matched, err := x.searchTable(t, *spec, &env{x: x, scope: sc, t: t})
+		part, err := keep(t, &env{x: x, scope: sc, t: t})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		parts = append(parts, matched)
-		labels = append(labels, name)
+		if part != nil {
+			parts, labels = append(parts, part), append(labels, name)
+		}
 	}
-	if len(parts) == 0 {
-		return newTable([]table.Column{{Name: "$table", Type: value.String}}, []table.Vector{table.Slice{}}, 0), nil
-	}
-	out := unionTables(parts, false)
-	var sources []table.Vector
+	return parts, labels, nil
+}
+
+// withLabels puts first a column naming the part each row comes from.
+func withLabels(t *table.Table, name string, parts []*table.Table, labels []string) *table.Table {
+	vectors := []table.Vector{}
 	for k, p := range parts {
-		sources = append(sources, table.Const{Value: labels[k], N: p.Rows})
+		vectors = append(vectors, table.Const{Value: labels[k], N: p.Rows})
 	}
-	out.Columns = append([]table.Column{{Name: "$table", Type: value.String}}, out.Columns...)
-	out.Vectors = append([]table.Vector{table.NewConcat(sources)}, out.Vectors...)
-	return out, nil
+	if len(vectors) == 0 {
+		vectors = append(vectors, table.Slice{})
+	}
+	t.Columns = append([]table.Column{{Name: name, Type: value.String}}, t.Columns...)
+	t.Vectors = append([]table.Vector{table.NewConcat(vectors)}, t.Vectors...)
+	return t
+}
+
+func (x *executor) searchSource(s *syntax.Source, sc *scope) (*table.Table, error) {
+	spec := s.Search
+	search := func(t *table.Table, e *env) (*table.Table, error) { return x.searchTable(t, *spec, e) }
+	parts, labels, err := x.searchEach(spec.Tables, spec.HasTables, s, sc, search)
+	if err != nil {
+		return nil, err
+	}
+	return withLabels(unionTables(parts, false), "$table", parts, labels), nil
 }
 
 // searchTable keeps the rows of t matching a search predicate.
@@ -247,30 +264,23 @@ func searchMatcher(term string, caseSensitive bool) func(string) bool {
 
 func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 	spec := s.Find
-	var parts []*table.Table
-	var labels []string
-	for _, name := range x.searchTables(spec.Tables, spec.HasTables, sc) {
-		t, err := x.tableByName(name, s, sc)
-		if err != nil {
-			return nil, err
-		}
-		e := &env{x: x, scope: sc, t: t}
+	find := func(t *table.Table, e *env) (*table.Table, error) {
 		pred, err := x.compileSearch(spec.Term, e, false)
 		if err != nil {
 			// A predicate on a column the table lacks matches nothing there.
-			continue
+			return nil, nil
 		}
-		parts = append(parts, x.filter(t, pred))
-		labels = append(labels, name)
+		return x.filter(t, pred), nil
+	}
+	parts, labels, err := x.searchEach(spec.Tables, spec.HasTables, s, sc, find)
+	if err != nil {
+		return nil, err
 	}
 	out := &table.Table{}
-	var sources []table.Vector
-	for k, p := range parts {
-		sources = append(sources, table.Const{Value: labels[k], N: p.Rows})
+	for _, p := range parts {
 		out.Rows += p.Rows
 	}
-	out.Columns = []table.Column{{Name: unquoteName(spec.WithSource), Type: value.String}}
-	out.Vectors = []table.Vector{table.NewConcat(append(sources, table.Slice{}))}
+	withLabels(out, unquoteName(spec.WithSource), parts, labels)
 	if spec.HasProject {
 		for _, column := range spec.Project {
 			name := unquoteName(column.Name)

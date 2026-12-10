@@ -112,6 +112,14 @@ func rowKey(b []byte, keys []joinKey, right bool, i int) ([]byte, bool) {
 	return b, true
 }
 
+// joinKinds maps the join kinds and their aliases to the kinds join runs.
+var joinKinds = map[string]string{
+	"": "innerunique", "innerunique": "innerunique", "inner": "inner", "leftouter": "leftouter",
+	"rightouter": "rightouter", "fullouter": "fullouter", "leftsemi": "leftsemi", "rightsemi": "rightsemi",
+	"leftanti": "leftanti", "anti": "leftanti", "leftantisemi": "leftanti",
+	"rightanti": "rightanti", "rightantisemi": "rightanti",
+}
+
 func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, lookup bool) (*table.Table, error) {
 	spec := op.Body.(syntax.JoinSpec)
 	if spec.Right == nil {
@@ -124,21 +132,11 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 	if spec.Condition != nil {
 		return nil, errorAt(spec.Condition, "join ... where is not supported; use on")
 	}
-	kind := strings.ToLower(spec.Kind)
-	switch kind {
-	case "anti", "leftantisemi":
-		kind = "leftanti"
-	case "rightantisemi":
-		kind = "rightanti"
-	case "":
-		kind = "innerunique"
-	}
+	kind, known := joinKinds[strings.ToLower(spec.Kind)]
 	if lookup && kind != "leftouter" && kind != "inner" {
 		return nil, errorAt(op, "lookup kind must be leftouter or inner")
 	}
-	switch kind {
-	case "innerunique", "inner", "leftouter", "rightouter", "fullouter", "leftanti", "rightanti", "leftsemi", "rightsemi":
-	default:
+	if !known {
 		return nil, errorAt(op, "unknown join kind %s", spec.Kind)
 	}
 	keys, err := x.joinKeys(spec.Conditions, left, right, sc)
@@ -310,23 +308,17 @@ func (x *executor) union(first *table.Table, spec *syntax.UnionSpec, node syntax
 		return nil, errorAt(node, "union has no tables")
 	}
 	tables := make([]*table.Table, len(inputs))
-	names := make([]string, len(inputs))
+	labels := make([]string, len(inputs))
 	for k, in := range inputs {
-		tables[k], names[k] = in.t, in.name
+		tables[k], labels[k] = in.t, in.name
+		if in.name == "" {
+			labels[k] = "union_arg" + strconv.Itoa(k)
+		}
 	}
 	out := unionTables(tables, strings.ToLower(spec.Kind) == "inner")
 	x.rowLimit(out.Rows)
 	if spec.WithSource != "" {
-		var parts []table.Vector
-		for k, t := range tables {
-			label := names[k]
-			if label == "" {
-				label = "union_arg" + strconv.Itoa(k)
-			}
-			parts = append(parts, table.Const{Value: label, N: t.Rows})
-		}
-		out.Columns = append([]table.Column{{Name: unquoteName(spec.WithSource), Type: value.String}}, out.Columns...)
-		out.Vectors = append([]table.Vector{table.NewConcat(parts)}, out.Vectors...)
+		withLabels(out, unquoteName(spec.WithSource), tables, labels)
 	}
 	return out, nil
 }
