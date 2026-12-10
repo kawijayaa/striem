@@ -29,35 +29,23 @@ func (x *executor) compileBinary(n *syntax.BinaryExpression, e *env) (*cexpr, er
 	lf, rf := left.eval, right.eval
 	var out *cexpr
 	switch op {
-	case "and":
+	case "and", "or":
+		// decides is the operand value that decides the result: false for
+		// and, true for or. Otherwise a null operand makes the result null.
+		decides := op == "or"
 		out = dynamicExpr(value.Bool, func(i int) any {
 			l := lf(i)
-			if b, ok := l.(bool); ok && !b {
-				return false
+			if b, ok := l.(bool); ok && b == decides {
+				return decides
 			}
 			r := rf(i)
-			if b, ok := r.(bool); ok && !b {
-				return false
+			if b, ok := r.(bool); ok && b == decides {
+				return decides
 			}
 			if l == nil || r == nil {
 				return nil
 			}
-			return true
-		})
-	case "or":
-		out = dynamicExpr(value.Bool, func(i int) any {
-			l := lf(i)
-			if truthy(l) {
-				return true
-			}
-			r := rf(i)
-			if truthy(r) {
-				return true
-			}
-			if l == nil || r == nil {
-				return nil
-			}
-			return false
+			return !decides
 		})
 	case "+", "-", "*", "/", "%":
 		return arithmetic(n, op, left, right)
@@ -633,48 +621,25 @@ func (x *executor) compileIn(n *syntax.BinaryExpression, op string, e *env) (*ce
 		return nil, err
 	}
 	var items []*cexpr
-	// addColumn adds the values of the first column of a table.
-	addColumn := func(t *table.Table) {
-		for i := 0; i < t.Rows; i++ {
-			x.check()
-			items = append(items, constant(t.Vectors[0].Get(i), t.Columns[0].Type))
-		}
-	}
 	list, isList := n.Right.(*syntax.ListExpression)
 	if !isList {
 		list = &syntax.ListExpression{Items: []syntax.Expression{n.Right}, Span: n.Right.NodeSpan()}
 	}
 	for _, item := range list.Items {
-		if p, ok := item.(*syntax.PipelineExpression); ok {
-			t, err := x.pipeline(p.Pipeline, e.scope)
-			if err != nil {
-				return nil, err
-			}
-			if len(t.Columns) == 0 {
-				return nil, errorAt(item, "the subquery has no columns")
-			}
-			addColumn(t)
-			continue
+		// A subquery or table contributes the values of its first column.
+		t, err := x.inTable(item, e)
+		if err != nil {
+			return nil, err
 		}
-		if name, ok := item.(*syntax.NameExpression); ok && e.column(unquoteName(name.Name)) == nil {
-			if b := e.scope.lookup(unquoteName(name.Name)); (b != nil && b.kind == bindTabular) || b == nil {
-				var t *table.Table
-				if b != nil {
-					t, err = x.tabularBinding(b, item)
-				} else if ct, found := x.catalogTable(unquoteName(name.Name)); found {
-					t = ct
-				}
-				if err != nil {
-					return nil, err
-				}
-				if t != nil {
-					if len(t.Columns) == 0 {
-						return nil, errorAt(item, "the table has no columns")
-					}
-					addColumn(t)
-					continue
-				}
+		if t != nil {
+			if len(t.Columns) == 0 {
+				return nil, errorAt(item, "the table has no columns")
 			}
+			for i := 0; i < t.Rows; i++ {
+				x.check()
+				items = append(items, constant(t.Vectors[0].Get(i), t.Columns[0].Type))
+			}
+			continue
 		}
 		c, err := x.compile(item, e)
 		if err != nil {
@@ -791,6 +756,27 @@ func (x *executor) compileIn(n *syntax.BinaryExpression, op string, e *env) (*ce
 		return negated
 	})
 	return fold(out, append(items, left)...), nil
+}
+
+// inTable returns the table an item of in names, or nil for a scalar.
+func (x *executor) inTable(item syntax.Expression, e *env) (*table.Table, error) {
+	switch n := item.(type) {
+	case *syntax.PipelineExpression:
+		return x.pipeline(n.Pipeline, e.scope)
+	case *syntax.NameExpression:
+		name := unquoteName(n.Name)
+		if e.column(name) != nil {
+			return nil, nil
+		}
+		if b := e.scope.lookup(name); b != nil {
+			if b.kind == bindTabular {
+				return x.tabularBinding(b, item)
+			}
+		} else if t, ok := x.catalogTable(name); ok {
+			return t, nil
+		}
+	}
+	return nil, nil
 }
 
 // inKey normalizes a value for in and in~: strings for string columns,
