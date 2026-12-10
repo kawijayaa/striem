@@ -1,0 +1,6707 @@
+[
+{
+"file": "abs-function.md",
+"query": "print abs(-5)",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"5"
+]
+]
+},
+{
+"file": "arg-max-aggregation-function.md",
+"query": "datatable(Fruit: string, Color: string, Version: int) [\n    \"Apple\", \"Red\", 1,\n    \"Apple\", \"Green\", int(null),\n    \"Banana\", \"Yellow\", int(null),\n    \"Banana\", \"Green\", int(null),\n    \"Pear\", \"Brown\", 1,\n    \"Pear\", \"Green\", 2,\n]\n| summarize arg_max(Version, *) by Fruit",
+"columns": [
+"Fruit",
+"Version",
+"Color"
+],
+"rows": [
+[
+"Apple",
+"1",
+"Red"
+],
+[
+"Banana",
+"",
+"Yellow"
+],
+[
+"Pear",
+"2",
+"Green"
+]
+]
+},
+{
+"file": "arg-min-aggregation-function.md",
+"query": "datatable(Fruit: string, Color: string, Version: int) [\n    \"Apple\", \"Red\", 1,\n    \"Apple\", \"Green\", int(null),\n    \"Banana\", \"Yellow\", int(null),\n    \"Banana\", \"Green\", int(null),\n    \"Pear\", \"Brown\", 1,\n    \"Pear\", \"Green\", 2,\n]\n| summarize arg_min(Version, *) by Fruit",
+"columns": [
+"Fruit",
+"Version",
+"Color"
+],
+"rows": [
+[
+"Apple",
+"1",
+"Red"
+],
+[
+"Banana",
+"",
+"Yellow"
+],
+[
+"Pear",
+"1",
+"Brown"
+]
+]
+},
+{
+"file": "around-function.md",
+"query": "range dt \n    from datetime(2021-01-01 01:00) \n    to datetime(2021-01-01 02:00) \n    step 1min\n| where around(dt, datetime(2021-01-01 01:30), 1min)",
+"columns": [
+"dt"
+],
+"rows": [
+[
+"2021-01-01 01:29:00.0000000"
+],
+[
+"2021-01-01 01:30:00.0000000"
+],
+[
+"2021-01-01 01:31:00.0000000"
+]
+]
+},
+{
+"file": "array-concat-function.md",
+"query": "range x from 1 to 3 step 1\n| extend y = x * 2\n| extend z = y * 2\n| extend a1 = pack_array(x,y,z), a2 = pack_array(x, y)\n| project array_concat(a1, a2)",
+"columns": [
+"Column1"
+],
+"rows": [
+[
+"[1,2,4,1,2]"
+],
+[
+"[2,4,8,2,4]"
+],
+[
+"[3,6,12,3,6]"
+]
+]
+},
+{
+"file": "array-iff-function.md",
+"query": "print condition=dynamic([true,false,true]), if_true=dynamic([1,2,3]), if_false=dynamic([4,5,6]) \n| extend res= array_iff(condition, if_true, if_false)",
+"columns": [
+"condition",
+"if_true",
+"if_false",
+"res"
+],
+"rows": [
+[
+"[true, false, true]",
+"[1, 2, 3]",
+"[4, 5, 6]",
+"[1, 5, 3]"
+]
+]
+},
+{
+"file": "array-iff-function.md",
+"query": "print condition=dynamic([true,true,true]), if_true=dynamic([1,2]), if_false=dynamic([3,4]) \n| extend res= array_iff(condition, if_true, if_false)",
+"columns": [
+"condition",
+"if_true",
+"if_false",
+"res"
+],
+"rows": [
+[
+"[true, true, true]",
+"[1, 2]",
+"[3, 4]",
+"[1, 2, null]"
+]
+]
+},
+{
+"file": "array-index-of-function.md",
+"query": "let arr=dynamic([\"this\", \"is\", \"an\", \"example\", \"an\", \"example\"]);\nprint\n idx1 = array_index_of(arr,\"an\")    // lookup found in input string\n , idx2 = array_index_of(arr,\"example\",1,3) // lookup found in researched range \n , idx3 = array_index_of(arr,\"example\",1,2) // search starts from index 1, but stops after 2 values, so lookup can't be found\n , idx4 = array_index_of(arr,\"is\",2,4) // search starts after occurrence of lookup\n , idx5 = array_index_of(arr,\"example\",2,-1)  // lookup found\n , idx6 = array_index_of(arr, \"an\", 1, -1, 2)   // second occurrence found in input range\n , idx7 = array_index_of(arr, \"an\", 1, -1, 3)   // no third occurrence in input array\n , idx8 = array_index_of(arr, \"an\", -3)   // negative start index will look at last 3 elements\n , idx9 = array_index_of(arr, \"is\", -4)   // negative start index will look at last 3 elements",
+"columns": [
+"idx1",
+"idx2",
+"idx3",
+"idx4",
+"idx5",
+"idx6",
+"idx7",
+"idx8",
+"idx9"
+],
+"rows": [
+[
+"2",
+"3",
+"-1",
+"-1",
+"3",
+"4",
+"-1",
+"4",
+"-1"
+]
+]
+},
+{
+"file": "array-length-function.md",
+"query": "print array_length(dynamic([1, 2, 3, \"four\"]))",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"4"
+]
+]
+},
+{
+"file": "array-reverse-function.md",
+"query": "print arr=dynamic([\"this\", \"is\", \"an\", \"example\"]) \n| project Result=array_reverse(arr)",
+"columns": [
+"Result"
+],
+"rows": [
+[
+"[\"example\",\"an\",\"is\",\"this\"]"
+]
+]
+},
+{
+"file": "array-rotate-left-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_rotated=array_rotate_left(arr, 2)",
+"columns": [
+"arr",
+"arr_rotated"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4,5,1,2]"
+]
+]
+},
+{
+"file": "array-rotate-left-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_rotated=array_rotate_left(arr, -2)",
+"columns": [
+"arr",
+"arr_rotated"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[4,5,1,2,3]"
+]
+]
+},
+{
+"file": "array-rotate-right-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_rotated=array_rotate_right(arr, 2)",
+"columns": [
+"arr",
+"arr_rotated"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[4,5,1,2,3]"
+]
+]
+},
+{
+"file": "array-rotate-right-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_rotated=array_rotate_right(arr, -2)",
+"columns": [
+"arr",
+"arr_rotated"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4,5,1,2]"
+]
+]
+},
+{
+"file": "array-shift-left-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_shift=array_shift_left(arr, 2)",
+"columns": [
+"arr",
+"arr_shift"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4,5,null,null]"
+]
+]
+},
+{
+"file": "array-shift-left-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_shift=array_shift_left(arr, 2, -1)",
+"columns": [
+"arr",
+"arr_shift"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4,5,-1,-1]"
+]
+]
+},
+{
+"file": "array-shift-left-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_shift=array_shift_left(arr, -2, -1)",
+"columns": [
+"arr",
+"arr_shift"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[-1,-1,1,2,3]"
+]
+]
+},
+{
+"file": "array-shift-right-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_shift=array_shift_right(arr, 2)",
+"columns": [
+"arr",
+"arr_shift"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[null,null,1,2,3]"
+]
+]
+},
+{
+"file": "array-shift-right-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_shift=array_shift_right(arr, 2, -1)",
+"columns": [
+"arr",
+"arr_shift"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[-1,-1,1,2,3]"
+]
+]
+},
+{
+"file": "array-shift-right-function.md",
+"query": "print arr=dynamic([1,2,3,4,5])\n| extend arr_shift=array_shift_right(arr, -2, -1)",
+"columns": [
+"arr",
+"arr_shift"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4,5,-1,-1]"
+]
+]
+},
+{
+"file": "array-slice-function.md",
+"query": "print arr=dynamic([1,2,3]) \n| extend sliced=array_slice(arr, 1, 2)",
+"columns": [
+"arr",
+"sliced"
+],
+"rows": [
+[
+"[1,2,3]",
+"[2,3]"
+]
+]
+},
+{
+"file": "array-slice-function.md",
+"query": "print arr=dynamic([1,2,3,4,5]) \n| extend sliced=array_slice(arr, 2, -1)",
+"columns": [
+"arr",
+"sliced"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4,5]"
+]
+]
+},
+{
+"file": "array-slice-function.md",
+"query": "print arr=dynamic([1,2,3,4,5]) \n| extend sliced=array_slice(arr, -3, -2)",
+"columns": [
+"arr",
+"sliced"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[3,4]"
+]
+]
+},
+{
+"file": "array-sort-asc-function.md",
+"query": "let array1 = dynamic([1,3,4,5,2]);\nlet array2 = dynamic([\"a\",\"b\",\"c\",\"d\",\"e\"]);\nprint array_sort_asc(array1,array2)",
+"columns": [
+"array1_sorted",
+"array2_sorted"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[\"a\",\"e\",\"b\",\"c\",\"d\"]"
+]
+]
+},
+{
+"file": "array-sort-asc-function.md",
+"query": "let Names = \"John,Paul,Jane,Kao\";\nlet SortedNames = strcat_array(array_sort_asc(split(Names, \",\")), \",\");\nprint result = SortedNames",
+"columns": [
+"result"
+],
+"rows": [
+[
+"Jane,John,Kao,Paul"
+]
+]
+},
+{
+"file": "array-sort-asc-function.md",
+"query": "datatable(command:string, command_time:datetime, user_id:string)\n[\n    'chmod',   datetime(2019-07-15),   \"user1\",\n    'ls',      datetime(2019-07-02),   \"user1\",\n    'dir',     datetime(2019-07-22),   \"user1\",\n    'mkdir',   datetime(2019-07-14),   \"user1\",\n    'rm',      datetime(2019-07-27),   \"user1\",\n    'pwd',     datetime(2019-07-25),   \"user1\",\n    'rm',      datetime(2019-07-23),   \"user2\",\n    'pwd',     datetime(2019-07-25),   \"user2\",\n]\n| summarize timestamps = make_list(command_time), commands = make_list(command) by user_id\n| project user_id, commands_in_chronological_order = array_sort_asc(timestamps, commands)[1]",
+"columns": [
+"user_id",
+"commands_in_chronological_order"
+],
+"rows": [
+[
+"user1",
+"[  \"ls\",  \"mkdir\",  \"chmod\",  \"dir\",  \"pwd\",  \"rm\"]"
+],
+[
+"user2",
+"[  \"rm\",  \"pwd\"]"
+]
+]
+},
+{
+"file": "array-sort-asc-function.md",
+"query": "print result=array_sort_asc(dynamic([null,\"blue\",\"yellow\",\"green\",null]))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"[\"blue\",\"green\",\"yellow\",null,null]"
+]
+]
+},
+{
+"file": "array-sort-asc-function.md",
+"query": "print result=array_sort_asc(dynamic([null,\"blue\",\"yellow\",\"green\",null]), false)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"[null,null,\"blue\",\"green\",\"yellow\"]"
+]
+]
+},
+{
+"file": "array-sort-desc-function.md",
+"query": "let array1 = dynamic([1,3,4,5,2]);\nlet array2 = dynamic([\"a\",\"b\",\"c\",\"d\",\"e\"]);\nprint array_sort_desc(array1,array2)",
+"columns": [
+"array1_sorted",
+"array2_sorted"
+],
+"rows": [
+[
+"[5,4,3,2,1]",
+"[\"d\",\"c\",\"b\",\"e\",\"a\"]"
+]
+]
+},
+{
+"file": "array-sort-desc-function.md",
+"query": "let Names = \"John,Paul,Jane,Kayo\";\nlet SortedNames = strcat_array(array_sort_desc(split(Names, \",\")), \",\");\nprint result = SortedNames",
+"columns": [
+"result"
+],
+"rows": [
+[
+"Paul,Kayo,John,Jane"
+]
+]
+},
+{
+"file": "array-sort-desc-function.md",
+"query": "datatable(command:string, command_time:datetime, user_id:string)\n[\n    'chmod',   datetime(2019-07-15),   \"user1\",\n    'ls',      datetime(2019-07-02),   \"user1\",\n    'dir',     datetime(2019-07-22),   \"user1\",\n    'mkdir',   datetime(2019-07-14),   \"user1\",\n    'rm',      datetime(2019-07-27),   \"user1\",\n    'pwd',     datetime(2019-07-25),   \"user1\",\n    'rm',      datetime(2019-07-23),   \"user2\",\n    'pwd',     datetime(2019-07-25),   \"user2\",\n]\n| summarize timestamps = make_list(command_time), commands = make_list(command) by user_id\n| project user_id, commands_in_chronological_order = array_sort_desc(timestamps, commands)[1]",
+"columns": [
+"user_id",
+"commands_in_chronological_order"
+],
+"rows": [
+[
+"user1",
+"[  \"rm\",  \"pwd\",  \"dir\",  \"chmod\",  \"mkdir\",  \"ls\"]"
+],
+[
+"user2",
+"[  \"pwd\",  \"rm\"]"
+]
+]
+},
+{
+"file": "array-sort-desc-function.md",
+"query": "print result=array_sort_desc(dynamic([null,\"blue\",\"yellow\",\"green\",null]))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"[\"yellow\",\"green\",\"blue\",null,null]"
+]
+]
+},
+{
+"file": "array-sort-desc-function.md",
+"query": "print result=array_sort_desc(dynamic([null,\"blue\",\"yellow\",\"green\",null]), false)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"[null,null,\"yellow\",\"green\",\"blue\"]"
+]
+]
+},
+{
+"file": "array-split-function.md",
+"query": "print arr=dynamic([1,2,3,4,5]) \n| extend arr_split=array_split(arr, 2)",
+"columns": [
+"arr",
+"arr_split"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[[1,2],[3,4,5]]"
+]
+]
+},
+{
+"file": "array-split-function.md",
+"query": "print arr=dynamic([1,2,3,4,5]) \n| extend arr_split=array_split(arr, dynamic([1,3]))",
+"columns": [
+"arr",
+"arr_split"
+],
+"rows": [
+[
+"[1,2,3,4,5]",
+"[[1],[2,3],[4,5]]"
+]
+]
+},
+{
+"file": "array-sum-function.md",
+"query": "print arr=dynamic([1,2,3,4]) \n| extend arr_sum=array_sum(arr)",
+"columns": [
+"arr",
+"arr_sum"
+],
+"rows": [
+[
+"[1,2,3,4]",
+"10"
+]
+]
+},
+{
+"file": "as-operator.md",
+"query": "union withsource=TableName (range x from 1 to 5 step 1 | as T1), (range x from 1 to 5 step 1 | as T2)",
+"columns": [
+"TableName",
+"x"
+],
+"rows": [
+[
+"T1",
+"1"
+],
+[
+"T1",
+"2"
+],
+[
+"T1",
+"3"
+],
+[
+"T1",
+"4"
+],
+[
+"T1",
+"5"
+],
+[
+"T2",
+"1"
+],
+[
+"T2",
+"2"
+],
+[
+"T2",
+"3"
+],
+[
+"T2",
+"4"
+],
+[
+"T2",
+"5"
+]
+]
+},
+{
+"file": "assert-function.md",
+"query": "let checkLength = (len:long, s:string)\n{\n    assert(len > 0, \"Length must be greater than zero\") and strlen(s) > len\n};\ndatatable(input:string)\n[\n    '123',\n    '4567'\n]\n| where checkLength(len=3, input)",
+"columns": [
+"input"
+],
+"rows": [
+[
+"4567"
+]
+]
+},
+{
+"file": "atan2-function.md",
+"query": "print atan2_0 = atan2(1,1) // Pi / 4 radians (45 degrees)\n| extend atan2_1 = atan2(0,-1) // Pi radians (180 degrees)\n| extend atan2_2 = atan2(-1,0) // - Pi / 2 radians (-90 degrees)",
+"columns": [
+"atan2_0",
+"atan2_1",
+"atan2_2"
+],
+"rows": [
+[
+"0.785398163397448",
+"3.14159265358979",
+"-1.5707963267949"
+]
+]
+},
+{
+"file": "bag-has-key-function.md",
+"query": "datatable(input: dynamic)\n[\n    dynamic({'key1' : 123, 'key2': 'abc'}),\n    dynamic({'key1' : 123, 'key3': 'abc'}),\n]\n| extend result = bag_has_key(input, 'key2')",
+"columns": [
+"input",
+"result"
+],
+"rows": [
+[
+"{  \"key1\": 123,  \"key2\": \"abc\"}",
+"true"
+],
+[
+"{  \"key1\": 123,  \"key3\": \"abc\"}",
+"false"
+]
+]
+},
+{
+"file": "bag-has-key-function.md",
+"query": "datatable(input: dynamic)\n[\n    dynamic({'key1': 123, 'key2': {'prop1' : 'abc', 'prop2': 'xyz'}, 'key3': [100, 200]}),\n]\n| extend result = bag_has_key(input, '$.key2.prop1')",
+"columns": [
+"input",
+"result"
+],
+"rows": [
+[
+"{  \"key1\": 123,  \"key2\": {    \"prop1\": \"abc\",    \"prop2\": \"xyz\"  },  \"key3\": [    100,    200  ]}",
+"true"
+]
+]
+},
+{
+"file": "bag-merge-function.md",
+"query": "print result = bag_merge(\n   dynamic({'A1':12, 'B1':2, 'C1':3}),\n   dynamic({'A2':81, 'B2':82, 'A1':1}))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"{  \"A1\": 12,  \"B1\": 2,  \"C1\": 3,  \"A2\": 81,  \"B2\": 82}"
+]
+]
+},
+{
+"file": "bag-remove-keys-function.md",
+"query": "datatable(input:dynamic)\n[\n    dynamic({'key1' : 123,     'key2': 'abc'}),\n    dynamic({'key1' : 'value', 'key3': 42.0}),\n]\n| extend result=bag_remove_keys(input, dynamic(['key2', 'key4']))",
+"columns": [
+"input",
+"result"
+],
+"rows": [
+[
+"{  \"key1\": 123,  \"key2\": \"abc\"}",
+"{  \"key1\": 123}"
+],
+[
+"{  \"key1\": \"value\",  \"key3\": 42.0}",
+"{  \"key1\": \"value\",  \"key3\": 42.0}"
+]
+]
+},
+{
+"file": "bag-remove-keys-function.md",
+"query": "datatable(input:dynamic)\n[\n    dynamic({'key1': 123, 'key2': {'prop1' : 'abc', 'prop2': 'xyz'}, 'key3': [100, 200]}),\n]\n| extend result=bag_remove_keys(input, dynamic(['$.key2.prop1', 'key3']))",
+"columns": [
+"input",
+"result"
+],
+"rows": [
+[
+"{  \"key1\": 123,  \"key2\": {    \"prop1\": \"abc\",    \"prop2\": \"xyz\"  },  \"key3\": [    100,    200  ]}",
+"{  \"key1\": 123,  \"key2\": {    \"prop2\": \"xyz\"  }}"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(d:dynamic)\n[\n    dynamic({\"Name\": \"John\", \"Age\":20}),\n    dynamic({\"Name\": \"Dave\", \"Age\":40}),\n    dynamic({\"Name\": \"Jasmine\", \"Age\":30}),\n]\n| evaluate bag_unpack(d)",
+"columns": [
+"Age",
+"Name"
+],
+"rows": [
+[
+"20",
+"John"
+],
+[
+"40",
+"Dave"
+],
+[
+"30",
+"Jasmine"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(d:dynamic)\n[\n    dynamic({\"Name\": \"John\", \"Age\":20}),\n    dynamic({\"Name\": \"Dave\", \"Age\":40}),\n    dynamic({\"Name\": \"Jasmine\", \"Age\":30}),\n]\n| evaluate bag_unpack(d, 'Property_')",
+"columns": [
+"Property_Age",
+"Property_Name"
+],
+"rows": [
+[
+"20",
+"John"
+],
+[
+"40",
+"Dave"
+],
+[
+"30",
+"Jasmine"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(Name:string, d:dynamic)\n[\n    'James', dynamic({\"Name\": \"John\", \"Age\":20}),\n    'David', dynamic({ \"Age\":40}),\n    'Emily', dynamic({\"Name\": \"Jasmine\", \"Age\":30}),\n]\n| evaluate bag_unpack(d, columnsConflict='replace_source') // Replace old column Name by new column",
+"columns": [
+"Name",
+"Age"
+],
+"rows": [
+[
+"John",
+"20"
+],
+[
+"",
+"40"
+],
+[
+"Jasmine",
+"30"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(Name:string, d:dynamic)\n[\n    'James', dynamic({\"Name\": \"John\", \"Age\":20}),\n    'David', dynamic({\"Name\": \"Dave\", \"Age\":40}),\n    'Emily', dynamic({\"Name\": \"Jasmine\", \"Age\":30}),\n]\n| evaluate bag_unpack(d, columnsConflict='keep_source') // Keep old column Name",
+"columns": [
+"Name",
+"Age"
+],
+"rows": [
+[
+"James",
+"20"
+],
+[
+"David",
+"40"
+],
+[
+"Emily",
+"30"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(d:dynamic)\n[\n    dynamic({\"Name\": \"John\", \"Age\":20, \"Address\": \"Address-1\" }),\n    dynamic({\"Name\": \"Dave\", \"Age\":40, \"Address\": \"Address-2\"}),\n    dynamic({\"Name\": \"Jasmine\", \"Age\":30, \"Address\": \"Address-3\"}),\n]\n// Ignore 'Age' and 'Address' properties\n| evaluate bag_unpack(d, ignoredProperties=dynamic(['Address', 'Age']))",
+"columns": [
+"Name"
+],
+"rows": [
+[
+"John"
+],
+[
+"Dave"
+],
+[
+"Jasmine"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(d:dynamic)\n[\n    dynamic({\"Name\": \"John\", \"Age\":20}),\n    dynamic({ \"Name\": \"Dave\", \"Height\": 170, \"Age\":40}),\n    dynamic({\"Name\": \"Jasmine\", \"Age\":30}),\n]\n| evaluate bag_unpack(d)",
+"columns": [
+"Age",
+"Height",
+"Name"
+],
+"rows": [
+[
+"20",
+"",
+"John"
+],
+[
+"40",
+"170",
+"Dave"
+],
+[
+"30",
+"",
+"Jasmine"
+]
+]
+},
+{
+"file": "bag-unpack-plugin.md",
+"query": "datatable(d:dynamic, Description: string)\n[\n    dynamic({\"Name\": \"John\", \"Age\":20, \"height\":180}), \"Student\",\n    dynamic({\"Name\": \"Dave\", \"Age\":40, \"height\":160}), \"Teacher\",\n    dynamic({\"Name\": \"Jasmine\", \"Age\":30, \"height\":172}), \"Student\",\n]\n| evaluate bag_unpack(d) : (*, Name:string, Age:long)",
+"columns": [
+"Description",
+"Name",
+"Age"
+],
+"rows": [
+[
+"Student",
+"John",
+"20"
+],
+[
+"Teacher",
+"Dave",
+"40"
+],
+[
+"Student",
+"Jasmine",
+"30"
+]
+]
+},
+{
+"file": "base64-decode-toarray-function.md",
+"query": "print Quine=base64_decode_toarray(\"S3VzdG8=\")  \n// 'K', 'u', 's', 't', 'o'",
+"columns": [
+"Quine"
+],
+"rows": [
+[
+"[75,117,115,116,111]"
+]
+]
+},
+{
+"file": "base64-decode-tostring-function.md",
+"query": "print Quine=base64_decode_tostring(\"S3VzdG8=\")",
+"columns": [
+"Quine"
+],
+"rows": [
+[
+"Kusto"
+]
+]
+},
+{
+"file": "base64-decode-tostring-function.md",
+"query": "print Empty=base64_decode_tostring(\"U3RyaW5n0KHR0tGA0L7Rh9C60LA=\")",
+"columns": [
+"Empty"
+],
+"rows": [
+[
+""
+]
+]
+},
+{
+"file": "base64-encode-fromarray-function.md",
+"query": "let bytes_array = toscalar(print base64_decode_toarray(\"S3VzdG8=\"));\nprint decoded_base64_string = base64_encode_fromarray(bytes_array)",
+"columns": [
+"decoded_base64_string"
+],
+"rows": [
+[
+"S3VzdG8="
+]
+]
+},
+{
+"file": "base64-encode-fromarray-function.md",
+"query": "let empty_bytes_array = toscalar(print base64_decode_toarray(\"U3RyaW5n0KHR0tGA0L7Rh9C60LA\"));\nprint empty_string = base64_encode_fromarray(empty_bytes_array)",
+"columns": [
+"empty_string"
+],
+"rows": [
+[
+""
+]
+]
+},
+{
+"file": "base64-encode-fromguid-function.md",
+"query": "print Quine = base64_encode_fromguid(toguid(\"ae3133f2-6e22-49ae-b06a-16e6a9b212eb\"))",
+"columns": [
+"Quine"
+],
+"rows": [
+[
+"8jMxriJurkmwahbmqbIS6w=="
+]
+]
+},
+{
+"file": "base64-encode-tostring-function.md",
+"query": "print Quine=base64_encode_tostring(\"Kusto\")",
+"columns": [
+"Quine"
+],
+"rows": [
+[
+"S3VzdG8="
+]
+]
+},
+{
+"file": "between-operator.md",
+"query": "range x from 1 to 100 step 1\n| where x between (50 .. 55)",
+"columns": [
+"x"
+],
+"rows": [
+[
+"50"
+],
+[
+"51"
+],
+[
+"52"
+],
+[
+"53"
+],
+[
+"54"
+],
+[
+"55"
+]
+]
+},
+{
+"file": "bin-at-function.md",
+"query": "print bin_at(6.5, 2.5, 7)",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"4.5"
+]
+]
+},
+{
+"file": "bin-at-function.md",
+"query": "print bin_at(time(1h), 1d, 12h)",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"-12:00:00"
+]
+]
+},
+{
+"file": "bin-at-function.md",
+"query": "print bin_at(datetime(2017-05-15 10:20:00.0), 1d, datetime(1970-01-01 12:00:00.0))",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"2017-05-14T12:00:00Z"
+]
+]
+},
+{
+"file": "bin-at-function.md",
+"query": "print bin_at(datetime(2017-05-17 10:20:00.0), 7d, datetime(2017-06-04 00:00:00.0))",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"2017-05-14T00:00:00Z"
+]
+]
+},
+{
+"file": "bin-at-function.md",
+"query": "datatable(Date:datetime, NumOfEvents:int)[\ndatetime(2018-02-24T15:14),3,\ndatetime(2018-02-24T15:24),4,\ndatetime(2018-02-23T16:14),4,\ndatetime(2018-02-23T17:29),4,\ndatetime(2018-02-26T15:14),5]\n| summarize TotalEvents=sum(NumOfEvents) by bin_at(Date, 1d, datetime(2018-02-24 15:14:00.0000000))",
+"columns": [
+"Date",
+"TotalEvents"
+],
+"rows": [
+[
+"2018-02-23T15:14:00Z",
+"8"
+],
+[
+"2018-02-24T15:14:00Z",
+"7"
+],
+[
+"2018-02-26T15:14:00Z",
+"5"
+]
+]
+},
+{
+"file": "bin-auto-function.md",
+"query": "set query_bin_auto_size=1h;\nset query_bin_auto_at=datetime(2017-01-01 00:05);\nrange Timestamp from datetime(2017-01-01 00:05) to datetime(2017-01-01 02:00) step 1m\n| summarize count() by bin_auto(Timestamp)",
+"columns": [
+"Timestamp",
+"count_"
+],
+"rows": [
+[
+"2017-01-01 00:05:00.0000000",
+"60"
+],
+[
+"2017-01-01 01:05:00.0000000",
+"56"
+]
+]
+},
+{
+"file": "bin-function.md",
+"query": "print bin(4.5, 1)",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"4"
+]
+]
+},
+{
+"file": "bin-function.md",
+"query": "print bin(datetime(1970-05-11 13:45:07), 1d)",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"1970-05-11T00:00:00Z"
+]
+]
+},
+{
+"file": "binary-all-and-aggregation-function.md",
+"query": "datatable(num:long)\n[\n  0xFFFFFFFF, \n  0xFFFFF00F,\n  0xCFFFFFFD,\n  0xFAFEFFFF,\n]\n| summarize result = toupper(tohex(binary_all_and(num)))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"CAFEF00D"
+]
+]
+},
+{
+"file": "binary-all-or-aggregation-function.md",
+"query": "datatable(num:long)\n[\n  0x88888008,\n  0x42000000,\n  0x00767000,\n  0x00000005, \n]\n| summarize result = toupper(tohex(binary_all_or(num)))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"CAFEF00D"
+]
+]
+},
+{
+"file": "binary-or-function.md",
+"query": "print result = binary_or(5, 3)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"7"
+]
+]
+},
+{
+"file": "bitset-count-ones-function.md",
+"query": "// 42 = 32+8+2 : b'00101010' == 3 bits set\nprint ones = bitset_count_ones(42)",
+"columns": [
+"ones"
+],
+"rows": [
+[
+"3"
+]
+]
+},
+{
+"file": "case-function.md",
+"query": "range Size from 1 to 15 step 2\n| extend bucket = case(Size <= 3, \"Small\", \n                       Size <= 10, \"Medium\", \n                       \"Large\")",
+"columns": [
+"Size",
+"bucket"
+],
+"rows": [
+[
+"1",
+"Small"
+],
+[
+"3",
+"Small"
+],
+[
+"5",
+"Medium"
+],
+[
+"7",
+"Medium"
+],
+[
+"9",
+"Medium"
+],
+[
+"11",
+"Large"
+],
+[
+"13",
+"Large"
+],
+[
+"15",
+"Large"
+]
+]
+},
+{
+"file": "ceiling-function.md",
+"query": "print c1 = ceiling(-1.1), c2 = ceiling(0), c3 = ceiling(0.9)",
+"columns": [
+"c1",
+"c2",
+"c3"
+],
+"rows": [
+[
+"-1",
+"0",
+"1"
+]
+]
+},
+{
+"file": "coalesce-function.md",
+"query": "print result=coalesce(tolong(\"not a number\"), tolong(\"42\"), 33)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"42"
+]
+]
+},
+{
+"file": "column-names-of-function.md",
+"query": "let T = datatable(A:string, B:int) [];\nprint Columns=column_names_of(T)",
+"columns": [
+"Columns"
+],
+"rows": [
+[
+"[  \"A\",  \"B\"]"
+]
+]
+},
+{
+"file": "column-names-of-function.md",
+"query": "let MyFunction1 = () { print A=\"\", B=1 };\nprint Columns=column_names_of(MyFunction1())",
+"columns": [
+"Columns"
+],
+"rows": [
+[
+"[  \"A\",  \"B\"]"
+]
+]
+},
+{
+"file": "column-names-of-function.md",
+"query": "let MyFunction1 = (param1:int) { print A=\"\", B=1 };\nprint Columns=column_names_of(MyFunction1(1))",
+"columns": [
+"Columns"
+],
+"rows": [
+[
+"[  \"A\",  \"B\"]"
+]
+]
+},
+{
+"file": "countif-aggregation-function.md",
+"query": "let T = datatable(name:string, day_of_birth:long)\n[\n   \"John\", 9,\n   \"Paul\", 18,\n   \"George\", 25,\n   \"Ringo\", 7\n];\nT\n| summarize countif(strlen(name) > 4)",
+"columns": [
+"countif_"
+],
+"rows": [
+[
+"2"
+]
+]
+},
+{
+"file": "datatable-operator.md",
+"query": "datatable(Date:datetime, Event:string, MoreData:dynamic) [\n    datetime(1910-06-11), \"Born\", dynamic({\"key1\":\"value1\", \"key2\":\"value2\"}),\n    datetime(1930-01-01), \"Enters Ecole Navale\", dynamic({\"key1\":\"value3\", \"key2\":\"value4\"}),\n    datetime(1953-01-01), \"Published first book\", dynamic({\"key1\":\"value5\", \"key2\":\"value6\"}),\n    datetime(1997-06-25), \"Died\", dynamic({\"key1\":\"value7\", \"key2\":\"value8\"}),\n]\n| where strlen(Event) > 4\n| extend key2 = MoreData.key2",
+"columns": [
+"Date",
+"Event",
+"MoreData",
+"key2"
+],
+"rows": [
+[
+"1930-01-01 00:00:00.0000000",
+"Enters Ecole Navale",
+"{  \"key1\": \"value3\",  \"key2\": \"value4\"}",
+"value4"
+],
+[
+"1953-01-01 00:00:00.0000000",
+"Published first book",
+"{  \"key1\": \"value5\",  \"key2\": \"value6\"}",
+"value6"
+]
+]
+},
+{
+"file": "datetime-add-function.md",
+"query": "print  year = datetime_add('year',1,make_datetime(2017,1,1)),\nquarter = datetime_add('quarter',1,make_datetime(2017,1,1)),\nmonth = datetime_add('month',1,make_datetime(2017,1,1)),\nweek = datetime_add('week',1,make_datetime(2017,1,1)),\nday = datetime_add('day',1,make_datetime(2017,1,1)),\nhour = datetime_add('hour',1,make_datetime(2017,1,1)),\nminute = datetime_add('minute',1,make_datetime(2017,1,1)),\nsecond = datetime_add('second',1,make_datetime(2017,1,1))",
+"columns": [
+"year",
+"quarter",
+"month",
+"week",
+"day",
+"hour",
+"minute",
+"second"
+],
+"rows": [
+[
+"2018-01-01 00:00:00.0000000",
+"2017-04-01 00:00:00.0000000",
+"2017-02-01 00:00:00.0000000",
+"2017-01-08 00:00:00.0000000",
+"2017-01-02 00:00:00.0000000",
+"2017-01-01 01:00:00.0000000",
+"2017-01-01 00:01:00.0000000",
+"2017-01-01 00:00:01.0000000"
+]
+]
+},
+{
+"file": "datetime-add-function.md",
+"query": "print  year = datetime_add('year',-5,make_datetime(2017,1,1)),\nquarter = datetime_add('quarter',12,make_datetime(2017,1,1)),\nmonth = datetime_add('month',-15,make_datetime(2017,1,1)),\nweek = datetime_add('week',100,make_datetime(2017,1,1))",
+"columns": [
+"year",
+"quarter",
+"month",
+"week"
+],
+"rows": [
+[
+"2012-01-01T00:00:00Z",
+"2020-01-01T00:00:00Z",
+"2015-10-01T00:00:00Z",
+"2018-12-02T00:00:00Z"
+]
+]
+},
+{
+"file": "datetime-diff-function.md",
+"query": "print\nyear = datetime_diff('year',datetime(2017-01-01),datetime(2000-12-31)),\nquarter = datetime_diff('quarter',datetime(2017-07-01),datetime(2017-03-30)),\nmonth = datetime_diff('month',datetime(2017-01-01),datetime(2015-12-30)),\nweek = datetime_diff('week',datetime(2017-10-29 00:00),datetime(2017-09-30 23:59)),\nday = datetime_diff('day',datetime(2017-10-29 00:00),datetime(2017-09-30 23:59)),\nhour = datetime_diff('hour',datetime(2017-10-31 01:00),datetime(2017-10-30 23:59)),\nminute = datetime_diff('minute',datetime(2017-10-30 23:05:01),datetime(2017-10-30 23:00:59)),\nsecond = datetime_diff('second',datetime(2017-10-30 23:00:10.100),datetime(2017-10-30 23:00:00.900)),\nmillisecond = datetime_diff('millisecond',datetime(2017-10-30 23:00:00.200100),datetime(2017-10-30 23:00:00.100900)),\nmicrosecond = datetime_diff('microsecond',datetime(2017-10-30 23:00:00.1009001),datetime(2017-10-30 23:00:00.1008009)),\nnanosecond = datetime_diff('nanosecond',datetime(2017-10-30 23:00:00.0000000),datetime(2017-10-30 23:00:00.0000007))",
+"columns": [
+"year",
+"quarter",
+"month",
+"week",
+"day",
+"hour",
+"minute",
+"second",
+"millisecond",
+"microsecond",
+"nanosecond"
+],
+"rows": [
+[
+"17",
+"2",
+"13",
+"5",
+"29",
+"2",
+"5",
+"10",
+"100",
+"100",
+"-700"
+]
+]
+},
+{
+"file": "datetime-local-to-utc-function.md",
+"query": "datatable(local_dt: datetime, tz: string)\n[ datetime(2020-02-02 20:02:20), 'US/Pacific', \n  datetime(2020-02-02 20:02:20), 'America/Chicago', \n  datetime(2020-02-02 20:02:20), 'Europe/Paris']\n| extend utc_dt = datetime_local_to_utc(local_dt, tz)",
+"columns": [
+"local_dt",
+"tz",
+"utc_dt"
+],
+"rows": [
+[
+"2020-02-02 20:02:20.0000000",
+"Europe/Paris",
+"2020-02-02 19:02:20.0000000"
+],
+[
+"2020-02-02 20:02:20.0000000",
+"America/Chicago",
+"2020-02-03 02:02:20.0000000"
+],
+[
+"2020-02-02 20:02:20.0000000",
+"US/Pacific",
+"2020-02-03 04:02:20.0000000"
+]
+]
+},
+{
+"file": "datetime-part-function.md",
+"query": "let dt = datetime(2017-10-30 01:02:03.7654321); \nprint \nyear = datetime_part(\"year\", dt),\nquarter = datetime_part(\"quarter\", dt),\nmonth = datetime_part(\"month\", dt),\nweekOfYear = datetime_part(\"week_of_year\", dt),\nday = datetime_part(\"day\", dt),\ndayOfYear = datetime_part(\"dayOfYear\", dt),\nhour = datetime_part(\"hour\", dt),\nminute = datetime_part(\"minute\", dt),\nsecond = datetime_part(\"second\", dt),\nmillisecond = datetime_part(\"millisecond\", dt),\nmicrosecond = datetime_part(\"microsecond\", dt),\nnanosecond = datetime_part(\"nanosecond\", dt)",
+"columns": [
+"year",
+"quarter",
+"month",
+"weekOfYear",
+"day",
+"dayOfYear",
+"hour",
+"minute",
+"second",
+"millisecond",
+"microsecond",
+"nanosecond"
+],
+"rows": [
+[
+"2017",
+"4",
+"10",
+"44",
+"30",
+"303",
+"1",
+"2",
+"3",
+"765",
+"765432",
+"765432100"
+]
+]
+},
+{
+"file": "datetime-timespan-arithmetic.md",
+"query": "let fromUnixTime = (t: long) { \n    datetime(1970-01-01) + t * 1sec \n};\nprint result = fromUnixTime(1546897531)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"2019-01-07 21:45:31.0000000"
+]
+]
+},
+{
+"file": "datetime-timespan-arithmetic.md",
+"query": "let toUnixTime = (dt: datetime) { \n    (dt - datetime(1970-01-01)) / 1s \n};\nprint result = toUnixTime(datetime(2019-01-07 21:45:31.0000000))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"1546897531"
+]
+]
+},
+{
+"file": "day-of-week-function.md",
+"query": "print\nTimespan = dayofweek(datetime(1947-11-30 10:00:05))",
+"columns": [
+"Timespan"
+],
+"rows": [
+[
+"00:00:00"
+]
+]
+},
+{
+"file": "day-of-week-function.md",
+"query": "print\nTimespan = dayofweek(datetime(1970-05-11))",
+"columns": [
+"Timespan"
+],
+"rows": [
+[
+"1.00:00:00"
+]
+]
+},
+{
+"file": "day-of-week-function.md",
+"query": "let dow=dayofweek(datetime(1970-5-12));\nprint Timespan = dow, Integer = toint(dow/1d)",
+"columns": [
+"Timespan",
+"Integer"
+],
+"rows": [
+[
+"2.00:00:00",
+"2"
+]
+]
+},
+{
+"file": "degrees-function.md",
+"query": "print degrees0 = degrees(pi()/4), degrees1 = degrees(pi()*1.5), degrees2 = degrees(0)",
+"columns": [
+"degrees0",
+"degrees1",
+"degrees2"
+],
+"rows": [
+[
+"45",
+"270",
+"0"
+]
+]
+},
+{
+"file": "dynamic-to-json-function.md",
+"query": "let bag1 = dynamic_to_json(\n  dynamic({\n    'Y10':dynamic({}),\n    'X8': dynamic({\n      'c3':1,\n      'd8':5,\n      'a4':6\n    }),\n    'D1':114,\n    'A1':12,\n    'B1':2,\n    'C1':3,\n    'A14':[15, 13, 18]\n}));\nlet bag2 = dynamic_to_json(\n  dynamic({\n    'X8': dynamic({\n      'a4':6,\n      'c3':1,\n      'd8':5\n    }),\n    'A14':[15, 13, 18],\n    'C1':3,\n    'B1':2,\n    'Y10': dynamic({}),\n    'A1':12, 'D1':114\n  }));\nprint AreEqual=bag1 == bag2, Result=bag1",
+"columns": [
+"AreEqual",
+"Result"
+],
+"rows": [
+[
+"true",
+"{\"A1\":12,\"A14\":[15,13,18],\"B1\":2,\"C1\":3,\"D1\":114,\"X8\":{\"a4\":6,\"c3\":1,\"d8\":5},\"Y10\":{}}"
+]
+]
+},
+{
+"file": "endofday-function.md",
+"query": "range offset from -1 to 1 step 1\n | project dayEnd = endofday(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"dayEnd"
+],
+"rows": [
+[
+"2016-12-31 23:59:59.9999999"
+],
+[
+"2017-01-01 23:59:59.9999999"
+],
+[
+"2017-01-02 23:59:59.9999999"
+]
+]
+},
+{
+"file": "endofmonth-function.md",
+"query": "range offset from -1 to 1 step 1\n | project monthEnd = endofmonth(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"monthEnd"
+],
+"rows": [
+[
+"2016-12-31 23:59:59.9999999"
+],
+[
+"2017-01-31 23:59:59.9999999"
+],
+[
+"2017-02-28 23:59:59.9999999"
+]
+]
+},
+{
+"file": "endofweek-function.md",
+"query": "range offset from -1 to 1 step 1\n | project weekEnd = endofweek(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"weekEnd"
+],
+"rows": [
+[
+"2016-12-31 23:59:59.9999999"
+],
+[
+"2017-01-07 23:59:59.9999999"
+],
+[
+"2017-01-14 23:59:59.9999999"
+]
+]
+},
+{
+"file": "endofweek-function.md",
+"query": "let endofweekSunday = (dateArg: datetime) {\n    datetime_add('day', 8, endofweek(datetime_add('day', -8, dateArg)))\n};\nlet data=datatable(Date: datetime, day: string)\n[\ndatetime(2025, 6, 14), \"Saturday\",\ndatetime(2025, 6, 15), \"Sunday\",\ndatetime(2025, 6, 16), \"Monday\",\ndatetime(2025, 6, 17), \"Tuesday\"\n];\ndata \n| extend SundayEndOfWeek=endofweekSunday(Date)",
+"columns": [
+"Date",
+"day",
+"SundayEndOfWeek"
+],
+"rows": [
+[
+"2025-06-14 00:00:00.0000000",
+"Saturday",
+"2025-06-15 23:59:59.9999999"
+],
+[
+"2025-06-15 00:00:00.0000000",
+"Sunday",
+"2025-06-15 23:59:59.9999999"
+],
+[
+"2025-06-16 00:00:00.0000000",
+"Monday",
+"2025-06-22 23:59:59.9999999"
+],
+[
+"2025-06-17 00:00:00.0000000",
+"Tuesday",
+"2025-06-22 23:59:59.9999999"
+]
+]
+},
+{
+"file": "endofyear-function.md",
+"query": "range offset from -1 to 1 step 1\n | project yearEnd = endofyear(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"yearEnd"
+],
+"rows": [
+[
+"2016-12-31 23:59:59.9999999"
+],
+[
+"2017-12-31 23:59:59.9999999"
+],
+[
+"2018-12-31 23:59:59.9999999"
+]
+]
+},
+{
+"file": "exp-function.md",
+"query": "print result = exp(2)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"7.389056"
+]
+]
+},
+{
+"file": "extract-function.md",
+"query": "let _data = datatable(Text: string)\n[\n\"User: James, Email: James@example.com, Age: 29\",\n\"User: David, Age: 35\"\n];\n_data |\nextend UserName = extract(\"User: ([^,]+)\", 1, Text),\n       EmailId = extract(@\"Email: (\\S+),\", 1, Text),\n       Age = extract(@\"\\d+\", 0, Text)",
+"columns": [
+"Text",
+"UserName",
+"EmailId",
+"Age"
+],
+"rows": [
+[
+"User: James, Email: James@example.com, Age: 29",
+"James",
+"James@example.com",
+"29"
+],
+[
+"User: David, Age: 35",
+"David",
+"",
+"35"
+]
+]
+},
+{
+"file": "extract-function.md",
+"query": "let Dates = datatable(DateString: string)\n[\n    \"15-12-2024\",\n    \"21-07-2023\",\n    \"10-03-2022\"\n];\nDates\n| extend Month = extract(@\"-(\\d{2})-\", 1, DateString, typeof(int))\n| project DateString, Month",
+"columns": [
+"DateString",
+"Month"
+],
+"rows": [
+[
+"15-12-2024",
+"12"
+],
+[
+"21-07-2023",
+"7"
+],
+[
+"10-03-2022",
+"3"
+]
+]
+},
+{
+"file": "extract-json-function.md",
+"query": "let json = '{\"name\": \"John\", \"age\": 30, \"city\": \"New York\"}';\nprint extract_json(\"$.name\", json, typeof(string));",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"John"
+]
+]
+},
+{
+"file": "format-datetime-function.md",
+"query": "let dt = datetime(2017-01-29 09:00:05);\nprint \nv1=format_datetime(dt,'yy-MM-dd [HH:mm:ss]')",
+"columns": [
+"v1"
+],
+"rows": [
+[
+"17-01-29 [09:00:05]"
+]
+]
+},
+{
+"file": "format-datetime-function.md",
+"query": "let dt = datetime(2017-01-29 09:00:05);\nprint \nv2=format_datetime(dt, 'yyyy-M-dd [H:mm:ss]')",
+"columns": [
+"v2"
+],
+"rows": [
+[
+"2017-1-29 [9:00:05]"
+]
+]
+},
+{
+"file": "format-datetime-function.md",
+"query": "let dt = datetime(2017-01-29 09:00:05);\nprint \nv3=format_datetime(dt, 'yy-MM-dd [hh:mm:ss tt]')",
+"columns": [
+"v3"
+],
+"rows": [
+[
+"17-01-29 [09:00:05 AM]"
+]
+]
+},
+{
+"file": "format-ipv4-function.md",
+"query": "datatable(address:string, mask:long)\n[\n '192.168.1.1', 24,          \n '192.168.1.1', 32,          \n '192.168.1.1/24', 32,       \n '192.168.1.1/24', long(-1), \n]\n| extend result = format_ipv4(address, mask), \n         result_mask = format_ipv4_mask(address, mask)",
+"columns": [
+"address",
+"mask",
+"result",
+"result_mask"
+],
+"rows": [
+[
+"192.168.1.1",
+"24",
+"192.168.1.0",
+"192.168.1.0/24"
+],
+[
+"192.168.1.1",
+"32",
+"192.168.1.1",
+"192.168.1.1/32"
+],
+[
+"192.168.1.1/24",
+"32",
+"192.168.1.0",
+"192.168.1.0/24"
+],
+[
+"192.168.1.1/24",
+"-1",
+"",
+""
+]
+]
+},
+{
+"file": "format-ipv4-mask-function.md",
+"query": "datatable(address:string, mask:long)\n[\n '192.168.1.1', 24,          \n '192.168.1.1', 32,          \n '192.168.1.1/24', 32,       \n '192.168.1.1/24', long(-1), \n]\n| extend result = format_ipv4(address, mask), \n         result_mask = format_ipv4_mask(address, mask)",
+"columns": [
+"address",
+"mask",
+"result",
+"result_mask"
+],
+"rows": [
+[
+"192.168.1.1",
+"24",
+"192.168.1.0",
+"192.168.1.0/24"
+],
+[
+"192.168.1.1",
+"32",
+"192.168.1.1",
+"192.168.1.1/32"
+],
+[
+"192.168.1.1/24",
+"32",
+"192.168.1.0",
+"192.168.1.0/24"
+],
+[
+"192.168.1.1/24",
+"-1",
+"",
+""
+]
+]
+},
+{
+"file": "format-timespan-function.md",
+"query": "let t = time(29.09:00:05.12345);\nprint \nv1=format_timespan(t, 'dd.hh:mm:ss:FF'),\nv2=format_timespan(t, 'ddd.h:mm:ss [fffffff]')",
+"columns": [
+"v1",
+"v2"
+],
+"rows": [
+[
+"29.09:00:05:12",
+"029.9:00:05 [1234500]"
+]
+]
+},
+{
+"file": "gamma-function.md",
+"query": "print result = gamma(5)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"24"
+]
+]
+},
+{
+"file": "has-any-index-function.md",
+"query": "print\n idx1 = has_any_index(\"this is an example\", dynamic(['this', 'example']))  // first lookup found in input string\n , idx2 = has_any_index(\"this is an example\", dynamic(['not', 'example'])) // last lookup found in input string\n , idx3 = has_any_index(\"this is an example\", dynamic(['not', 'found'])) // no lookup found in input string\n , idx4 = has_any_index(\"Example number 2\", range(1, 3, 1)) // Lookup array of integers\n , idx5 = has_any_index(\"this is an example\", dynamic([]))  // Empty lookup array",
+"columns": [
+"idx1",
+"idx2",
+"idx3",
+"idx4",
+"idx5"
+],
+"rows": [
+[
+"0",
+"1",
+"-1",
+"1",
+"-1"
+]
+]
+},
+{
+"file": "has-ipv4-function.md",
+"query": "print result=has_ipv4('05:04:54 127.0.0.1 GET /favicon.ico 404', '127.0.0.1')",
+"columns": [
+"result"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "has-ipv4-function.md",
+"query": "print result=has_ipv4('05:04:54 127.0.0.256 GET /favicon.ico 404', '127.0.0.256')",
+"columns": [
+"result"
+],
+"rows": [
+[
+"false"
+]
+]
+},
+{
+"file": "has-ipv4-function.md",
+"query": "print result=has_ipv4('05:04:54127.0.0.1 GET /favicon.ico 404', '127.0.0.1')",
+"columns": [
+"result"
+],
+"rows": [
+[
+"false"
+]
+]
+},
+{
+"file": "hash-md5-function.md",
+"query": "print \nh1=hash_md5(\"World\"),\nh2=hash_md5(datetime(2020-01-01))",
+"columns": [
+"h1",
+"h2"
+],
+"rows": [
+[
+"f5a7924e621e84c9280a9a27e1bcb7f6",
+"786c530672d1f8db31fee25ea8a9390b"
+]
+]
+},
+{
+"file": "hash-sha1-function.md",
+"query": "print \n    h1=hash_sha1(\"World\"),\n    h2=hash_sha1(datetime(2020-01-01))",
+"columns": [
+"h1",
+"h2"
+],
+"rows": [
+[
+"70c07ec18ef89c5309bbb0937f3a6342411e1fdd",
+"e903e533f4d636b4fc0dcf3cf81e7b7f330de776"
+]
+]
+},
+{
+"file": "hash-sha256-function.md",
+"query": "print \n    h1=hash_sha256(\"World\"),\n    h2=hash_sha256(datetime(2020-01-01))",
+"columns": [
+"h1",
+"h2"
+],
+"rows": [
+[
+"78ae647dc5544d227130a0682a51e30bc7777fbb6d8a8f17007463a3ecd1d524",
+"ba666752dc1a20eb750b0eb64e780cc4c968bc9fb8813461c1d7e750f302d71d"
+]
+]
+},
+{
+"file": "hll-merge-function.md",
+"query": "range x from 1 to 10 step 1 \n| extend y = x + 10\n| summarize hll_x = hll(x), hll_y = hll(y)\n| project merged = hll_merge(hll_x, hll_y)\n| project dcount_hll(merged)",
+"columns": [
+"dcount_hll_merged"
+],
+"rows": [
+[
+"20"
+]
+]
+},
+{
+"file": "indexof-function.md",
+"query": "print\n idx1 = indexof(\"abcdefg\",\"cde\")    // lookup found in input string\n , idx2 = indexof(\"abcdefg\",\"cde\",1,4) // lookup found in researched range \n , idx3 = indexof(\"abcdefg\",\"cde\",1,2) // search starts from index 1, but stops after 2 chars, so full lookup can't be found\n , idx4 = indexof(\"abcdefg\",\"cde\",3,4) // search starts after occurrence of lookup\n , idx5 = indexof(\"abcdefg\",\"cde\",-5)  // negative start index\n , idx6 = indexof(1234567,5,1,4)       // two first parameters were forcibly casted to strings \"12345\" and \"5\"\n , idx7 = indexof(\"abcdefg\",\"cde\",2,-1)  // lookup found in input string\n , idx8 = indexof(\"abcdefgabcdefg\", \"cde\", 1, 10, 2)   // lookup found in input range\n , idx9 = indexof(\"abcdefgabcdefg\", \"cde\", 1, -1, 3)   // the third occurrence of lookup is not in researched range",
+"columns": [
+"idx1",
+"idx2",
+"idx3",
+"idx4",
+"idx5",
+"idx6",
+"idx7",
+"idx8",
+"idx9"
+],
+"rows": [
+[
+"2",
+"2",
+"-1",
+"-1",
+"2",
+"4",
+"2",
+"9",
+"-1"
+]
+]
+},
+{
+"file": "indexof-regex-function.md",
+"query": "print\n    idx1 = indexof_regex(\"abcabc\", @\"a.c\"), // lookup found in input string\n    idx2 = indexof_regex(\"abcabcdefg\", @\"a.c\", 0, 9, 2),  // lookup found in input string\n    idx3 = indexof_regex(\"abcabc\", @\"a.c\", 1, -1, 2),  // there's no second occurrence in the search range\n    idx4 = indexof_regex(\"ababaa\", @\"a.a\", 0, -1, 2), // Matches don't overlap so full lookup can't be found \n    idx5 = indexof_regex(\"abcabc\", @\"a|ab\", -1)  // invalid start argument",
+"columns": [
+"idx1",
+"idx2",
+"idx3",
+"idx4",
+"idx5"
+],
+"rows": [
+[
+"0",
+"3",
+"-1",
+"-1",
+""
+]
+]
+},
+{
+"file": "invoke-operator.md",
+"query": "// clipped_average(): calculates percentiles limits, and then makes another \n//                    pass over the data to calculate average with values inside the percentiles\nlet clipped_average = (T:(x: long), lowPercentile:double, upPercentile:double)\n{\n   let high = toscalar(T | summarize percentiles(x, upPercentile));\n   let low = toscalar(T | summarize percentiles(x, lowPercentile));\n   T \n   | where x > low and x < high\n   | summarize avg(x) \n};\nrange x from 1 to 100 step 1\n| invoke clipped_average(5, 99)",
+"columns": [
+"avg_x"
+],
+"rows": [
+[
+"52"
+]
+]
+},
+{
+"file": "ipv4-compare-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string)\n[\n '192.168.1.0',    '192.168.1.0',       // Equal IPs\n '192.168.1.1/24', '192.168.1.255',     // 24 bit IP-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255/24',  // 24 bit IP-prefix is used for comparison\n '192.168.1.1/30', '192.168.1.255/24',  // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv4_compare(ip1_string, ip2_string)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"result"
+],
+"rows": [
+[
+"192.168.1.0",
+"192.168.1.0",
+"0"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"0"
+],
+[
+"192.168.1.1",
+"192.168.1.255/24",
+"0"
+],
+[
+"192.168.1.1/30",
+"192.168.1.255/24",
+"0"
+]
+]
+},
+{
+"file": "ipv4-compare-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string, prefix:long)\n[\n '192.168.1.1',    '192.168.1.0',   31, // 31 bit IP-prefix is used for comparison\n '192.168.1.1/24', '192.168.1.255', 31, // 24 bit IP-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255', 24, // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv4_compare(ip1_string, ip2_string, prefix)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"prefix",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.0",
+"31",
+"0"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"31",
+"0"
+],
+[
+"192.168.1.1",
+"192.168.1.255",
+"24",
+"0"
+]
+]
+},
+{
+"file": "ipv4-is-in-any-range-function.md",
+"query": "print Result=ipv4_is_in_any_range('192.168.1.6', '192.168.1.1/24', '10.0.0.1/8', '127.1.0.1/16')",
+"columns": [
+"Result"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "ipv4-is-in-any-range-function.md",
+"query": "print Result=ipv4_is_in_any_range(\"127.0.0.1\", dynamic([\"127.0.0.1\", \"192.168.1.1\"]))",
+"columns": [
+"Result"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "ipv4-is-in-any-range-function.md",
+"query": "let LocalNetworks=dynamic([\n    \"192.168.1.1/16\",\n    \"127.0.0.1/8\",\n    \"10.0.0.1/8\"\n]);\nlet IPs=datatable(IP:string) [\n    \"10.1.2.3\",\n    \"192.168.1.5\",\n    \"123.1.11.21\",\n    \"1.1.1.1\"\n];\nIPs\n| extend IsLocal=ipv4_is_in_any_range(IP, LocalNetworks)",
+"columns": [
+"IP",
+"IsLocal"
+],
+"rows": [
+[
+"10.1.2.3",
+"true"
+],
+[
+"192.168.1.5",
+"true"
+],
+[
+"123.1.11.21",
+"false"
+],
+[
+"1.1.1.1",
+"false"
+]
+]
+},
+{
+"file": "ipv4-is-in-range-function.md",
+"query": "datatable(ip_address:string, ip_range:string)\n[\n '192.168.1.1',    '192.168.1.1',       // Equal IPs\n '192.168.1.1',    '192.168.1.255/24',  // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv4_is_in_range(ip_address, ip_range)",
+"columns": [
+"ip_address",
+"ip_range",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.1",
+"true"
+],
+[
+"192.168.1.1",
+"192.168.1.255/24",
+"true"
+]
+]
+},
+{
+"file": "ipv4-is-match-function.md",
+"query": "print ipv4_is_match('192.168.1.1/24', '192.168.1.255')",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "ipv4-is-match-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string)\n[\n '192.168.1.0',    '192.168.1.0',       // Equal IPs\n '192.168.1.1/24', '192.168.1.255',     // 24 bit IP-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255/24',  // 24 bit IP-prefix is used for comparison\n '192.168.1.1/30', '192.168.1.255/24',  // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv4_is_match(ip1_string, ip2_string)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"result"
+],
+"rows": [
+[
+"192.168.1.0",
+"192.168.1.0",
+"true"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"true"
+],
+[
+"192.168.1.1",
+"192.168.1.255/24",
+"true"
+],
+[
+"192.168.1.1/30",
+"192.168.1.255/24",
+"true"
+]
+]
+},
+{
+"file": "ipv4-is-match-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string, prefix:long)\n[\n '192.168.1.1',    '192.168.1.0',   31, // 31 bit IP-prefix is used for comparison\n '192.168.1.1/24', '192.168.1.255', 31, // 24 bit IP-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255', 24, // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv4_is_match(ip1_string, ip2_string, prefix)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"prefix",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.0",
+"31",
+"true"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"31",
+"true"
+],
+[
+"192.168.1.1",
+"192.168.1.255",
+"24",
+"true"
+]
+]
+},
+{
+"file": "ipv4-is-private-function.md",
+"query": "datatable(ip_string:string)\n[\n '10.1.2.3',\n '192.168.1.1/24',\n '127.0.0.1',\n]\n| extend result = ipv4_is_private(ip_string)",
+"columns": [
+"ip_string",
+"result"
+],
+"rows": [
+[
+"10.1.2.3",
+"true"
+],
+[
+"192.168.1.1/24",
+"true"
+],
+[
+"127.0.0.1",
+"false"
+]
+]
+},
+{
+"file": "ipv4-lookup-plugin.md",
+"query": "// IP lookup table: IP_Data\n// Partial data from: https://raw.githubusercontent.com/datasets/geoip2-ipv4/master/data/geoip2-ipv4.csv\nlet IP_Data = datatable(network:string, continent_code:string ,continent_name:string, country_iso_code:string, country_name:string)\n[\n  \"111.68.128.0/17\",\"AS\",\"Asia\",\"JP\",\"Japan\",\n  \"5.8.0.0/19\",\"EU\",\"Europe\",\"RU\",\"Russia\",\n  \"223.255.254.0/24\",\"AS\",\"Asia\",\"SG\",\"Singapore\",\n  \"46.36.200.51/32\",\"OC\",\"Oceania\",\"CK\",\"Cook Islands\",\n  \"2.20.183.0/24\",\"EU\",\"Europe\",\"GB\",\"United Kingdom\",\n];\nlet IPs = datatable(ip:string)\n[\n  '2.20.183.12',   // United Kingdom\n  '5.8.1.2',       // Russia\n  '192.165.12.17', // Unknown\n];\nIPs\n| evaluate ipv4_lookup(IP_Data, ip, network)",
+"columns": [
+"ip",
+"network",
+"continent_code",
+"continent_name",
+"country_iso_code",
+"country_name"
+],
+"rows": [
+[
+"2.20.183.12",
+"2.20.183.0/24",
+"EU",
+"Europe",
+"GB",
+"United Kingdom"
+],
+[
+"5.8.1.2",
+"5.8.0.0/19",
+"EU",
+"Europe",
+"RU",
+"Russia"
+]
+]
+},
+{
+"file": "ipv4-lookup-plugin.md",
+"query": "// IP lookup table: IP_Data\n// Partial data from: \n// https://raw.githubusercontent.com/datasets/geoip2-ipv4/master/data/geoip2-ipv4.csv\nlet IP_Data = datatable(network:string,continent_code:string ,continent_name:string ,country_iso_code:string ,country_name:string )\n[\n    \"111.68.128.0/17\",\"AS\",\"Asia\",\"JP\",\"Japan\",\n    \"5.8.0.0/19\",\"EU\",\"Europe\",\"RU\",\"Russia\",\n    \"223.255.254.0/24\",\"AS\",\"Asia\",\"SG\",\"Singapore\",\n    \"46.36.200.51/32\",\"OC\",\"Oceania\",\"CK\",\"Cook Islands\",\n    \"2.20.183.0/24\",\"EU\",\"Europe\",\"GB\",\"United Kingdom\",\n];\nlet IPs = datatable(ip:string)\n[\n    '2.20.183.12',   // United Kingdom\n    '5.8.1.2',       // Russia\n    '192.165.12.17', // Unknown\n];\nIPs\n| evaluate ipv4_lookup(IP_Data, ip, network, return_unmatched = true)",
+"columns": [
+"ip",
+"network",
+"continent_code",
+"continent_name",
+"country_iso_code",
+"country_name"
+],
+"rows": [
+[
+"2.20.183.12",
+"2.20.183.0/24",
+"EU",
+"Europe",
+"GB",
+"United Kingdom"
+],
+[
+"5.8.1.2",
+"5.8.0.0/19",
+"EU",
+"Europe",
+"RU",
+"Russia"
+],
+[
+"192.165.12.17",
+"",
+"",
+"",
+"",
+""
+]
+]
+},
+{
+"file": "ipv4-netmask-suffix-function.md",
+"query": "datatable(ip_string:string)\n[\n '10.1.2.3',\n '192.168.1.1/24',\n '127.0.0.1/16',\n]\n| extend cidr_suffix = ipv4_netmask_suffix(ip_string)",
+"columns": [
+"ip_string",
+"cidr_suffix"
+],
+"rows": [
+[
+"10.1.2.3",
+"32"
+],
+[
+"192.168.1.1/24",
+"24"
+],
+[
+"127.0.0.1/16",
+"16"
+]
+]
+},
+{
+"file": "ipv4-range-to-cidr-list-function.md",
+"query": "print start_IP=\"1.1.128.0\", end_IP=\"1.1.140.255\"\n | project ipv4_range_list = ipv4_range_to_cidr_list(start_IP, end_IP)",
+"columns": [
+"ipv4_range_list"
+],
+"rows": [
+[
+"[\"1.1.128.0/21\", \"1.1.136.0/22\",\"1.1.140.0/24\"]"
+]
+]
+},
+{
+"file": "ipv6-compare-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string)\n[\n // IPv4 are compared as IPv6 addresses\n '192.168.1.1',    '192.168.1.1',       // Equal IPs\n '192.168.1.1/24', '192.168.1.255',     // 24 bit IP4-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255/24',  // 24 bit IP4-prefix is used for comparison\n '192.168.1.1/30', '192.168.1.255/24',  // 24 bit IP4-prefix is used for comparison\n  // IPv6 cases\n 'fe80::85d:e82c:9446:7994', 'fe80::85d:e82c:9446:7994',         // Equal IPs\n 'fe80::85d:e82c:9446:7994/120', 'fe80::85d:e82c:9446:7998',     // 120 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994', 'fe80::85d:e82c:9446:7998/120',     // 120 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994/120', 'fe80::85d:e82c:9446:7998/120', // 120 bit IP6-prefix is used for comparison\n // Mixed case of IPv4 and IPv6\n '192.168.1.1',      '::ffff:c0a8:0101', // Equal IPs\n '192.168.1.1/24',   '::ffff:c0a8:01ff', // 24 bit IP-prefix is used for comparison\n '::ffff:c0a8:0101', '192.168.1.255/24', // 24 bit IP-prefix is used for comparison\n '::192.168.1.1/30', '192.168.1.255/24', // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv6_compare(ip1_string, ip2_string)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.1",
+"0"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"0"
+],
+[
+"192.168.1.1",
+"192.168.1.255/24",
+"0"
+],
+[
+"192.168.1.1/30",
+"192.168.1.255/24",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"fe80::85d:e82c:9446:7994",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"fe80::85d:e82c:9446:7998",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"fe80::85d:e82c:9446:7998/120",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"fe80::85d:e82c:9446:7998/120",
+"0"
+],
+[
+"192.168.1.1",
+"::ffff:c0a8:0101",
+"0"
+],
+[
+"192.168.1.1/24",
+"::ffff:c0a8:01ff",
+"0"
+],
+[
+"::ffff:c0a8:0101",
+"192.168.1.255/24",
+"0"
+],
+[
+"::192.168.1.1/30",
+"192.168.1.255/24",
+"0"
+]
+]
+},
+{
+"file": "ipv6-compare-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string, prefix:long)\n[\n // IPv4 are compared as IPv6 addresses \n '192.168.1.1',    '192.168.1.0',   31, // 31 bit IP4-prefix is used for comparison\n '192.168.1.1/24', '192.168.1.255', 31, // 24 bit IP4-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255', 24, // 24 bit IP4-prefix is used for comparison\n   // IPv6 cases\n 'fe80::85d:e82c:9446:7994', 'fe80::85d:e82c:9446:7995',     127, // 127 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994/127', 'fe80::85d:e82c:9446:7998', 120, // 120 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994/120', 'fe80::85d:e82c:9446:7998', 127, // 120 bit IP6-prefix is used for comparison\n // Mixed case of IPv4 and IPv6\n '192.168.1.1/24',   '::ffff:c0a8:01ff', 127, // 127 bit IP6-prefix is used for comparison\n '::ffff:c0a8:0101', '192.168.1.255',    120, // 120 bit IP6-prefix is used for comparison\n '::192.168.1.1/30', '192.168.1.255/24', 127, // 120 bit IP6-prefix is used for comparison\n]\n| extend result = ipv6_compare(ip1_string, ip2_string, prefix)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"prefix",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.0",
+"31",
+"0"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"31",
+"0"
+],
+[
+"192.168.1.1",
+"192.168.1.255",
+"24",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"fe80::85d:e82c:9446:7995",
+"127",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994/127",
+"fe80::85d:e82c:9446:7998",
+"120",
+"0"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"fe80::85d:e82c:9446:7998",
+"127",
+"0"
+],
+[
+"192.168.1.1/24",
+"::ffff:c0a8:01ff",
+"127",
+"0"
+],
+[
+"::ffff:c0a8:0101",
+"192.168.1.255",
+"120",
+"0"
+],
+[
+"::192.168.1.1/30",
+"192.168.1.255/24",
+"127",
+"0"
+]
+]
+},
+{
+"file": "ipv6-is-in-any-range-function.md",
+"query": "let LocalNetworks=dynamic([\n    \"a5e:f127:8a9d:146d:e102:b5d3:c755:f6cd/112\",\n    \"0:0:0:0:0:ffff:c0a8:ac/60\"\n]);\nlet IPs=datatable(IP:string) [\n    \"a5e:f127:8a9d:146d:e102:b5d3:c755:abcd\",\n    \"a5e:f127:8a9d:146d:e102:b5d3:c755:abce\",\n    \"a5e:f127:8a9d:146d:e102:b5d3:c755:abcf\",\n    \"a5e:f127:8a9d:146d:e102:b5d3:c756:abd1\",\n];\nIPs\n| extend IsLocal=ipv6_is_in_any_range(IP, LocalNetworks)",
+"columns": [
+"IP",
+"IsLocal"
+],
+"rows": [
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abcd",
+"True"
+],
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abce",
+"True"
+],
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abcf",
+"True"
+],
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c756:abd1",
+"False"
+]
+]
+},
+{
+"file": "ipv6-is-in-range-function.md",
+"query": "datatable(ip_address:string, ip_range:string)\n[\n 'a5e:f127:8a9d:146d:e102:b5d3:c755:abcd',    'a5e:f127:8a9d:146d:e102:b5d3:c755:0000/112',\n 'a5e:f127:8a9d:146d:e102:b5d3:c755:abcd',    'a5e:f127:8a9d:146d:e102:b5d3:c755:abcd',\n 'a5e:f127:8a9d:146d:e102:b5d3:c755:abcd',    '0:0:0:0:0:ffff:c0a8:ac/60',\n]\n| extend result = ipv6_is_in_range(ip_address, ip_range)",
+"columns": [
+"ip_address",
+"ip_range",
+"result"
+],
+"rows": [
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abcd",
+"a5e:f127:8a9d:146d:e102:b5d3:c755:0000/112",
+"True"
+],
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abcd",
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abcd",
+"True"
+],
+[
+"a5e:f127:8a9d:146d:e102:b5d3:c755:abcd",
+"0:0:0:0:0:ffff:c0a8:ac/60",
+"False"
+]
+]
+},
+{
+"file": "ipv6-is-match-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string)\n[\n // IPv4 are compared as IPv6 addresses\n '192.168.1.1',    '192.168.1.1',       // Equal IPs\n '192.168.1.1/24', '192.168.1.255',     // 24 bit IP4-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255/24',  // 24 bit IP4-prefix is used for comparison\n '192.168.1.1/30', '192.168.1.255/24',  // 24 bit IP4-prefix is used for comparison\n  // IPv6 cases\n 'fe80::85d:e82c:9446:7994', 'fe80::85d:e82c:9446:7994',         // Equal IPs\n 'fe80::85d:e82c:9446:7994/120', 'fe80::85d:e82c:9446:7998',     // 120 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994', 'fe80::85d:e82c:9446:7998/120',     // 120 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994/120', 'fe80::85d:e82c:9446:7998/120', // 120 bit IP6-prefix is used for comparison\n // Mixed case of IPv4 and IPv6\n '192.168.1.1',      '::ffff:c0a8:0101', // Equal IPs\n '192.168.1.1/24',   '::ffff:c0a8:01ff', // 24 bit IP-prefix is used for comparison\n '::ffff:c0a8:0101', '192.168.1.255/24', // 24 bit IP-prefix is used for comparison\n '::192.168.1.1/30', '192.168.1.255/24', // 24 bit IP-prefix is used for comparison\n]\n| extend result = ipv6_is_match(ip1_string, ip2_string)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.1",
+"1"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"1"
+],
+[
+"192.168.1.1",
+"192.168.1.255/24",
+"1"
+],
+[
+"192.168.1.1/30",
+"192.168.1.255/24",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"fe80::85d:e82c:9446:7994",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"fe80::85d:e82c:9446:7998",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"fe80::85d:e82c:9446:7998/120",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"fe80::85d:e82c:9446:7998/120",
+"1"
+],
+[
+"192.168.1.1",
+"::ffff:c0a8:0101",
+"1"
+],
+[
+"192.168.1.1/24",
+"::ffff:c0a8:01ff",
+"1"
+],
+[
+"::ffff:c0a8:0101",
+"192.168.1.255/24",
+"1"
+],
+[
+"::192.168.1.1/30",
+"192.168.1.255/24",
+"1"
+]
+]
+},
+{
+"file": "ipv6-is-match-function.md",
+"query": "datatable(ip1_string:string, ip2_string:string, prefix:long)\n[\n // IPv4 are compared as IPv6 addresses \n '192.168.1.1',    '192.168.1.0',   31, // 31 bit IP4-prefix is used for comparison\n '192.168.1.1/24', '192.168.1.255', 31, // 24 bit IP4-prefix is used for comparison\n '192.168.1.1',    '192.168.1.255', 24, // 24 bit IP4-prefix is used for comparison\n   // IPv6 cases\n 'fe80::85d:e82c:9446:7994', 'fe80::85d:e82c:9446:7995',     127, // 127 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994/127', 'fe80::85d:e82c:9446:7998', 120, // 120 bit IP6-prefix is used for comparison\n 'fe80::85d:e82c:9446:7994/120', 'fe80::85d:e82c:9446:7998', 127, // 120 bit IP6-prefix is used for comparison\n // Mixed case of IPv4 and IPv6\n '192.168.1.1/24',   '::ffff:c0a8:01ff', 127, // 127 bit IP6-prefix is used for comparison\n '::ffff:c0a8:0101', '192.168.1.255',    120, // 120 bit IP6-prefix is used for comparison\n '::192.168.1.1/30', '192.168.1.255/24', 127, // 120 bit IP6-prefix is used for comparison\n]\n| extend result = ipv6_is_match(ip1_string, ip2_string, prefix)",
+"columns": [
+"ip1_string",
+"ip2_string",
+"prefix",
+"result"
+],
+"rows": [
+[
+"192.168.1.1",
+"192.168.1.0",
+"31",
+"1"
+],
+[
+"192.168.1.1/24",
+"192.168.1.255",
+"31",
+"1"
+],
+[
+"192.168.1.1",
+"192.168.1.255",
+"24",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"fe80::85d:e82c:9446:7995",
+"127",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994/127",
+"fe80::85d:e82c:9446:7998",
+"120",
+"1"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"fe80::85d:e82c:9446:7998",
+"127",
+"1"
+],
+[
+"192.168.1.1/24",
+"::ffff:c0a8:01ff",
+"127",
+"1"
+],
+[
+"::ffff:c0a8:0101",
+"192.168.1.255",
+"120",
+"1"
+],
+[
+"::192.168.1.1/30",
+"192.168.1.255/24",
+"127",
+"1"
+]
+]
+},
+{
+"file": "isascii.md",
+"query": "print result=isascii(\"some string\")",
+"columns": [
+"result"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "jaccard-index-function.md",
+"query": "print set1=dynamic([1,2,3]), set2=dynamic([1,2,3,4])\n| extend jaccard=jaccard_index(set1, set2)",
+"columns": [
+"set1",
+"set2",
+"jaccard"
+],
+"rows": [
+[
+"[1,2,3]",
+"[1,2,3,4]",
+"0.75"
+]
+]
+},
+{
+"file": "join-fullouter.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join kind=fullouter Y on Key",
+"columns": [
+"Key",
+"Value1",
+"Key1",
+"Value2"
+],
+"rows": [
+[
+"b",
+"3",
+"b",
+"10"
+],
+[
+"b",
+"2",
+"b",
+"10"
+],
+[
+"c",
+"4",
+"c",
+"20"
+],
+[
+"c",
+"4",
+"c",
+"30"
+],
+[
+"",
+"",
+"d",
+"40"
+],
+[
+"a",
+"1",
+"",
+""
+]
+]
+},
+{
+"file": "join-inner.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'k',5,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40,\n    'k',50\n];\nX | join kind=inner Y on Key",
+"columns": [
+"Key",
+"Value1",
+"Key1",
+"Value2"
+],
+"rows": [
+[
+"b",
+"3",
+"b",
+"10"
+],
+[
+"b",
+"2",
+"b",
+"10"
+],
+[
+"c",
+"4",
+"c",
+"20"
+],
+[
+"c",
+"4",
+"c",
+"30"
+],
+[
+"k",
+"5",
+"k",
+"50"
+]
+]
+},
+{
+"file": "join-innerunique.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join Y on Key",
+"columns": [
+"Key",
+"Value1",
+"Key1",
+"Value2"
+],
+"rows": [
+[
+"b",
+"2",
+"b",
+"10"
+],
+[
+"c",
+"4",
+"c",
+"20"
+],
+[
+"c",
+"4",
+"c",
+"30"
+]
+]
+},
+{
+"file": "join-innerunique.md",
+"query": "let t1 = datatable(key: long, value: string)  \n    [\n    1, \"val1.1\",  \n    1, \"val1.2\"  \n];\nlet t2 = datatable(key: long, value: string)  \n    [  \n    1, \"val1.3\",\n    1, \"val1.4\"  \n];\nt1\n| join kind = innerunique\n    t2\n    on key",
+"columns": [
+"key",
+"value",
+"key1",
+"value1"
+],
+"rows": [
+[
+"1",
+"val1.1",
+"1",
+"val1.3"
+],
+[
+"1",
+"val1.1",
+"1",
+"val1.4"
+]
+]
+},
+{
+"file": "join-leftanti.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join kind=leftanti Y on Key",
+"columns": [
+"Key",
+"Value1"
+],
+"rows": [
+[
+"a",
+"1"
+]
+]
+},
+{
+"file": "join-leftouter.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join kind=leftouter Y on Key",
+"columns": [
+"Key",
+"Value1",
+"Key1",
+"Value2"
+],
+"rows": [
+[
+"a",
+"1",
+"",
+""
+],
+[
+"b",
+"2",
+"b",
+"10"
+],
+[
+"b",
+"3",
+"b",
+"10"
+],
+[
+"c",
+"4",
+"c",
+"20"
+],
+[
+"c",
+"4",
+"c",
+"30"
+]
+]
+},
+{
+"file": "join-leftsemi.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join kind=leftsemi Y on Key",
+"columns": [
+"Key",
+"Value1"
+],
+"rows": [
+[
+"b",
+"2"
+],
+[
+"b",
+"3"
+],
+[
+"c",
+"4"
+]
+]
+},
+{
+"file": "join-rightouter.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join kind=rightouter Y on Key",
+"columns": [
+"Key",
+"Value1",
+"Key1",
+"Value2"
+],
+"rows": [
+[
+"b",
+"2",
+"b",
+"10"
+],
+[
+"b",
+"3",
+"b",
+"10"
+],
+[
+"c",
+"4",
+"c",
+"20"
+],
+[
+"c",
+"4",
+"c",
+"30"
+],
+[
+"",
+"",
+"d",
+"40"
+]
+]
+},
+{
+"file": "join-rightsemi.md",
+"query": "let X = datatable(Key:string, Value1:long)\n[\n    'a',1,\n    'b',2,\n    'b',3,\n    'c',4\n];\nlet Y = datatable(Key:string, Value2:long)\n[\n    'b',10,\n    'c',20,\n    'c',30,\n    'd',40\n];\nX | join kind=rightsemi Y on Key",
+"columns": [
+"Key",
+"Value2"
+],
+"rows": [
+[
+"b",
+"10"
+],
+[
+"c",
+"20"
+],
+[
+"c",
+"30"
+]
+]
+},
+{
+"file": "join-time-window.md",
+"query": "let T = datatable(SessionId:string, EventType:string, Timestamp:datetime)\n[\n    '0', 'A', datetime(2017-10-01 00:00:00),\n    '0', 'B', datetime(2017-10-01 00:01:00),\n    '1', 'B', datetime(2017-10-01 00:02:00),\n    '1', 'A', datetime(2017-10-01 00:03:00),\n    '3', 'A', datetime(2017-10-01 00:04:00),\n    '3', 'B', datetime(2017-10-01 00:10:00),\n];\nT\n| where EventType == 'A'\n| project SessionId, Start=Timestamp\n| join kind=inner\n    (\n    T \n    | where EventType == 'B'\n    | project SessionId, End=Timestamp\n    ) on SessionId\n| where (End - Start) between (0min .. 1min)\n| project SessionId, Start, End",
+"columns": [
+"SessionId",
+"Start",
+"End"
+],
+"rows": [
+[
+"0",
+"2017-10-01 00:00:00.0000000",
+"2017-10-01 00:01:00.0000000"
+]
+]
+},
+{
+"file": "join-time-window.md",
+"query": "let T = datatable(SessionId:string, EventType:string, Timestamp:datetime)\n[\n    '0', 'A', datetime(2017-10-01 00:00:00),\n    '0', 'B', datetime(2017-10-01 00:01:00),\n    '1', 'B', datetime(2017-10-01 00:02:00),\n    '1', 'A', datetime(2017-10-01 00:03:00),\n    '3', 'A', datetime(2017-10-01 00:04:00),\n    '3', 'B', datetime(2017-10-01 00:10:00),\n];\nlet lookupWindow = 1min;\nlet lookupBin = lookupWindow / 2.0;\nT \n| where EventType == 'A'\n| project SessionId, Start=Timestamp, TimeKey = bin(Timestamp, lookupBin)\n| join kind=inner\n    (\n    T \n    | where EventType == 'B'\n    | project SessionId, End=Timestamp,\n              TimeKey = range(bin(Timestamp-lookupWindow, lookupBin),\n                              bin(Timestamp, lookupBin),\n                              lookupBin)\n    | mv-expand TimeKey to typeof(datetime)\n    ) on SessionId, TimeKey \n| where (End - Start) between (0min .. lookupWindow)\n| project SessionId, Start, End",
+"columns": [
+"SessionId",
+"Start",
+"End"
+],
+"rows": [
+[
+"0",
+"2017-10-01 00:00:00.0000000",
+"2017-10-01 00:01:00.0000000"
+]
+]
+},
+{
+"file": "let-statement.md",
+"query": "let threshold = 50;\nlet region = \"West\";\ndatatable(Name:string, Score:int, Region:string)\n[\n    \"Alice\", 45, \"West\",\n    \"Bob\", 60, \"East\",\n    \"Charlie\", 55, \"West\",\n    \"Dana\", 70, \"North\"\n]\n| where Score > threshold and Region == region",
+"columns": [
+"Name",
+"Score",
+"Region"
+],
+"rows": [
+[
+"Charlie",
+"55",
+"West"
+]
+]
+},
+{
+"file": "let-statement.md",
+"query": "let ['some number'] = 20;\nrange y from 0 to ['some number'] step 5",
+"columns": [
+"y"
+],
+"rows": [
+[
+"0"
+],
+[
+"5"
+],
+[
+"10"
+],
+[
+"15"
+],
+[
+"20"
+]
+]
+},
+{
+"file": "let-statement.md",
+"query": "let MultiplyByN = (val:long, n:long) { val * n };\nrange x from 1 to 5 step 1 \n| extend result = MultiplyByN(x, 5)",
+"columns": [
+"x",
+"result"
+],
+"rows": [
+[
+"1",
+"5"
+],
+[
+"2",
+"10"
+],
+[
+"3",
+"15"
+],
+[
+"4",
+"20"
+],
+[
+"5",
+"25"
+]
+]
+},
+{
+"file": "let-statement.md",
+"query": "let TrimOnes = (s:string) { trim(\"1\", s) };\nrange x from 10 to 15 step 1 \n| extend result = TrimOnes(tostring(x))",
+"columns": [
+"x",
+"result"
+],
+"rows": [
+[
+"10",
+"0"
+],
+[
+"11",
+""
+],
+[
+"12",
+"2"
+],
+[
+"13",
+"3"
+],
+[
+"14",
+"4"
+],
+[
+"15",
+"5"
+]
+]
+},
+{
+"file": "log-function.md",
+"query": "print result=log(5)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"1.6094379124341003"
+]
+]
+},
+{
+"file": "log10-function.md",
+"query": "print result=log10(5)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"0.69897000433601886"
+]
+]
+},
+{
+"file": "log2-function.md",
+"query": "print result=log2(5)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"2.3219280948873622"
+]
+]
+},
+{
+"file": "loggamma-function.md",
+"query": "print result=loggamma(5)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"3.1780538303479458"
+]
+]
+},
+{
+"file": "logical-operators.md",
+"query": "print print=iff(bool(null) and true, true, false)",
+"columns": [
+"print"
+],
+"rows": [
+[
+"false"
+]
+]
+},
+{
+"file": "lookup-operator.md",
+"query": "let FactTable=datatable(Row:string,Personal:string,Family:string) [\n  \"1\", \"Rowan\",   \"Murphy\",\n  \"2\", \"Ellis\",   \"Turner\",\n  \"3\", \"Ellis\",   \"Turner\",\n  \"4\", \"Maya\",  \"Robinson\",\n  \"5\", \"Quinn\",    \"Campbell\"\n];\nlet DimTable=datatable(Personal:string,Family:string,Alias:string) [\n  \"Rowan\",  \"Murphy\",   \"rowanm\",\n  \"Ellis\",  \"Turner\", \"ellist\",\n  \"Maya\", \"Robinson\", \"mayar\",\n  \"Quinn\",   \"Campbell\",    \"quinnc\"\n];\nFactTable\n| lookup kind=leftouter DimTable on Personal, Family",
+"columns": [
+"Row",
+"Personal",
+"Family",
+"Alias"
+],
+"rows": [
+[
+"1",
+"Rowan",
+"Murphy",
+"rowanm"
+],
+[
+"2",
+"Ellis",
+"Turner",
+"ellist"
+],
+[
+"3",
+"Ellis",
+"Turner",
+"ellist"
+],
+[
+"4",
+"Maya",
+"Robinson",
+"mayar"
+],
+[
+"5",
+"Quinn",
+"Campbell",
+"quinnc"
+]
+]
+},
+{
+"file": "make-bag-aggregation-function.md",
+"query": "let T = datatable(prop:string, value:string)\n[\n    \"prop01\", \"val_a\",\n    \"prop02\", \"val_b\",\n    \"prop03\", \"val_c\",\n];\nT\n| extend p = bag_pack(prop, value)\n| summarize dict=make_bag(p)",
+"columns": [
+"dict"
+],
+"rows": [
+[
+"{ \"prop01\": \"val_a\", \"prop02\": \"val_b\", \"prop03\": \"val_c\" }"
+]
+]
+},
+{
+"file": "make-bag-aggregation-function.md",
+"query": "let T = datatable(prop:string, value:string)\n[\n    \"prop01\", \"val_a\",\n    \"prop02\", \"val_b\",\n    \"prop03\", \"val_c\",\n];\nT\n| extend p = bag_pack(prop, value)\n| summarize bag=make_bag(p)\n| evaluate bag_unpack(bag)",
+"columns": [
+"prop01",
+"prop02",
+"prop03"
+],
+"rows": [
+[
+"val_a",
+"val_b",
+"val_c"
+]
+]
+},
+{
+"file": "make-bag-if-aggregation-function.md",
+"query": "let T = datatable(prop:string, value:string, predicate:bool)\n[\n    \"prop01\", \"val_a\", true,\n    \"prop02\", \"val_b\", false,\n    \"prop03\", \"val_c\", true\n];\nT\n| extend p = bag_pack(prop, value)\n| summarize dict=make_bag_if(p, predicate)",
+"columns": [
+"dict"
+],
+"rows": [
+[
+"{ \"prop01\": \"val_a\", \"prop03\": \"val_c\" }"
+]
+]
+},
+{
+"file": "make-bag-if-aggregation-function.md",
+"query": "let T = datatable(prop:string, value:string, predicate:bool)\n[\n    \"prop01\", \"val_a\", true,\n    \"prop02\", \"val_b\", false,\n    \"prop03\", \"val_c\", true\n];\nT\n| extend p = bag_pack(prop, value)\n| summarize bag=make_bag_if(p, predicate)\n| evaluate bag_unpack(bag)",
+"columns": [
+"prop01",
+"prop03"
+],
+"rows": [
+[
+"val_a",
+"val_c"
+]
+]
+},
+{
+"file": "make-datetime-function.md",
+"query": "print year_month_day = make_datetime(2017,10,01)",
+"columns": [
+"year_month_day"
+],
+"rows": [
+[
+"2017-10-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "make-datetime-function.md",
+"query": "print year_month_day_hour_minute = make_datetime(2017,10,01,12,10)",
+"columns": [
+"year_month_day_hour_minute"
+],
+"rows": [
+[
+"2017-10-01 12:10:00.0000000"
+]
+]
+},
+{
+"file": "make-datetime-function.md",
+"query": "print year_month_day_hour_minute_second = make_datetime(2017,10,01,12,11,0.1234567)",
+"columns": [
+"year_month_day_hour_minute_second"
+],
+"rows": [
+[
+"2017-10-01 12:11:00.1234567"
+]
+]
+},
+{
+"file": "make-list-aggregation-function.md",
+"query": "let shapes = datatable (name: string, sideCount: int)\n[\n    \"triangle\", 3,\n    \"square\", 4,\n    \"rectangle\", 4,\n    \"pentagon\", 5,\n    \"hexagon\", 6,\n    \"heptagon\", 7,\n    \"octagon\", 8,\n    \"nonagon\", 9,\n    \"decagon\", 10\n];\nshapes\n| summarize mylist = make_list(name)",
+"columns": [
+"mylist"
+],
+"rows": [
+[
+"[\"triangle\",\"square\",\"rectangle\",\"pentagon\",\"hexagon\",\"heptagon\",\"octagon\",\"nonagon\",\"decagon\"]"
+]
+]
+},
+{
+"file": "make-list-aggregation-function.md",
+"query": "let shapes = datatable (name: string, sideCount: int)\n[\n    \"triangle\", 3,\n    \"square\", 4,\n    \"rectangle\", 4,\n    \"pentagon\", 5,\n    \"hexagon\", 6,\n    \"heptagon\", 7,\n    \"octagon\", 8,\n    \"nonagon\", 9,\n    \"decagon\", 10\n];\nshapes\n| summarize mylist = make_list(name) by isEvenSideCount = sideCount % 2 == 0",
+"columns": [
+"isEvenSideCount",
+"mylist"
+],
+"rows": [
+[
+"false",
+"[\"triangle\",\"pentagon\",\"heptagon\",\"nonagon\"]"
+],
+[
+"true",
+"[\"square\",\"rectangle\",\"hexagon\",\"octagon\",\"decagon\"]"
+]
+]
+},
+{
+"file": "make-list-aggregation-function.md",
+"query": "let shapes = datatable (name: string, sideCount: int)\n[\n    \"triangle\", 3,\n    \"square\", 4,\n    \"rectangle\", 4,\n    \"pentagon\", 5,\n    \"hexagon\", 6,\n    \"heptagon\", 7,\n    \"octagon\", 8,\n    \"nonagon\", 9,\n    \"decagon\", 10\n];\nshapes\n| extend d = bag_pack(\"name\", name, \"sideCount\", sideCount)\n| summarize mylist = make_list(d) by isEvenSideCount = sideCount % 2 == 0",
+"columns": [
+"isEvenSideCount",
+"mylist"
+],
+"rows": [
+[
+"false",
+"[{\"name\":\"triangle\",\"sideCount\":3},{\"name\":\"pentagon\",\"sideCount\":5},{\"name\":\"heptagon\",\"sideCount\":7},{\"name\":\"nonagon\",\"sideCount\":9}]"
+],
+[
+"true",
+"[{\"name\":\"square\",\"sideCount\":4},{\"name\":\"rectangle\",\"sideCount\":4},{\"name\":\"hexagon\",\"sideCount\":6},{\"name\":\"octagon\",\"sideCount\":8},{\"name\":\"decagon\",\"sideCount\":10}]"
+]
+]
+},
+{
+"file": "make-list-if-aggregation-function.md",
+"query": "let T = datatable(name:string, day_of_birth:long)\n[\n   \"John\", 9,\n   \"Paul\", 18,\n   \"George\", 25,\n   \"Ringo\", 7\n];\nT\n| summarize make_list_if(name, strlen(name) > 4)",
+"columns": [
+"list_name"
+],
+"rows": [
+[
+"[\"George\", \"Ringo\"]"
+]
+]
+},
+{
+"file": "make-list-with-nulls-aggregation-function.md",
+"query": "let shapes = datatable (name:string , sideCount: int)\n[\n    \"triangle\", int(null),\n    \"square\", 4,\n    \"rectangle\", 4,\n    \"pentagon\", 5,\n    \"hexagon\", 6,\n    \"heptagon\", 7,\n    \"octagon\", 8,\n    \"nonagon\", 9,\n    \"decagon\", 10\n];\nshapes\n| summarize mylist = make_list_with_nulls(sideCount)",
+"columns": [
+"mylist"
+],
+"rows": [
+[
+"[null,4,4,5,6,7,8,9,10]"
+]
+]
+},
+{
+"file": "make-series-operator.md",
+"query": "let data=datatable(timestamp:datetime, metric: real)\n[\n  datetime(2016-12-31T06:00), 50,\n  datetime(2017-01-01), 4,\n  datetime(2017-01-02), 3,\n  datetime(2017-01-03), 4,\n  datetime(2017-01-03T03:00), 6,\n  datetime(2017-01-05), 8,\n  datetime(2017-01-05T13:40), 13,\n  datetime(2017-01-06), 4,\n  datetime(2017-01-07), 3,\n  datetime(2017-01-08), 8,\n  datetime(2017-01-08T21:00), 8,\n  datetime(2017-01-09), 2,\n  datetime(2017-01-09T12:00), 11,\n  datetime(2017-01-10T05:00), 5,\n];\nlet interval = 1d;\nlet stime = datetime(2017-01-01);\nlet etime = datetime(2017-01-10);\ndata\n| take 0\n| make-series avg(metric) default=1.0 on timestamp from stime to etime step interval \n| count",
+"columns": [
+"Count"
+],
+"rows": [
+[
+"0"
+]
+]
+},
+{
+"file": "make-series-operator.md",
+"query": "let startDate = datetime(2025-01-06);\nlet endDate = datetime(2025-02-09);\nlet data = datatable(Time: datetime, Value: int, other:int)\n[\n    datetime(2025-01-07), 10, 11,\n    datetime(2025-01-16), 20, 21,\n    datetime(2025-02-01), 30, 5\n];\ndata\n| make-series Value=sum(Value), other=-1 default=-2 on Time from startDate to endDate step 7d\n| mv-expand Value, Time, other\n| extend Time=todatetime(Time), Value=toint(Value), other=toint(other)\n| project-reorder Time, Value, other",
+"columns": [
+"Time",
+"Value",
+"other"
+],
+"rows": [
+[
+"2025-01-06T00:00:00Z",
+"10",
+"-1"
+],
+[
+"2025-01-13T00:00:00Z",
+"20",
+"-1"
+],
+[
+"2025-01-20T00:00:00Z",
+"0",
+"-2"
+],
+[
+"2025-01-27T00:00:00Z",
+"30",
+"-1"
+],
+[
+"2025-02-03T00:00:00Z",
+"0",
+"-2"
+]
+]
+},
+{
+"file": "make-set-if-aggregation-function.md",
+"query": "let T = datatable(name:string, day_of_birth:long)\n[\n   \"John\", 9,\n   \"Paul\", 18,\n   \"George\", 25,\n   \"Ringo\", 7\n];\nT\n| summarize make_set_if(name, strlen(name) > 4)",
+"columns": [
+"set_name"
+],
+"rows": [
+[
+"[\"George\", \"Ringo\"]"
+]
+]
+},
+{
+"file": "make-timespan-function.md",
+"query": "print ['timespan'] = make_timespan(1,12,30,55.123)",
+"columns": [
+"timespan"
+],
+"rows": [
+[
+"1.12:30:55.1230000"
+]
+]
+},
+{
+"file": "max-of-function.md",
+"query": "print result = max_of(10, 1, -3, 17)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"17"
+]
+]
+},
+{
+"file": "max-of-function.md",
+"query": "datatable (A: datetime, B: datetime)\n[\n    datetime(2024-12-15 07:15:22), datetime(2024-12-15 07:15:24),\n    datetime(2024-12-15 08:00:00), datetime(2024-12-15 09:30:00),\n    datetime(2024-12-15 10:45:00), datetime(2024-12-14 10:45:00)\n]\n| project maxDate = max_of(A, B)",
+"columns": [
+"maxDate"
+],
+"rows": [
+[
+"2024-12-15 07:15:24"
+],
+[
+"2024-12-15 09:30:00"
+],
+[
+"2024-12-15 10:45:00"
+]
+]
+},
+{
+"file": "merge-tdigest-function.md",
+"query": "range x from 1 to 10 step 1 \n| extend y = x + 10\n| summarize tdigestX = tdigest(x), tdigestY = tdigest(y)\n| project merged = merge_tdigest(tdigestX, tdigestY)\n| project percentile_tdigest(merged, 100, typeof(long))",
+"columns": [
+"percentile_tdigest_merged"
+],
+"rows": [
+[
+"20"
+]
+]
+},
+{
+"file": "min-of-function.md",
+"query": "print result=min_of(10, 1, -3, 17)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"-3"
+]
+]
+},
+{
+"file": "monthofyear-function.md",
+"query": "print result=monthofyear(datetime(\"2015-12-14\"))",
+"columns": [
+"result"
+],
+"rows": [
+[
+"12"
+]
+]
+},
+{
+"file": "mv-apply-operator.md",
+"query": "let data = datatable (index: int, Arr: dynamic)\n[\n    0, dynamic([7]),\n    1, dynamic([6, 11, 7])\n];\ndata\n| mv-apply Arr2=Arr to typeof(long) on \n    (\n       take 100\n    )",
+"columns": [
+"index",
+"Arr",
+"Arr2"
+],
+"rows": [
+[
+"0",
+"[7]",
+"7"
+],
+[
+"1",
+"[6, 11, 7]",
+"6"
+],
+[
+"1",
+"[6, 11, 7]",
+"11"
+],
+[
+"1",
+"[6, 11, 7]",
+"7"
+]
+]
+},
+{
+"file": "mv-apply-operator.md",
+"query": "let data = datatable (index: int, Arr: dynamic)\n[\n    0, dynamic([1, 5, 3]),\n    1, dynamic([10, 2, 5, 7])\n];\ndata\n| mv-apply topElem=Arr to typeof(long) on \n    (\n    top 1 by topElem\n    )",
+"columns": [
+"index",
+"Arr",
+"topElem"
+],
+"rows": [
+[
+"0",
+"[1, 5, 3]",
+"5"
+],
+[
+"1",
+"[10, 2, 5, 7]",
+"10"
+]
+]
+},
+{
+"file": "mv-apply-operator.md",
+"query": "let data = datatable (index: int, Arr: dynamic)\n[\n    0, dynamic([5, 1, 3]),\n    1, dynamic([4, 10, 8, 7])\n];\ndata\n| mv-apply Arr2=Arr to typeof(long) on \n    (\n    top 2 by Arr2\n    | summarize Top2=make_list(Arr2)\n    )",
+"columns": [
+"index",
+"Arr",
+"Top2"
+],
+"rows": [
+[
+"0",
+"[5, 1, 3]",
+"[5, 3]"
+],
+[
+"1",
+"[4, 10, 8, 7]",
+"[10, 8]"
+]
+]
+},
+{
+"file": "mv-apply-operator.md",
+"query": "let data = datatable (row: int, Arr: dynamic)\n[\n    0, dynamic([5, 1, 3]),\n    1, dynamic([4, 10, 8, 7])\n];\ndata\n| mv-apply with_itemindex=index value=Arr to typeof(long) on \n  (\n    // here you have 'index' column\n    where index >= 2\n  )",
+"columns": [
+"row",
+"Arr",
+"value",
+"index"
+],
+"rows": [
+[
+"0",
+"[5, 1, 3]",
+"3",
+"2"
+],
+[
+"1",
+"[4, 10, 8, 7]",
+"8",
+"2"
+],
+[
+"1",
+"[4, 10, 8, 7]",
+"7",
+"3"
+]
+]
+},
+{
+"file": "mv-apply-operator.md",
+"query": "datatable (Val: int, Arr1: dynamic, Arr2: dynamic)\n[\n    1, dynamic(['A1', 'A2']), dynamic(['B1', 'B2', 'B3']), \n    5, dynamic(['C1', 'C2']), dynamic(['D1'])\n] \n| mv-apply T1=Arr1, T2=Arr2 on (\n    extend Out = strcat(T1, \"_\", T2)\n    | summarize Out= make_list(Out)\n  )",
+"columns": [
+"Val",
+"Arr1",
+"Arr2",
+"Out"
+],
+"rows": [
+[
+"1",
+"[\"A1\",\"A2\"]",
+"[\"B1\",\"B2\",\"B3\"]",
+"[\"A1_B1\",\"A2_B2\",\"_B3\"]"
+],
+[
+"5",
+"[\"C1\",\"C2\"]",
+"[\"D1\"]",
+"[\"C1_D1\",\"C2_\"]"
+]
+]
+},
+{
+"file": "mv-apply-operator.md",
+"query": "datatable(Source: string, Target: string, Count: long)\n[\n    '555-1234', '555-1212', 46,\n    '555-2424', '', int(null)\n]\n| extend Pack = pack_all()\n| mv-apply removeProperties = Pack on \n    (\n    mv-expand kind = array Pack\n    | where Pack[1] !startswith \"555\"\n    | summarize propsToRemove = make_set(Pack[0])\n    )\n| extend values = bag_remove_keys(Pack, propsToRemove)\n| project-away propsToRemove",
+"columns": [
+"Source",
+"Target",
+"Count",
+"Pack",
+"values"
+],
+"rows": [
+[
+"555-1234",
+"555-1212",
+"46",
+"{\t\"Source\": \"555-1234\",\t\"Target\": \"555-1212\",\t\"Count\": 46}",
+"{ \"Source\": \"555-1234\",   \"Target\": \"555-1212\" }"
+],
+[
+"555-2424",
+"",
+"",
+"{\t\"Source\": \"555-2424\",\t\"Target\": \"\",\t\"Count\": null}",
+"{ \"Source\": \"555-2424\" }"
+]
+]
+},
+{
+"file": "mv-expand-operator.md",
+"query": "datatable (a: int, b: dynamic)\n[\n    1, dynamic([10, 20]),\n    2, dynamic(['a', 'b'])\n]\n| mv-expand b",
+"columns": [
+"a",
+"b"
+],
+"rows": [
+[
+"1",
+"10"
+],
+[
+"1",
+"20"
+],
+[
+"2",
+"a"
+],
+[
+"2",
+"b"
+]
+]
+},
+{
+"file": "mv-expand-operator.md",
+"query": "datatable (a: int, b: dynamic)\n[\n    1, dynamic({\"prop1\": \"a1\", \"prop2\": \"b1\"}),\n    2, dynamic({\"prop1\": \"a2\", \"prop2\": \"b2\"})\n]\n| mv-expand b",
+"columns": [
+"a",
+"b"
+],
+"rows": [
+[
+"1",
+"{\"prop1\": \"a1\"}"
+],
+[
+"1",
+"{\"prop2\": \"b1\"}"
+],
+[
+"2",
+"{\"prop1\": \"a2\"}"
+],
+[
+"2",
+"{\"prop2\": \"b2\"}"
+]
+]
+},
+{
+"file": "mv-expand-operator.md",
+"query": "datatable (a: int, b: dynamic)\n[\n    1, dynamic({\"prop1\": \"a1\", \"prop2\": \"b1\"}),\n    2, dynamic({\"prop1\": \"a2\", \"prop2\": \"b2\"})\n]\n| mv-expand kind=array b \n| extend key = b[0], val=b[1]",
+"columns": [
+"a",
+"b",
+"key",
+"val"
+],
+"rows": [
+[
+"1",
+"[\"prop1\",\"a1\"]",
+"prop1",
+"a1"
+],
+[
+"1",
+"[\"prop2\",\"b1\"]",
+"prop2",
+"b1"
+],
+[
+"2",
+"[\"prop1\",\"a2\"]",
+"prop1",
+"a2"
+],
+[
+"2",
+"[\"prop2\",\"b2\"]",
+"prop2",
+"b2"
+]
+]
+},
+{
+"file": "mv-expand-operator.md",
+"query": "datatable (a: int, b: dynamic, c: dynamic)[\n    1, dynamic({\"prop1\": \"a\", \"prop2\": \"b\"}), dynamic([5, 4, 3])\n]\n| mv-expand b, c",
+"columns": [
+"a",
+"b",
+"c"
+],
+"rows": [
+[
+"1",
+"{\"prop1\":\"a\"}",
+"5"
+],
+[
+"1",
+"{\"prop2\":\"b\"}",
+"4"
+],
+[
+"1",
+"",
+"3"
+]
+]
+},
+{
+"file": "mv-expand-operator.md",
+"query": "datatable (a: int, b: dynamic, c: dynamic)\n[\n    1, dynamic({\"prop1\": \"a\", \"prop2\": \"b\"}), dynamic([5, 6])\n]\n| mv-expand b\n| mv-expand c",
+"columns": [
+"a",
+"b",
+"c"
+],
+"rows": [
+[
+"1",
+"{  \"prop1\": \"a\"}",
+"5"
+],
+[
+"1",
+"{  \"prop1\": \"a\"}",
+"6"
+],
+[
+"1",
+"{  \"prop2\": \"b\"}",
+"5"
+],
+[
+"1",
+"{  \"prop2\": \"b\"}",
+"6"
+]
+]
+},
+{
+"file": "mv-expand-operator.md",
+"query": "range x from 1 to 4 step 1\n| summarize x = make_list(x)\n| mv-expand with_itemindex=Index x",
+"columns": [
+"x",
+"Index"
+],
+"rows": [
+[
+"1",
+"0"
+],
+[
+"2",
+"1"
+],
+[
+"3",
+"2"
+],
+[
+"4",
+"3"
+]
+]
+},
+{
+"file": "not-between-operator.md",
+"query": "range x from 1 to 10 step 1\n| where x !between (5 .. 9)",
+"columns": [
+"x"
+],
+"rows": [
+[
+"1"
+],
+[
+"2"
+],
+[
+"3"
+],
+[
+"4"
+],
+[
+"10"
+]
+]
+},
+{
+"file": "pack-all-function.md",
+"query": "datatable(Source:string,Target:string,CharsCount:long)\n[\n'555-1234','555-1212',46,\n'555-1234','555-1213',50,\n'555-1313','',42, \n'','555-3456',74 \n]\n| extend Packed=pack_all(), PackedIgnoreNullEmpty=pack_all(true)",
+"columns": [
+"Source",
+"Target",
+"CharsCount",
+"Packed",
+"PackedIgnoreNullEmpty"
+],
+"rows": [
+[
+"555-1234",
+"555-1212",
+"46",
+"{ \"Source\":\"555-1234\", \"Target\":\"555-1212\", \"CharsCount\": 46}",
+"{\"Source\":\"555-1234\", \"Target\":\"555-1212\", \"CharsCount\": 46}"
+],
+[
+"555-1234",
+"555-1213",
+"50",
+"{ \"Source\":\"555-1234\", \"Target\":\"555-1213\", \"CharsCount\": 50}",
+"{\"Source\":\"555-1234\", \"Target\":\"555-1213\", \"CharsCount\": 50}"
+],
+[
+"555-1313",
+"",
+"42",
+"{ \"Source\":\"555-1313\", \"Target\":\"\", \"CharsCount\": 42}",
+"{\"Source\":\"555-1313\", \"CharsCount\": 42}"
+],
+[
+"",
+"555-3456",
+"74",
+"{ \"Source\":\"\", \"Target\":\"555-3456\", \"CharsCount\": 74}",
+"{\"Target\":\"555-3456\", \"CharsCount\": 74}"
+]
+]
+},
+{
+"file": "pack-array-function.md",
+"query": "range x from 1 to 3 step 1\n| extend y = x * 2\n| extend z = y * 2\n| project pack_array(x, y, z)",
+"columns": [
+"Column1"
+],
+"rows": [
+[
+"[1,2,4]"
+],
+[
+"[2,4,8]"
+],
+[
+"[3,6,12]"
+]
+]
+},
+{
+"file": "pack-array-function.md",
+"query": "range x from 1 to 3 step 1\n| extend y = tostring(x * 2)\n| extend z = (x * 2) * 1s\n| project pack_array(x, y, z)",
+"columns": [
+"Column1"
+],
+"rows": [
+[
+"[1,\"2\",\"00:00:02\"]"
+],
+[
+"[2,\"4\",\"00:00:04\"]"
+],
+[
+"[3,\"6\",\"00:00:06\"]"
+]
+]
+},
+{
+"file": "parse-csv-function.md",
+"query": "print result_multi_record=parse_csv('record1,a,b,c\\nrecord2,x,y,z')",
+"columns": [
+"result_multi_record"
+],
+"rows": [
+[
+"[  \"record1\",  \"a\",  \"b\",  \"c\"]"
+]
+]
+},
+{
+"file": "parse-ipv4-function.md",
+"query": "datatable(ip_string: string)\n[\n    '192.168.1.1', '192.168.1.1/24', '255.255.255.255/31'\n]\n| extend ip_long = parse_ipv4(ip_string)",
+"columns": [
+"ip_string",
+"ip_long"
+],
+"rows": [
+[
+"192.168.1.1",
+"3232235777"
+],
+[
+"192.168.1.1/24",
+"3232235776"
+],
+[
+"255.255.255.255/31",
+"4294967294"
+]
+]
+},
+{
+"file": "parse-ipv6-function.md",
+"query": "datatable(ipv4: string)\n[\n    '192.168.255.255', '192.168.255.255/24', '255.255.255.255'\n]\n| extend ipv6 = parse_ipv6(ipv4)",
+"columns": [
+"ipv4",
+"ipv6"
+],
+"rows": [
+[
+"192.168.255.255",
+"0000:0000:0000:0000:0000:ffff:c0a8:ffff"
+],
+[
+"192.168.255.255/24",
+"0000:0000:0000:0000:0000:ffff:c0a8:ff00"
+],
+[
+"255.255.255.255",
+"0000:0000:0000:0000:0000:ffff:ffff:ffff"
+]
+]
+},
+{
+"file": "parse-ipv6-mask-function.md",
+"query": "datatable(ip_string: string, netmask: long)\n[\n    // IPv4 addresses\n    '192.168.255.255', 120,  // 120-bit netmask is used\n    '192.168.255.255/24', 124,  // 120-bit netmask is used, as IPv4 address doesn't use upper 8 bits\n    '255.255.255.255', 128,  // 128-bit netmask is used\n    // IPv6 addresses\n    'fe80::85d:e82c:9446:7994', 128,     // 128-bit netmask is used\n    'fe80::85d:e82c:9446:7994/120', 124, // 120-bit netmask is used\n    // IPv6 with IPv4 notation\n    '::192.168.255.255', 128,  // 128-bit netmask is used\n    '::192.168.255.255/24', 128,  // 120-bit netmask is used, as IPv4 address doesn't use upper 8 bits\n]\n| extend ip6_canonical = parse_ipv6_mask(ip_string, netmask)",
+"columns": [
+"ip_string",
+"netmask",
+"ip6_canonical"
+],
+"rows": [
+[
+"192.168.255.255",
+"120",
+"0000:0000:0000:0000:0000:ffff:c0a8:ff00"
+],
+[
+"192.168.255.255/24",
+"124",
+"0000:0000:0000:0000:0000:ffff:c0a8:ff00"
+],
+[
+"255.255.255.255",
+"128",
+"0000:0000:0000:0000:0000:ffff:ffff:ffff"
+],
+[
+"fe80::85d:e82c:9446:7994",
+"128",
+"fe80:0000:0000:0000:085d:e82c:9446:7994"
+],
+[
+"fe80::85d:e82c:9446:7994/120",
+"124",
+"fe80:0000:0000:0000:085d:e82c:9446:7900"
+],
+[
+"::192.168.255.255",
+"128",
+"0000:0000:0000:0000:0000:ffff:c0a8:ffff"
+],
+[
+"::192.168.255.255/24",
+"128",
+"0000:0000:0000:0000:0000:ffff:c0a8:ff00"
+]
+]
+},
+{
+"file": "parse-json-function.md",
+"query": "datatable(context_custom_metrics:string)\n[\n    '{\"duration\":{\"value\":118.0,\"count\":5.0,\"min\":100.0,\"max\":150.0,\"stdDev\":0.0,\"sampledValue\":118.0,\"sum\":118.0}}'\n]\n| extend d = parse_json(context_custom_metrics)\n| extend duration_value = d.duration.value, duration_min = d.duration.min",
+"columns": [
+"context_custom_metrics",
+"d",
+"duration_value",
+"duration_min"
+],
+"rows": [
+[
+"{\"duration\":{\"value\":118.0,\"count\":5.0,\"min\":100.0,\"max\":150.0,\"stdDev\":0.0,\"sampledValue\":118.0,\"sum\":118.0}}",
+"{\"duration\":{\"value\":118,\"count\":5,\"min\":100,\"max\":150,\"stdDev\":0,\"sampledValue\":118,\"sum\":118}}",
+"118",
+"100"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str=\"ThreadId:458745723, Machine:Node001, Text: The service is up, Level: Info\"\n| parse-kv str as (Text: string, ThreadId:long, Machine: string) with (pair_delimiter=',', kv_delimiter=':')\n| project-away str",
+"columns": [
+"Text",
+"ThreadId",
+"Machine"
+],
+"rows": [
+[
+"The service is up",
+"458745723",
+"Node001"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str='src=10.1.1.123 dst=10.1.1.124 bytes=125 failure=\"connection aborted\" \"event time\"=2021-01-01T10:00:54'\n| parse-kv str as (['event time']:datetime, src:string, dst:string, bytes:long, failure:string) with (pair_delimiter=' ', kv_delimiter='=', quote='\"')\n| project-away str",
+"columns": [
+"event time",
+"src",
+"dst",
+"bytes",
+"failure"
+],
+"rows": [
+[
+"2021-01-01 10:00:54.0000000",
+"10.1.1.123",
+"10.1.1.124",
+"125",
+"connection aborted"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str='src=10.1.1.123 dst=10.1.1.124 bytes=125 failure=(connection aborted) (event time)=(2021-01-01 10:00:54)'\n| parse-kv str as (['event time']:datetime, src:string, dst:string, bytes:long, failure:string) with (pair_delimiter=' ', kv_delimiter='=', quote='()')\n| project-away str",
+"columns": [
+"event time",
+"src",
+"dst",
+"bytes",
+"failure"
+],
+"rows": [
+[
+"2021-01-01 10:00:54.0000000",
+"10.1.1.123",
+"10.1.1.124",
+"125",
+"connection aborted"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str='src=10.1.1.123 dst=10.1.1.124 bytes=125 failure=\"the remote host sent \\\\\"bye!\\\\\"\" time=2021-01-01T10:00:54'\n| parse-kv str as (['time']:datetime, src:string, dst:string, bytes:long, failure:string) with (pair_delimiter=' ', kv_delimiter='=', quote='\"', escape='\\\\')\n| project-away str",
+"columns": [
+"time",
+"src",
+"dst",
+"bytes",
+"failure"
+],
+"rows": [
+[
+"2021-01-01 10:00:54.0000000",
+"10.1.1.123",
+"10.1.1.124",
+"125",
+"the remote host sent \"bye!\""
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str='name=John Doe phone=555 5555 city=New York'\n| parse-kv str as (name:string, phone:string, city:string) with (pair_delimiter=' ', kv_delimiter='=')\n| project-away str",
+"columns": [
+"name",
+"phone",
+"city"
+],
+"rows": [
+[
+"John",
+"555",
+"New"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str='name=John Doe phone=555 5555 city=New York'\n| parse-kv str as (name:string, phone:string, city:string) with (pair_delimiter=' ', kv_delimiter='=', greedy=true)\n| project-away str",
+"columns": [
+"name",
+"phone",
+"city"
+],
+"rows": [
+[
+"John Doe",
+"555 5555",
+"New York"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str=\"2021-01-01T10:00:34 [INFO] ThreadId:458745723, Machine:Node001, Text: Started\"\n| parse-kv str as (Text: string, ThreadId:long, Machine: string)\n| project-away str",
+"columns": [
+"Text",
+"ThreadId",
+"Machine"
+],
+"rows": [
+[
+"Started",
+"458745723",
+"Node001"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str=\"2021-01-01T10:00:34 [INFO] ThreadId:458745723, Machine:Node001, Text: 'The service \\\\' is up'\"\n| parse-kv str as (Text: string, ThreadId:long, Machine: string) with (quote=\"'\", escape='\\\\')\n| project-away str",
+"columns": [
+"Text",
+"ThreadId",
+"Machine"
+],
+"rows": [
+[
+"The service ' is up",
+"458745723",
+"Node001"
+]
+]
+},
+{
+"file": "parse-kv-operator.md",
+"query": "print str=@'[\"referer url: https://hostname.com/redirect?dest=/?h=1234\", \"request url: https://hostname.com/?h=1234\", \"advertiser id: 24fefbca-cf27-4d62-a623-249c2ad30c73\"]'\n| parse-kv str as (['referer url']:string, ['request url']:string, ['advertiser id']: guid) with (regex=@'\"([\\w ]+)\\s*:\\s*([^\"]*)\"')\n| project-away str",
+"columns": [
+"referer url",
+"request url",
+"advertiser id"
+],
+"rows": [
+[
+"https://hostname.com/redirect?dest=/?h=1234",
+"https://hostname.com/?h=1234",
+"24fefbca-cf27-4d62-a623-249c2ad30c73"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Traces = datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=23, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=02/17/2016 08:40:00, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces  \n| parse EventText with * \"resourceName=\" resourceName \", totalSlices=\" totalSlices: long * \"sliceNumber=\" sliceNumber: long * \"lockTime=\" lockTime \", releaseTime=\" releaseTime: date \",\" * \"previousLockTime=\" previousLockTime: date \")\" *  \n| project resourceName, totalSlices, sliceNumber, lockTime, releaseTime, previousLockTime",
+"columns": [
+"resourceName",
+"totalSlices",
+"sliceNumber",
+"lockTime",
+"releaseTime",
+"previousLockTime"
+],
+"rows": [
+[
+"PipelineScheduler",
+"27",
+"15",
+"02/17/2016 08:40:00",
+"2016-02-17 08:40:00.0000000",
+"2016-02-17 08:39:00.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"23",
+"02/17/2016 08:40:01",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"20",
+"02/17/2016 08:40:01",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"16",
+"02/17/2016 08:41:00",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:00.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"22",
+"02/17/2016 08:41:01",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:01.0000000"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Leads=datatable(Contacts: string)\n    [\n    \"Event: LeadContact (email=john@contosohotel.com, Website=https:contosohotel.com)\",\n\t\"Event: LeadContact (email=abi@fourthcoffee.com, Website=https:www.fourthcoffee.com)\",\n\t\"Event: LeadContact (email=nevena@treyresearch.com, Website=https:treyresearch.com)\",\n\t\"Event: LeadContact (email=faruk@tailspintoys.com, Website=https:tailspintoys.com)\",\n\t\"Event: LeadContact (email=ebere@relecloud.com, Website=https:relecloud.com)\",\n];\nLeads\n| parse Contacts with * \"email=\" alias:string \"@\" domain: string \", Website=https:\" WebsiteDomain: string \")\"\n| project EmailAddress=strcat(alias, \"@\", domain), EmailAlias=alias, WebsiteDomain",
+"columns": [
+"EmailAddress",
+"EmailAlias",
+"WebsiteDomain"
+],
+"rows": [
+[
+"nevena@treyresearch.com",
+"nevena",
+"treyresearch.com"
+],
+[
+"john@contosohotel.com",
+"john",
+"contosohotel.com"
+],
+[
+"faruk@tailspintoys.com",
+"faruk",
+"tailspintoys.com"
+],
+[
+"ebere@relecloud.com",
+"ebere",
+"relecloud.com"
+],
+[
+"abi@fourthcoffee.com",
+"abi",
+"www.fourthcoffee.com"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Traces=datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=23, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=02/17/2016 08:40:00, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces  \n| parse kind=regex EventText with \"(.*?)[a-zA-Z]*=\" resourceName @\", totalSlices=\\s*\\d+\\s*.*?sliceNumber=\" sliceNumber: long  \".*?(previous)?lockTime=\" lockTime \".*?releaseTime=\" releaseTime \".*?previousLockTime=\" previousLockTime: date \"\\\\)\"  \n| project resourceName, sliceNumber, lockTime, releaseTime, previousLockTime",
+"columns": [
+"resourceName",
+"sliceNumber",
+"lockTime",
+"releaseTime",
+"previousLockTime"
+],
+"rows": [
+[
+"PipelineScheduler",
+"15",
+"02/17/2016 08:40:00,",
+"02/17/2016 08:40:00,",
+"2016-02-17 08:39:00.0000000"
+],
+[
+"PipelineScheduler",
+"23",
+"02/17/2016 08:40:01,",
+"02/17/2016 08:40:01,",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"20",
+"02/17/2016 08:40:01,",
+"02/17/2016 08:40:01,",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"16",
+"02/17/2016 08:41:00,",
+"02/17/2016 08:41:00,",
+"2016-02-17 08:40:00.0000000"
+],
+[
+"PipelineScheduler",
+"22",
+"02/17/2016 08:41:01,",
+"02/17/2016 08:41:00,",
+"2016-02-17 08:40:01.0000000"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Traces=datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=23, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=02/17/2016 08:40:00, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces\n| parse kind=regex EventText with * \"resourceName=\" resourceName ',' *\n| project resourceName",
+"columns": [
+"resourceName"
+],
+"rows": [
+[
+"PipelineScheduler, totalSlices=27, sliceNumber=23, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01"
+],
+[
+"PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=02/17/2016 08:40:00"
+],
+[
+"PipelineScheduler, totalSlices=27, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01"
+],
+[
+"PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00"
+],
+[
+"PipelineScheduler, totalSlices=27, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Traces=datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=23, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=02/17/2016 08:40:00, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces\n| parse kind=regex flags=Ui EventText with * \"RESOURCENAME=\" resourceName ',' *\n| project resourceName",
+"columns": [
+"resourceName"
+],
+"rows": [
+[
+"PipelineScheduler"
+],
+[
+"PipelineScheduler"
+],
+[
+"PipelineScheduler"
+],
+[
+"PipelineScheduler"
+],
+[
+"PipelineScheduler"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Traces=datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler\\ntotalSlices=27\\nsliceNumber=23\\nlockTime=02/17/2016 08:40:01\\nreleaseTime=02/17/2016 08:40:01\\npreviousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler\\ntotalSlices=27\\nsliceNumber=15\\nlockTime=02/17/2016 08:40:00\\nreleaseTime=02/17/2016 08:40:00\\npreviousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler\\ntotalSlices=27\\nsliceNumber=20\\nlockTime=02/17/2016 08:40:01\\nreleaseTime=02/17/2016 08:40:01\\npreviousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler\\ntotalSlices=27\\nsliceNumber=22\\nlockTime=02/17/2016 08:41:01\\nreleaseTime=02/17/2016 08:41:00\\npreviousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler\\ntotalSlices=27\\nsliceNumber=16\\nlockTime=02/17/2016 08:41:00\\nreleaseTime=02/17/2016 08:41:00\\npreviousLockTime=02/17/2016 08:40:00)\"\n];\nTraces\n| parse kind=regex flags=s EventText with * \"resourceName=\" resourceName: string \"(.*?)totalSlices=\" totalSlices: long \"(.*?)lockTime=\" lockTime: datetime \"(.*?)releaseTime=\" releaseTime: datetime \"(.*?)previousLockTime=\" previousLockTime: datetime \"\\\\)\" \n| project-away EventText",
+"columns": [
+"resourceName",
+"totalSlices",
+"lockTime",
+"releaseTime",
+"previousLockTime"
+],
+"rows": [
+[
+"PipelineScheduler",
+"27",
+"2016-02-17 08:40:00.0000000",
+"2016-02-17 08:40:00.0000000",
+"2016-02-17 08:39:00.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:00.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"2016-02-17 08:41:01.0000000",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:01.0000000"
+]
+]
+},
+{
+"file": "parse-operator.md",
+"query": "let Traces=datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=23, lockTime=02/17/2016 08:40:01, releaseTime=nonValidDateTime 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=nonValidDateTime, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=nonValidLongValue, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=nonValidDateTime 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=nonValidLongValue, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces\n| parse kind=relaxed EventText with * \"resourceName=\" resourceName \", totalSlices=\" totalSlices: long \", sliceNumber=\" sliceNumber: long * \"lockTime=\" lockTime \", releaseTime=\" releaseTime: date \",\" * \"previousLockTime=\" previousLockTime: date \")\" *\n| project-away EventText",
+"columns": [
+"resourceName",
+"totalSlices",
+"sliceNumber",
+"lockTime",
+"releaseTime",
+"previousLockTime"
+],
+"rows": [
+[
+"PipelineScheduler",
+"27",
+"15",
+"02/17/2016 08:40:00",
+"",
+"2016-02-17 08:39:00.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"23",
+"02/17/2016 08:40:01",
+"",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"",
+"20",
+"02/17/2016 08:40:01",
+"",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"",
+"16",
+"02/17/2016 08:41:00",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:00.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"22",
+"02/17/2016 08:41:01",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:01.0000000"
+]
+]
+},
+{
+"file": "parse-url-query-function.md",
+"query": "let getQueryParamValue = (querystring: string, param: string) {\n    let params = parse_urlquery(querystring);\n    tostring(params[\"Query Parameters\"].[param])\n};\nprint UrlQuery = 'view=vs-2019&preserve-view=true'\n| extend view = getQueryParamValue(UrlQuery, 'view')\n| extend preserve = getQueryParamValue(UrlQuery, 'preserve-view')",
+"columns": [
+"UrlQuery",
+"view",
+"preserve"
+],
+"rows": [
+[
+"view=vs-2019&preserve-view=true",
+"vs-2019",
+"true"
+]
+]
+},
+{
+"file": "parse-version-function.md",
+"query": "let dt = datatable(lab: string, v: string)\n[\n    \"Lab A\", \"0.0.0.5\",\n    \"Lab B\", \"0.0.7.0\",\n    \"Lab D\",\"0.0.3\",\n    \"Lab C\", \"0.2\", \n    \"Lab G\", \"0.1.2.0\",\n    \"Lab F\", \"1.2.3.4\",\n    \"Lab E\", \"1\",\n];\ndt\n| extend parsed_version = parse_version(v)\n| extend needs_update = iff(parsed_version < parse_version(\"1.0.0.0\"), \"Yes\", \"No\")\n| project lab, v, needs_update\n| sort by lab asc , v, needs_update",
+"columns": [
+"lab",
+"v",
+"needs_update"
+],
+"rows": [
+[
+"Lab A",
+"0.0.0.5",
+"Yes"
+],
+[
+"Lab B",
+"0.0.7.0",
+"Yes"
+],
+[
+"Lab C",
+"0.2",
+"Yes"
+],
+[
+"Lab D",
+"0.0.3",
+"Yes"
+],
+[
+"Lab E",
+"1",
+"No"
+],
+[
+"Lab F",
+"1.2.3.4",
+"No"
+],
+[
+"Lab G",
+"0.1.2.0",
+"Yes"
+]
+]
+},
+{
+"file": "parse-where-operator.md",
+"query": "let Traces = datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=invalid_number, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=invalid_datetime, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=20, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=invalid_number, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces  \n| parse-where EventText with * \"resourceName=\" resourceName \", totalSlices=\" totalSlices: long * \"sliceNumber=\" sliceNumber: long * \"lockTime=\" lockTime \", releaseTime=\" releaseTime: date \",\" * \"previousLockTime=\" previousLockTime: date \")\" *  \n| project\n    resourceName,\n    totalSlices,\n    sliceNumber,\n    lockTime,\n    releaseTime,\n    previousLockTime",
+"columns": [
+"resourceName",
+"totalSlices",
+"sliceNumber",
+"lockTime",
+"releaseTime",
+"previousLockTime"
+],
+"rows": [
+[
+"PipelineScheduler",
+"27",
+"20",
+"02/17/2016 08:40:01",
+"2016-02-17 08:40:01.0000000",
+"2016-02-17 08:39:01.0000000"
+],
+[
+"PipelineScheduler",
+"27",
+"22",
+"02/17/2016 08:41:01",
+"2016-02-17 08:41:00.0000000",
+"2016-02-17 08:40:01.0000000"
+]
+]
+},
+{
+"file": "parse-where-operator.md",
+"query": "let Traces = datatable(EventText: string)\n    [\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=non_valid_integer, sliceNumber=11, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=15, lockTime=02/17/2016 08:40:00, releaseTime=02/17/2016 08:40:00, previousLockTime=02/17/2016 08:39:00)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=non_valid_integer, sliceNumber=44, lockTime=02/17/2016 08:40:01, releaseTime=02/17/2016 08:40:01, previousLockTime=02/17/2016 08:39:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=22, lockTime=02/17/2016 08:41:01, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:01)\",\n    \"Event: NotifySliceRelease (resourceName=PipelineScheduler, totalSlices=27, sliceNumber=16, lockTime=02/17/2016 08:41:00, releaseTime=02/17/2016 08:41:00, previousLockTime=02/17/2016 08:40:00)\"\n];\nTraces\n| parse-where kind = regex flags=i EventText with * \"RESOURCENAME=\" resourceName \",\" * \"totalSlices=\" totalSlices: long \",\" *\n| project resourceName, totalSlices",
+"columns": [
+"resourceName",
+"totalSlices"
+],
+"rows": [
+[
+"PipelineScheduler",
+"27"
+],
+[
+"PipelineScheduler",
+"27"
+],
+[
+"PipelineScheduler",
+"27"
+]
+]
+},
+{
+"file": "pattern-statement.md",
+"query": "declare pattern country = (name:string)[state:string]\n{\n  (\"USA\").[\"New York\"] = { print Capital = \"Albany\" };\n  (\"USA\").[\"Washington\"] = { print Capital = \"Olympia\" };\n  (\"Canada\").[\"Alberta\"] = { print Capital = \"Edmonton\" };\n};\ncountry(\"Canada\").Alberta",
+"columns": [
+"Capital"
+],
+"rows": [
+[
+"Edmonton"
+]
+]
+},
+{
+"file": "pattern-statement.md",
+"query": "declare pattern map_ip_to_longlat = (address:string)\n{\n  (\"10.10.10.10\") = { print Lat=37.405992, Long=-122.078515 };\n};\nmap_ip_to_longlat(\"10.10.10.10\")",
+"columns": [
+"Lat",
+"Long"
+],
+"rows": [
+[
+"37.405992",
+"-122.078515"
+]
+]
+},
+{
+"file": "percentilesw-aggregation-function.md",
+"query": "let latencyTable = datatable (ReqCount:long, LatencyBucket:long) \n[ \n    8, 10, \n    6, 20, \n    3, 30, \n    1, 40 \n];\nlatencyTable\n| summarize percentilesw(LatencyBucket, ReqCount, 50, 75, 99.9)",
+"columns": [
+"percentile_LatencyBucket_50",
+"percentile_LatencyBucket_75",
+"percentile_LatencyBucket_99_9"
+],
+"rows": [
+[
+"20",
+"20",
+"40"
+]
+]
+},
+{
+"file": "percentilesw-aggregation-function.md",
+"query": "let latencyTable = datatable (ReqCount:long, LatencyBucket:long) \n[ \n    8, 10, \n    6, 20, \n    3, 30, \n    1, 40 \n];\nlatencyTable\n| summarize percentilesw_array(LatencyBucket, ReqCount, 50, 75, 99.9)",
+"columns": [
+"percentile_LatencyBucket"
+],
+"rows": [
+[
+"[20, 20, 40]"
+]
+]
+},
+{
+"file": "percentilesw-aggregation-function.md",
+"query": "let latencyTable = datatable (ReqCount:long, LatencyBucket:long) \n[ \n    8, 10, \n    6, 20, \n    3, 30, \n    1, 40 \n];\nlatencyTable\n| summarize percentilesw_array(LatencyBucket, ReqCount, dynamic([50, 75, 99.9]))",
+"columns": [
+"percentile_LatencyBucket"
+],
+"rows": [
+[
+"[20, 20, 40]"
+]
+]
+},
+{
+"file": "pow-function.md",
+"query": "print result=pow(2, 3)",
+"columns": [
+"result"
+],
+"rows": [
+[
+"8"
+]
+]
+},
+{
+"file": "print-operator.md",
+"query": "print 0 + 1 + 2 + 3 + 4 + 5, x = \"Wow!\"",
+"columns": [
+"print_0",
+"x"
+],
+"rows": [
+[
+"15",
+"Wow!"
+]
+]
+},
+{
+"file": "print-operator.md",
+"query": "print banner=strcat(\"Hello\", \", \", \"World!\")",
+"columns": [
+"banner"
+],
+"rows": [
+[
+"Hello, World!"
+]
+]
+},
+{
+"file": "project-by-names-operator.md",
+"query": "datatable(Name:string, Age:int, City:string, Country:string) \n['Peter', 39, 'New York', 'USA']\n| project-by-names \"Name\", \"City\"",
+"columns": [
+"Name",
+"City"
+],
+"rows": [
+[
+"Peter",
+"New York"
+]
+]
+},
+{
+"file": "project-by-names-operator.md",
+"query": "datatable(Name:string, Age:int, City:string, Country:string) \n['Peter', 39, 'New York', 'USA']\n| project-by-names dynamic([\"Name\", \"Country\"])",
+"columns": [
+"Name",
+"Country"
+],
+"rows": [
+[
+"Peter",
+"USA"
+]
+]
+},
+{
+"file": "project-by-names-operator.md",
+"query": "datatable(Name:string, Age:int, City:string, Country:string) \n['Peter', 39, 'New York', 'USA']\n| project-by-names \"C*\"",
+"columns": [
+"City",
+"Country"
+],
+"rows": [
+[
+"New York",
+"USA"
+]
+]
+},
+{
+"file": "project-by-names-operator.md",
+"query": "let LookupTable = \n    datatable(Name:string, Age:int, City:string, Country:string)\n    ['Peter', 39, 'New York', 'USA']; \nlet LookupColumns = (Source:(Name:string), lookup_columns: dynamic) { \n    Source \n    | lookup LookupTable on Name\n    | project-by-names column_names_of(Source), lookup_columns\n};\ndatatable(Name:string, Data:string)\n['Peter', 'Source-data']\n| invoke LookupColumns(dynamic(['Country']))",
+"columns": [
+"Name",
+"Data",
+"Country"
+],
+"rows": [
+[
+"Peter",
+"Source-data",
+"USA"
+]
+]
+},
+{
+"file": "project-by-names-operator.md",
+"query": "let LookupTable = \n    datatable(Name:string, Age:int, City:string, Country:string)\n    ['Peter', 39, 'New York', 'USA']; \nlet LookupColumns = (Source:(Name:string), lookup_columns: dynamic) { \n    Source \n    | lookup LookupTable on Name\n    | project-by-names column_names_of(Source), lookup_columns\n};\ndatatable(Name:string, Data:string)\n['Peter', 'Source-data']\n| invoke LookupColumns(dynamic(['Country', 'NonExistent']))",
+"columns": [
+"Name",
+"Data",
+"Country"
+],
+"rows": [
+[
+"Peter",
+"Source-data",
+"USA"
+]
+]
+},
+{
+"file": "project-rename-operator.md",
+"query": "print a='alpha', b='bravo', c='charlie'\n| project-rename new_a=a, new_b=b, new_c=c",
+"columns": [
+"new_a",
+"new_b",
+"new_c"
+],
+"rows": [
+[
+"alpha",
+"bravo",
+"charlie"
+]
+]
+},
+{
+"file": "project-reorder-operator.md",
+"query": "print a='a', b='b', c='c'\n|  project-reorder b",
+"columns": [
+"b",
+"a",
+"c"
+],
+"rows": [
+[
+"b",
+"a",
+"c"
+]
+]
+},
+{
+"file": "project-reorder-operator.md",
+"query": "print b = 'b', a2='a2', a3='a3', a1='a1'\n|  project-reorder a* asc",
+"columns": [
+"a1",
+"a2",
+"a3",
+"b"
+],
+"rows": [
+[
+"a1",
+"a2",
+"a3",
+"b"
+]
+]
+},
+{
+"file": "radians-function.md",
+"query": "print radians0 = radians(90), radians1 = radians(180), radians2 = radians(360)",
+"columns": [
+"radians0",
+"radians1",
+"radians2"
+],
+"rows": [
+[
+"1.5707963267949",
+"3.14159265358979",
+"6.28318530717959"
+]
+]
+},
+{
+"file": "range-function.md",
+"query": "print r = range(1, 8, 3)",
+"columns": [
+"r"
+],
+"rows": [
+[
+"[1,4,7]"
+]
+]
+},
+{
+"file": "range-operator.md",
+"query": "range Steps from 1 to 8 step 3",
+"columns": [
+"Steps"
+],
+"rows": [
+[
+"1"
+],
+[
+"4"
+],
+[
+"7"
+]
+]
+},
+{
+"file": "rank-tdigest-function.md",
+"query": "range x from 1 to 1000 step 1\n| summarize t_x=tdigest(x)\n| project rank_of_685=rank_tdigest(t_x, 685)",
+"columns": [
+"rank_of_685"
+],
+"rows": [
+[
+"685"
+]
+]
+},
+{
+"file": "reduce-operator.md",
+"query": "range x from 1 to 10 step 1 | project str = strcat(\"foo\", \"Z\", tostring(x)) | reduce by str",
+"columns": [
+"Pattern",
+"Count",
+"Representative"
+],
+"rows": [
+[
+"others",
+"10",
+""
+]
+]
+},
+{
+"file": "reduce-operator.md",
+"query": "range x from 1 to 10 step 1 | project str = strcat(\"foo\", \"Z\", tostring(x)) | reduce by str with characters=\"Z\"",
+"columns": [
+"Pattern",
+"Count",
+"Representative"
+],
+"rows": [
+[
+"foo*",
+"10",
+"fooZ1"
+]
+]
+},
+{
+"file": "regex-quote-function.md",
+"query": "print result = regex_quote('(so$me.Te^xt)')",
+"columns": [
+"result"
+],
+"rows": [
+[
+"\\(so\\$me\\.Te\\^xt\\)"
+]
+]
+},
+{
+"file": "replace-string-function.md",
+"query": "print Message=\"A magic trick can turn a cat into a dog\"\n| extend Outcome = replace_string(\n        Message, \"cat\", \"hamster\")  // Lookup strings",
+"columns": [
+"Message",
+"Outcome"
+],
+"rows": [
+[
+"A magic trick can turn a cat into a dog",
+"A magic trick can turn a hamster into a dog"
+]
+]
+},
+{
+"file": "reverse-function.md",
+"query": "print str = \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"\n| extend rstr = reverse(str)",
+"columns": [
+"str",
+"rstr"
+],
+"rows": [
+[
+"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+"ZYXWVUTSRQPONMLKJIHGFEDCBA"
+]
+]
+},
+{
+"file": "reverse-function.md",
+"query": "print ['int'] = 12345, ['double'] = 123.45, \n['datetime'] = datetime(2017-10-15 12:00), ['timespan'] = 3h\n| project rint = reverse(['int']), rdouble = reverse(['double']), \nrdatetime = reverse(['datetime']), rtimespan = reverse(['timespan'])",
+"columns": [
+"rint",
+"rdouble",
+"rdatetime",
+"rtimespan"
+],
+"rows": [
+[
+"54321",
+"54.321",
+"Z0000000.00:00:21T51-01-7102",
+"00:00:30"
+]
+]
+},
+{
+"file": "row-rank-dense-function.md",
+"query": "datatable (Airport:string, Airline:string, Departures:long)\n[\n  \"SEA\", \"LH\", 3,\n  \"SEA\", \"LY\", 100,\n  \"SEA\", \"UA\", 3,\n  \"SEA\", \"BA\", 2,\n  \"SEA\", \"EL\", 3\n]\n| sort by Departures asc\n| extend Rank=row_rank_dense(Departures)",
+"columns": [
+"Airport",
+"Airline",
+"Departures",
+"Rank"
+],
+"rows": [
+[
+"SEA",
+"BA",
+"2",
+"1"
+],
+[
+"SEA",
+"LH",
+"3",
+"2"
+],
+[
+"SEA",
+"UA",
+"3",
+"2"
+],
+[
+"SEA",
+"EL",
+"3",
+"2"
+],
+[
+"SEA",
+"LY",
+"100",
+"3"
+]
+]
+},
+{
+"file": "row-rank-dense-function.md",
+"query": "datatable (Airport:string, Airline:string, Departures:long)\n[\n  \"SEA\", \"LH\", 3,\n  \"SEA\", \"LY\", 100,\n  \"SEA\", \"UA\", 3,\n  \"SEA\", \"BA\", 2,\n  \"SEA\", \"EL\", 3,\n  \"AMS\", \"EL\", 1,\n  \"AMS\", \"BA\", 1\n]\n| sort by Airport desc, Departures asc\n| extend Rank=row_rank_dense(Departures, prev(Airport) != Airport)",
+"columns": [
+"Airport",
+"Airline",
+"Departures",
+"Rank"
+],
+"rows": [
+[
+"SEA",
+"BA",
+"2",
+"1"
+],
+[
+"SEA",
+"LH",
+"3",
+"2"
+],
+[
+"SEA",
+"UA",
+"3",
+"2"
+],
+[
+"SEA",
+"EL",
+"3",
+"2"
+],
+[
+"SEA",
+"LY",
+"100",
+"3"
+],
+[
+"AMS",
+"EL",
+"1",
+"1"
+],
+[
+"AMS",
+"BA",
+"1",
+"1"
+]
+]
+},
+{
+"file": "row-rank-min-function.md",
+"query": "datatable (Airport:string, Airline:string, Departures:long)\n[\n  \"SEA\", \"LH\", 3,\n  \"SEA\", \"LY\", 100,\n  \"SEA\", \"UA\", 3,\n  \"SEA\", \"BA\", 2,\n  \"SEA\", \"EL\", 3\n]\n| sort by Departures asc\n| extend Rank=row_rank_min(Departures)",
+"columns": [
+"Airport",
+"Airline",
+"Departures",
+"Rank"
+],
+"rows": [
+[
+"SEA",
+"BA",
+"2",
+"1"
+],
+[
+"SEA",
+"LH",
+"3",
+"2"
+],
+[
+"SEA",
+"UA",
+"3",
+"2"
+],
+[
+"SEA",
+"EL",
+"3",
+"2"
+],
+[
+"SEA",
+"LY",
+"100",
+"5"
+]
+]
+},
+{
+"file": "row-rank-min-function.md",
+"query": "datatable(Category:string, Item:string, Value:int)\n[\n    \"A\", \"item1\", 10,\n    \"A\",\"item2\", 10,\n    \"A\", \"item3\", 5,\n    \"A\", \"item4\", 20,\n    \"B\", \"item2\", 5,\n    \"B\", \"item1\", 7\n]\n| sort by Category asc, Value asc\n| extend rank = row_rank_min(Value, Category != prev(Category))",
+"columns": [
+"Category",
+"Item",
+"Value",
+"rank"
+],
+"rows": [
+[
+"A",
+"item3",
+"5",
+"1"
+],
+[
+"A",
+"item1",
+"10",
+"2"
+],
+[
+"A",
+"item2",
+"10",
+"2"
+],
+[
+"A",
+"item4",
+"20",
+"4"
+],
+[
+"B",
+"item2",
+"5",
+"1"
+],
+[
+"B",
+"item1",
+"7",
+"2"
+]
+]
+},
+{
+"file": "row-window-session-function.md",
+"query": "datatable (ID:string, Timestamp:datetime) [\n    \"1\", datetime(2024-04-11 10:00:00),\n    \"2\", datetime(2024-04-11 10:18:00),\n    \"1\", datetime(2024-04-11 11:00:00),\n    \"3\", datetime(2024-04-11 11:30:00),\n    \"2\", datetime(2024-04-11 13:30:00),\n    \"2\", datetime(2024-04-11 10:16:00)\n]\n| sort by ID asc, Timestamp asc\n| extend SessionStarted = row_window_session(Timestamp, 1h, 5m, ID != prev(ID))",
+"columns": [
+"ID",
+"Timestamp",
+"SessionStarted"
+],
+"rows": [
+[
+"1",
+"2024-04-11T10:00:00Z",
+"2024-04-11T10:00:00Z"
+],
+[
+"1",
+"2024-04-11T11:00:00Z",
+"2024-04-11T11:00:00Z"
+],
+[
+"2",
+"2024-04-11T10:16:00Z",
+"2024-04-11T10:16:00Z"
+],
+[
+"2",
+"2024-04-11T10:18:00Z",
+"2024-04-11T10:16:00Z"
+],
+[
+"2",
+"2024-04-11T13:30:00Z",
+"2024-04-11T13:30:00Z"
+],
+[
+"3",
+"2024-04-11T11:30:00Z",
+"2024-04-11T11:30:00Z"
+]
+]
+},
+{
+"file": "rows-near-plugin.md",
+"query": "datatable (Timestamp:datetime, Value:long, State:string )\n[\n    datetime(2021-06-01), 1, \"Success\",\n    datetime(2021-06-02), 4, \"Success\",\n    datetime(2021-06-03), 3, \"Success\",\n    datetime(2021-06-04), 11, \"Success\",\n    datetime(2021-06-05), 15, \"Success\",\n    datetime(2021-06-06), 2, \"Success\",\n    datetime(2021-06-07), 19, \"Error\",\n    datetime(2021-06-08), 12, \"Success\",\n    datetime(2021-06-09), 7, \"Success\",\n    datetime(2021-06-10), 9, \"Success\",\n    datetime(2021-06-11), 4, \"Success\",\n    datetime(2021-06-12), 1, \"Success\",\n]\n| sort by Timestamp asc \n| evaluate rows_near(State == \"Error\", 2)",
+"columns": [
+"Timestamp",
+"Value",
+"State"
+],
+"rows": [
+[
+"2021-06-05 00:00:00.0000000",
+"15",
+"Success"
+],
+[
+"2021-06-06 00:00:00.0000000",
+"2",
+"Success"
+],
+[
+"2021-06-07 00:00:00.0000000",
+"19",
+"Error"
+],
+[
+"2021-06-08 00:00:00.0000000",
+"12",
+"Success"
+],
+[
+"2021-06-09 00:00:00.0000000",
+"7",
+"Success"
+]
+]
+},
+{
+"file": "scan-operator.md",
+"query": "range x from 1 to 5 step 1 \n| scan declare (cumulative_x:long=0) with \n(\n    step s1: true => cumulative_x = x + s1.cumulative_x;\n)",
+"columns": [
+"x",
+"cumulative_x"
+],
+"rows": [
+[
+"1",
+"1"
+],
+[
+"2",
+"3"
+],
+[
+"3",
+"6"
+],
+[
+"4",
+"10"
+],
+[
+"5",
+"15"
+]
+]
+},
+{
+"file": "scan-operator.md",
+"query": "range x from 1 to 5 step 1\n| extend y = 2 * x\n| scan declare (cumulative_x:long=0, cumulative_y:long=0) with \n(\n    step s1: true => cumulative_x = iff(s1.cumulative_x >= 10, x, x + s1.cumulative_x), \n                     cumulative_y = iff(s1.cumulative_y >= 10, y, y + s1.cumulative_y);\n)",
+"columns": [
+"x",
+"y",
+"cumulative_x",
+"cumulative_y"
+],
+"rows": [
+[
+"1",
+"2",
+"1",
+"2"
+],
+[
+"2",
+"4",
+"3",
+"6"
+],
+[
+"3",
+"6",
+"6",
+"12"
+],
+[
+"4",
+"8",
+"10",
+"8"
+],
+[
+"5",
+"10",
+"5",
+"18"
+]
+]
+},
+{
+"file": "scan-operator.md",
+"query": "let Events = datatable (Ts: timespan, Event: string) [\n    0m, \"A\",\n    1m, \"\",\n    2m, \"B\",\n    3m, \"\",\n    4m, \"\",\n    6m, \"C\",\n    8m, \"\",\n    11m, \"D\",\n    12m, \"\"\n]\n;\nEvents\n| sort by Ts asc\n| scan declare (Event_filled: string=\"\") with \n(\n    step s1: true => Event_filled = iff(isempty(Event), s1.Event_filled, Event);\n)",
+"columns": [
+"Ts",
+"Event",
+"Event_filled"
+],
+"rows": [
+[
+"00:00:00",
+"A",
+"A"
+],
+[
+"00:01:00",
+"",
+"A"
+],
+[
+"00:02:00",
+"B",
+"B"
+],
+[
+"00:03:00",
+"",
+"B"
+],
+[
+"00:04:00",
+"",
+"B"
+],
+[
+"00:06:00",
+"C",
+"C"
+],
+[
+"00:08:00",
+"",
+"C"
+],
+[
+"00:11:00",
+"D",
+"D"
+],
+[
+"00:12:00",
+"",
+"D"
+]
+]
+},
+{
+"file": "scan-operator.md",
+"query": "let Events = datatable (Ts: timespan, Event: string) [\n    0m, \"A\",\n    1m, \"A\",\n    2m, \"B\",\n    3m, \"D\",\n    32m, \"B\",\n    36m, \"C\",\n    38m, \"D\",\n    41m, \"E\",\n    75m, \"A\"\n]\n;\nEvents\n| sort by Ts asc\n| scan with_match_id=session_id declare (sessionStart: timespan) with \n(\n    step inSession: true => sessionStart = iff(isnull(inSession.sessionStart), Ts, inSession.sessionStart);\n    step endSession output=none: Ts - inSession.sessionStart > 30m;\n)",
+"columns": [
+"Ts",
+"Event",
+"sessionStart",
+"session_id"
+],
+"rows": [
+[
+"00:00:00",
+"A",
+"00:00:00",
+"0"
+],
+[
+"00:01:00",
+"A",
+"00:00:00",
+"0"
+],
+[
+"00:02:00",
+"B",
+"00:00:00",
+"0"
+],
+[
+"00:03:00",
+"D",
+"00:00:00",
+"0"
+],
+[
+"00:32:00",
+"B",
+"00:32:00",
+"1"
+],
+[
+"00:36:00",
+"C",
+"00:32:00",
+"1"
+],
+[
+"00:38:00",
+"D",
+"00:32:00",
+"1"
+],
+[
+"00:41:00",
+"E",
+"00:32:00",
+"1"
+],
+[
+"01:15:00",
+"A",
+"01:15:00",
+"2"
+]
+]
+},
+{
+"file": "scan-operator.md",
+"query": "let Events = datatable (Ts: timespan, Event: string) [\n    0m, \"A\",\n    1m, \"Start\",\n    2m, \"B\",\n    3m, \"D\",\n    4m, \"Stop\",\n    6m, \"C\",\n    8m, \"Start\",\n    11m, \"E\",\n    12m, \"Stop\"\n]\n;\nEvents\n| sort by Ts asc\n| scan with_match_id=m_id with \n(\n    step s1: Event == \"Start\";\n    step s2: Event != \"Start\" and Event != \"Stop\" and Ts - s1.Ts <= 5m;\n    step s3: Event == \"Stop\" and Ts - s1.Ts <= 5m;\n)",
+"columns": [
+"Ts",
+"Event",
+"m_id"
+],
+"rows": [
+[
+"00:01:00",
+"Start",
+"0"
+],
+[
+"00:02:00",
+"B",
+"0"
+],
+[
+"00:03:00",
+"D",
+"0"
+],
+[
+"00:04:00",
+"Stop",
+"0"
+],
+[
+"00:08:00",
+"Start",
+"1"
+],
+[
+"00:11:00",
+"E",
+"1"
+],
+[
+"00:12:00",
+"Stop",
+"1"
+]
+]
+},
+{
+"file": "scan-operator.md",
+"query": "let Events = datatable (Ts: timespan, Event: string) [\n    0m, \"A\",\n    1m, \"Start\",\n    2m, \"B\",\n    3m, \"D\",\n    4m, \"Stop\",\n    6m, \"C\",\n    8m, \"Start\",\n    11m, \"E\",\n    12m, \"Stop\"\n]\n;\nEvents\n| sort by Ts asc\n| scan with_match_id=m_id with \n(\n    step s1: Event == \"Start\";\n    step s2: Event != \"Start\" and Event != \"Stop\" and Ts - s1.Ts <= 5m;\n    step s3: Event == \"Stop\" and Ts - s1.Ts <= 5m;\n)",
+"columns": [
+"Ts",
+"Event",
+"m_id"
+],
+"rows": [
+[
+"00:01:00",
+"Start",
+"0"
+],
+[
+"00:02:00",
+"B",
+"0"
+],
+[
+"00:03:00",
+"D",
+"0"
+],
+[
+"00:04:00",
+"Stop",
+"0"
+],
+[
+"00:08:00",
+"Start",
+"1"
+],
+[
+"00:11:00",
+"E",
+"1"
+],
+[
+"00:12:00",
+"Stop",
+"1"
+]
+]
+},
+{
+"file": "session-count-plugin.md",
+"query": "let _data = range Timeline from 1 to 10000 step 1\n    | extend __key = 1\n    | join kind=inner (range Id from 1 to 50 step 1 | extend __key=1) on __key\n    | where Timeline % Id == 0\n    | project Timeline, Id;\n// Look on few lines of the data\n_data\n| order by Timeline asc, Id asc\n| take 20",
+"columns": [
+"Timeline",
+"Id"
+],
+"rows": [
+[
+"1",
+"1"
+],
+[
+"2",
+"1"
+],
+[
+"2",
+"2"
+],
+[
+"3",
+"1"
+],
+[
+"3",
+"3"
+],
+[
+"4",
+"1"
+],
+[
+"4",
+"2"
+],
+[
+"4",
+"4"
+],
+[
+"5",
+"1"
+],
+[
+"5",
+"5"
+],
+[
+"6",
+"1"
+],
+[
+"6",
+"2"
+],
+[
+"6",
+"3"
+],
+[
+"6",
+"6"
+],
+[
+"7",
+"1"
+],
+[
+"7",
+"7"
+],
+[
+"8",
+"1"
+],
+[
+"8",
+"2"
+],
+[
+"8",
+"4"
+],
+[
+"8",
+"8"
+]
+]
+},
+{
+"file": "set-difference-function.md",
+"query": "range x from 1 to 3 step 1\n| extend y = x * 2\n| extend z = y * 2\n| extend w = z * 2\n| extend a1 = pack_array(x,y,x,z), a2 = pack_array(x, y), a3 = pack_array(x,y,w)\n| project set_difference(a1, a2, a3)",
+"columns": [
+"Column1"
+],
+"rows": [
+[
+"[4]"
+],
+[
+"[8]"
+],
+[
+"[12]"
+]
+]
+},
+{
+"file": "set-difference-function.md",
+"query": "print arr = set_difference(dynamic([1,2,3]), dynamic([1,2,3]))",
+"columns": [
+"arr"
+],
+"rows": [
+[
+"[]"
+]
+]
+},
+{
+"file": "set-has-element-function.md",
+"query": "print arr=dynamic([\"this\", \"is\", \"an\", \"example\"]) \n| project Result=set_has_element(arr, \"example\")",
+"columns": [
+"Result"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "set-intersect-function.md",
+"query": "range x from 1 to 3 step 1\n| extend y = x * 2\n| extend z = y * 2\n| extend w = z * 2\n| extend a1 = pack_array(x,y,x,z), a2 = pack_array(x, y), a3 = pack_array(w,x)\n| project set_intersect(a1, a2, a3)",
+"columns": [
+"Column1"
+],
+"rows": [
+[
+"[1]"
+],
+[
+"[2]"
+],
+[
+"[3]"
+]
+]
+},
+{
+"file": "set-intersect-function.md",
+"query": "print arr = set_intersect(dynamic([1, 2, 3]), dynamic([4,5]))",
+"columns": [
+"arr"
+],
+"rows": [
+[
+"[]"
+]
+]
+},
+{
+"file": "set-union-function.md",
+"query": "range x from 1 to 3 step 1\n| extend y = x * 2\n| extend z = y * 2\n| extend w = z * 2\n| extend a1 = pack_array(x,y,x,z), a2 = pack_array(x, y), a3 = pack_array(w)\n| project a1,a2,a3,Out=set_union(a1, a2, a3)",
+"columns": [
+"a1",
+"a2",
+"a3",
+"Out"
+],
+"rows": [
+[
+"[1,2,1,4]",
+"[1,2]",
+"[8]",
+"[1,2,4,8]"
+],
+[
+"[2,4,2,8]",
+"[2,4]",
+"[16]",
+"[2,4,8,16]"
+],
+[
+"[3,6,3,12]",
+"[3,6]",
+"[24]",
+"[3,6,12,24]"
+]
+]
+},
+{
+"file": "set-union-function.md",
+"query": "datatable (Arr1: dynamic)\n[\n    dynamic(['A4', 'A2', 'A7', 'A2']), \n    dynamic(['C4', 'C7', 'C1', 'C4'])\n] \n| extend Out=set_union(Arr1, Arr1)",
+"columns": [
+"Arr1",
+"Out"
+],
+"rows": [
+[
+"[\"A4\",\"A2\",\"A7\",\"A2\"]",
+"[\"A4\",\"A2\",\"A7\"]"
+],
+[
+"[\"C4\",\"C7\",\"C1\",\"C4\"]",
+"[\"C4\",\"C7\",\"C1\"]"
+]
+]
+},
+{
+"file": "sign-function.md",
+"query": "print s1 = sign(-42), s2 = sign(0), s3 = sign(11.2)",
+"columns": [
+"s1",
+"s2",
+"s3"
+],
+"rows": [
+[
+"-1",
+"0",
+"1"
+]
+]
+},
+{
+"file": "sliding-window-counts-plugin.md",
+"query": "let start = datetime(2017 - 08 - 01);\nlet end = datetime(2017 - 08 - 07); \nlet lookbackWindow = 3d;  \nlet bin = 1d;\nlet T = datatable(UserId: string, Timestamp: datetime)\n    [\n    'Bob', datetime(2017 - 08 - 01), \n    'David', datetime(2017 - 08 - 01), \n    'David', datetime(2017 - 08 - 01), \n    'John', datetime(2017 - 08 - 01), \n    'Bob', datetime(2017 - 08 - 01), \n    'Ananda', datetime(2017 - 08 - 02),  \n    'Atul', datetime(2017 - 08 - 02), \n    'John', datetime(2017 - 08 - 02), \n    'Ananda', datetime(2017 - 08 - 03), \n    'Atul', datetime(2017 - 08 - 03), \n    'Atul', datetime(2017 - 08 - 03), \n    'John', datetime(2017 - 08 - 03), \n    'Bob', datetime(2017 - 08 - 03), \n    'Betsy', datetime(2017 - 08 - 04), \n    'Bob', datetime(2017 - 08 - 05), \n];\nT\n| evaluate sliding_window_counts(UserId, Timestamp, start, end, lookbackWindow, bin)",
+"columns": [
+"Timestamp",
+"Count",
+"dcount"
+],
+"rows": [
+[
+"2017-08-01 00:00:00.0000000",
+"5",
+"3"
+],
+[
+"2017-08-02 00:00:00.0000000",
+"8",
+"5"
+],
+[
+"2017-08-03 00:00:00.0000000",
+"13",
+"5"
+],
+[
+"2017-08-04 00:00:00.0000000",
+"9",
+"5"
+],
+[
+"2017-08-05 00:00:00.0000000",
+"7",
+"5"
+],
+[
+"2017-08-06 00:00:00.0000000",
+"2",
+"2"
+],
+[
+"2017-08-07 00:00:00.0000000",
+"1",
+"1"
+]
+]
+},
+{
+"file": "startofday-function.md",
+"query": "range offset from -1 to 1 step 1\n| project dayStart = startofday(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"dayStart"
+],
+"rows": [
+[
+"2016-12-31 00:00:00.0000000"
+],
+[
+"2017-01-01 00:00:00.0000000"
+],
+[
+"2017-01-02 00:00:00.0000000"
+]
+]
+},
+{
+"file": "startofmonth-function.md",
+"query": "range offset from -1 to 1 step 1\n| project monthStart = startofmonth(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"monthStart"
+],
+"rows": [
+[
+"2016-12-01 00:00:00.0000000"
+],
+[
+"2017-01-01 00:00:00.0000000"
+],
+[
+"2017-02-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "startofweek-function.md",
+"query": "range offset from -1 to 1 step 1\n| project weekStart = startofweek(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"weekStart"
+],
+"rows": [
+[
+"2016-12-25 00:00:00.0000000"
+],
+[
+"2017-01-01 00:00:00.0000000"
+],
+[
+"2017-01-08 00:00:00.0000000"
+]
+]
+},
+{
+"file": "startofweek-function.md",
+"query": "let startofweekFromMonday = (dateArg: datetime) {\n    datetime_add('day', 1, startofweek(datetime_add('day', -1, dateArg)))\n};\nlet data=datatable(Date: datetime, day: string)\n[\ndatetime(2025, 6, 14), \"Saturday\",\ndatetime(2025, 6, 15), \"Sunday\",\ndatetime(2025, 6, 16), \"Monday\",\ndatetime(2025, 6, 17), \"Tuesday\"\n];\ndata \n| extend MondayWeek=startofweekFromMonday(Date)",
+"columns": [
+"Date",
+"day",
+"MondayWeek"
+],
+"rows": [
+[
+"2025-06-14 00:00:00.0000000",
+"Saturday",
+"2025-06-09 00:00:00.0000000"
+],
+[
+"2025-06-15 00:00:00.0000000",
+"Sunday",
+"2025-06-09 00:00:00.0000000"
+],
+[
+"2025-06-16 00:00:00.0000000",
+"Monday",
+"2025-06-16 00:00:00.0000000"
+],
+[
+"2025-06-17 00:00:00.0000000",
+"Tuesday",
+"2025-06-16 00:00:00.0000000"
+]
+]
+},
+{
+"file": "startofyear-function.md",
+"query": "range offset from -1 to 1 step 1\n| project yearStart = startofyear(datetime(2017-01-01 10:10:17), offset)",
+"columns": [
+"yearStart"
+],
+"rows": [
+[
+"2016-01-01 00:00:00.0000000"
+],
+[
+"2017-01-01 00:00:00.0000000"
+],
+[
+"2018-01-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "stdev-aggregation-function.md",
+"query": "range x from 1 to 5 step 1\n| summarize make_list(x), stdev(x)",
+"columns": [
+"list_x",
+"stdev_x"
+],
+"rows": [
+[
+"[ 1, 2, 3, 4, 5]",
+"1.58113883008419"
+]
+]
+},
+{
+"file": "stdevif-aggregation-function.md",
+"query": "range x from 1 to 100 step 1\n| summarize stdevif(x, x % 2 == 0)",
+"columns": [
+"stdevif_x"
+],
+"rows": [
+[
+"29.1547594742265"
+]
+]
+},
+{
+"file": "stdevp-aggregation-function.md",
+"query": "range x from 1 to 5 step 1\n| summarize make_list(x), stdevp(x)",
+"columns": [
+"list_x",
+"stdevp_x"
+],
+"rows": [
+[
+"[ 1, 2, 3, 4, 5]",
+"1.4142135623731"
+]
+]
+},
+{
+"file": "strcat-array-function.md",
+"query": "print str = strcat_array(dynamic([1, 2, 3]), \"->\")",
+"columns": [
+"str"
+],
+"rows": [
+[
+"1->2->3"
+]
+]
+},
+{
+"file": "strcat-array-function.md",
+"query": "print str = strcat_array(dynamic([1, 2, 3]), '\"')",
+"columns": [
+"str"
+],
+"rows": [
+[
+"1\"2\"3"
+]
+]
+},
+{
+"file": "strcat-delim-function.md",
+"query": "print st = strcat_delim('-', 1, '2', 'A', 1s)",
+"columns": [
+"st"
+],
+"rows": [
+[
+"1-2-A-00:00:01"
+]
+]
+},
+{
+"file": "strcat-function.md",
+"query": "print str = strcat(\"hello\", \" \", \"world\")",
+"columns": [
+"str"
+],
+"rows": [
+[
+"hello world"
+]
+]
+},
+{
+"file": "strcmp-function.md",
+"query": "datatable(string1:string, string2:string) [\n    \"ABC\",\"ABC\",\n    \"abc\",\"ABC\",\n    \"ABC\",\"abc\",\n    \"abcde\",\"abc\"\n]\n| extend result = strcmp(string1,string2)",
+"columns": [
+"string1",
+"string2",
+"result"
+],
+"rows": [
+[
+"ABC",
+"ABC",
+"0"
+],
+[
+"abc",
+"ABC",
+"1"
+],
+[
+"ABC",
+"abc",
+"-1"
+],
+[
+"abcde",
+"abc",
+"1"
+]
+]
+},
+{
+"file": "string-size-function.md",
+"query": "print size = string_size(\"hello\")",
+"columns": [
+"size"
+],
+"rows": [
+[
+"5"
+]
+]
+},
+{
+"file": "string-size-function.md",
+"query": "print size = string_size(\"⒦⒰⒮⒯⒪\")",
+"columns": [
+"size"
+],
+"rows": [
+[
+"15"
+]
+]
+},
+{
+"file": "strlen-function.md",
+"query": "print length = strlen(\"hello\")",
+"columns": [
+"length"
+],
+"rows": [
+[
+"5"
+]
+]
+},
+{
+"file": "strlen-function.md",
+"query": "print length = strlen(\"⒦⒰⒮⒯⒪\")",
+"columns": [
+"length"
+],
+"rows": [
+[
+"5"
+]
+]
+},
+{
+"file": "strrep-function.md",
+"query": "print from_str = strrep('ABC', 2), from_int = strrep(123,3,'.'), from_time = strrep(3s,2,' ')",
+"columns": [
+"from_str",
+"from_int",
+"from_time"
+],
+"rows": [
+[
+"ABCABC",
+"123.123.123",
+"00:00:03 00:00:03"
+]
+]
+},
+{
+"file": "sumif-aggregation-function.md",
+"query": "let T = datatable(name:string, day_of_birth:long)\n[\n   \"John\", 9,\n   \"Paul\", 18,\n   \"George\", 25,\n   \"Ringo\", 7\n];\nT\n| summarize sumif(day_of_birth, strlen(name) > 4)",
+"columns": [
+"sumif_day_of_birth"
+],
+"rows": [
+[
+"32"
+]
+]
+},
+{
+"file": "summarize-operator.md",
+"query": "datatable(x:long)[]\n| summarize  count(x), countif(x > 0) , dcount(x), dcountif(x, x > 0)",
+"columns": [
+"count_x",
+"countif_",
+"dcount_x",
+"dcountif_x"
+],
+"rows": [
+[
+"0",
+"0",
+"0",
+"0"
+]
+]
+},
+{
+"file": "summarize-operator.md",
+"query": "datatable(x:long)[]\n| summarize  make_set(x), make_list(x)",
+"columns": [
+"set_x",
+"list_x"
+],
+"rows": [
+[
+"[]",
+"[]"
+]
+]
+},
+{
+"file": "summarize-operator.md",
+"query": "range x from 1 to 4 step 1\n| extend y = iff(x == 1, real(null), real(5))\n| summarize sum(y), avg(y)",
+"columns": [
+"sum_y",
+"avg_y"
+],
+"rows": [
+[
+"15",
+"5"
+]
+]
+},
+{
+"file": "summarize-operator.md",
+"query": "range x from 1 to 2 step 1\n| extend y = iff(x == 1, real(null), real(5))\n| summarize count(y)",
+"columns": [
+"count_y"
+],
+"rows": [
+[
+"2"
+]
+]
+},
+{
+"file": "summarize-operator.md",
+"query": "range x from 1 to 2 step 1\n| extend y = iff(x == 1, real(null), real(5))\n| summarize make_set(y), make_set(y)",
+"columns": [
+"set_y",
+"set_y1"
+],
+"rows": [
+[
+"[5.0]",
+"[5.0]"
+]
+]
+},
+{
+"file": "table-function.md",
+"query": "let T1 = print x=1;\nlet T2 = print x=2;\nlet _choose = (_selector:string)\n{\n    union\n    (T1 | where _selector == 'T1'),\n    (T2 | where _selector == 'T2')\n};\n_choose('T2')",
+"columns": [
+"x"
+],
+"rows": [
+[
+"2"
+]
+]
+},
+{
+"file": "todatetime-function.md",
+"query": "print todatetime('12-02-2022') == datetime('12-02-2022')",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "toint-function.md",
+"query": "print toint(\"123\") == 123\n|project Integer = print_0",
+"columns": [
+"Integer"
+],
+"rows": [
+[
+"true"
+]
+]
+},
+{
+"file": "toint-function.md",
+"query": "print toint(2.3)\n|project Integer = print_0",
+"columns": [
+"Integer"
+],
+"rows": [
+[
+"2"
+]
+]
+},
+{
+"file": "toscalar-function.md",
+"query": "let _dataset1 = datatable(x: long)[1, 2, 3, 4, 5];\nlet _dataset2 = datatable(x: long, y: long) [1, 2, 3, 4, 5, 6];\n_dataset1\n| join (_dataset2) on x \n| project x, y",
+"columns": [
+"x",
+"y"
+],
+"rows": [
+[
+"1",
+"2"
+],
+[
+"3",
+"4"
+],
+[
+"5",
+"6"
+]
+]
+},
+{
+"file": "toscalar-function.md",
+"query": "let Start = toscalar(print x=1);\nlet End = toscalar(range x from 1 to 9 step 1 | count);\nlet Step = toscalar(2);\nrange z from Start to End step Step | extend start=Start, end=End, step=Step",
+"columns": [
+"z",
+"start",
+"end",
+"step"
+],
+"rows": [
+[
+"1",
+"1",
+"9",
+"2"
+],
+[
+"3",
+"1",
+"9",
+"2"
+],
+[
+"5",
+"1",
+"9",
+"2"
+],
+[
+"7",
+"1",
+"9",
+"2"
+],
+[
+"9",
+"1",
+"9",
+"2"
+]
+]
+},
+{
+"file": "totimespan-function.md",
+"query": "let value=5;\nprint minsStr=totimespan(\"0.00:03:00\"), days=totimespan(4d), hour=totimespan(value * 1h), \n      mins=totimespan(value * 2m), seconds=totimespan(5 * 4s), timespanMin=timespan(25min)",
+"columns": [
+"minsStr",
+"days",
+"hour",
+"mins",
+"seconds",
+"timespanMin"
+],
+"rows": [
+[
+"00:03:00",
+"4.00:00:00",
+"05:00:00",
+"00:10:00",
+"00:00:20",
+"00:25:00"
+]
+]
+},
+{
+"file": "trim-end-function.md",
+"query": "let string_to_trim = @\"bing.com\";\nlet substring = \".com\";\nprint string_to_trim = string_to_trim,trimmed_string = trim_end(substring,string_to_trim)",
+"columns": [
+"string_to_trim",
+"trimmed_string"
+],
+"rows": [
+[
+"bing.com",
+"bing"
+]
+]
+},
+{
+"file": "trim-end-function.md",
+"query": "let string_to_trim = @\"    Hello, world!    \";\nlet substring = @\"\\s+\";\nprint\n    string_to_trim = string_to_trim,\n    trimmed_end = trim_end(substring, string_to_trim)",
+"columns": [
+"string_to_trim",
+"trimmed_end"
+],
+"rows": [
+[
+"Hello, world!",
+"Hello, world!"
+]
+]
+},
+{
+"file": "trim-function.md",
+"query": "let string_to_trim = @\"--https://bing.com--\";\nlet substring = \"--\";\nprint string_to_trim = string_to_trim, trimmed_string = trim(substring,string_to_trim)",
+"columns": [
+"string_to_trim",
+"trimmed_string"
+],
+"rows": [
+[
+"--https://bing.com--",
+"https://bing.com"
+]
+]
+},
+{
+"file": "trim-function.md",
+"query": "range x from 1 to 5 step 1\n| project str = strcat(\"-  \",\"Te st\",x,@\"// $\")\n| extend trimmed_str = trim(@\"[^\\w]+\",str)",
+"columns": [
+"str",
+"trimmed_str"
+],
+"rows": [
+[
+"-  Te st1// $",
+"Te st1"
+],
+[
+"-  Te st2// $",
+"Te st2"
+],
+[
+"-  Te st3// $",
+"Te st3"
+],
+[
+"-  Te st4// $",
+"Te st4"
+],
+[
+"-  Te st5// $",
+"Te st5"
+]
+]
+},
+{
+"file": "trim-function.md",
+"query": "let string_to_trim = @\"    Hello, world!    \";\nlet substring = @\"\\s+\";\nprint\n    string_to_trim = string_to_trim,\n    trimmed_string = trim(substring, string_to_trim)",
+"columns": [
+"string_to_trim",
+"trimmed_string"
+],
+"rows": [
+[
+"Hello, world!",
+"Hello, world!"
+]
+]
+},
+{
+"file": "trim-start-function.md",
+"query": "let string_to_trim = @\"https://bing.com\";\nlet substring = \"https://\";\nprint string_to_trim = string_to_trim,trimmed_string = trim_start(substring,string_to_trim)",
+"columns": [
+"string_to_trim",
+"trimmed_string"
+],
+"rows": [
+[
+"https://bing.com",
+"bing.com"
+]
+]
+},
+{
+"file": "trim-start-function.md",
+"query": "range x from 1 to 5 step 1\n| project str = strcat(\"-  \",\"Te st\",x,@\"// $\")\n| extend trimmed_str = trim_start(@\"[^\\w]+\",str)",
+"columns": [
+"str",
+"trimmed_str"
+],
+"rows": [
+[
+"-  Te st1// $",
+"Te st1// $"
+],
+[
+"-  Te st2// $",
+"Te st2// $"
+],
+[
+"-  Te st3// $",
+"Te st3// $"
+],
+[
+"-  Te st4// $",
+"Te st4// $"
+],
+[
+"-  Te st5// $",
+"Te st5// $"
+]
+]
+},
+{
+"file": "trim-start-function.md",
+"query": "let string_to_trim = @\"    Hello, world!    \";\nlet substring = @\"\\s+\";\nprint\n    string_to_trim = string_to_trim,\n    trimmed_start = trim_start(substring, string_to_trim)",
+"columns": [
+"string_to_trim",
+"trimmed_start"
+],
+"rows": [
+[
+"Hello, world!",
+"Hello, world!"
+]
+]
+},
+{
+"file": "unicode-codepoints-from-string-function.md",
+"query": "print arr = unicode_codepoints_from_string(\"⒦⒰⒮⒯⒪\")",
+"columns": [
+"arr"
+],
+"rows": [
+[
+"[9382, 9392, 9390, 9391, 9386]"
+]
+]
+},
+{
+"file": "unicode-codepoints-from-string-function.md",
+"query": "print arr = unicode_codepoints_from_string(\"קוסטו - Kusto\")",
+"columns": [
+"arr"
+],
+"rows": [
+[
+"[1511, 1493, 1505, 1496, 1493, 32, 45, 32, 75, 117, 115, 116, 111]"
+]
+]
+},
+{
+"file": "unicode-codepoints-from-string-function.md",
+"query": "print str = unicode_codepoints_to_string(unicode_codepoints_from_string(\"Kusto\"))",
+"columns": [
+"str"
+],
+"rows": [
+[
+"Kusto"
+]
+]
+},
+{
+"file": "unicode-codepoints-to-string-function.md",
+"query": "print str = unicode_codepoints_to_string(75, 117, 115, 116, 111)",
+"columns": [
+"str"
+],
+"rows": [
+[
+"Kusto"
+]
+]
+},
+{
+"file": "unicode-codepoints-to-string-function.md",
+"query": "print str = unicode_codepoints_to_string(dynamic([75, 117, 115, 116, 111]))",
+"columns": [
+"str"
+],
+"rows": [
+[
+"Kusto"
+]
+]
+},
+{
+"file": "unicode-codepoints-to-string-function.md",
+"query": "print str = unicode_codepoints_to_string(dynamic([75, 117, 115]), 116, 111)",
+"columns": [
+"str"
+],
+"rows": [
+[
+"Kusto"
+]
+]
+},
+{
+"file": "unicode-codepoints-to-string-function.md",
+"query": "print str = unicode_codepoints_to_string(range(48,57), range(65,90), range(97,122))",
+"columns": [
+"str"
+],
+"rows": [
+[
+"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+]
+]
+},
+{
+"file": "union-operator.md",
+"query": "// Using union isfuzzy=true to access non-existing view:                                     \nlet View_1 = view () { print x=1 };\nlet View_2 = view () { print x=1 };\nlet OtherView_1 = view () { print x=1 };\nunion isfuzzy=true\n(View_1 | where x > 0), \n(View_2 | where x > 0),\n(View_3 | where x > 0)\n| count",
+"columns": [
+"Count"
+],
+"rows": [
+[
+"2"
+]
+]
+},
+{
+"file": "union-operator.md",
+"query": "// Using union isfuzzy=true and wildcard access:\nlet View_1 = view () { print x=1 };\nlet View_2 = view () { print x=1 };\nlet OtherView_1 = view () { print x=1 };\nunion isfuzzy=true View*, SomeView*, OtherView*\n| count",
+"columns": [
+"Count"
+],
+"rows": [
+[
+"3"
+]
+]
+},
+{
+"file": "union-operator.md",
+"query": "let View_1 = view () { print x=1 };\nlet View_2 = view () { print x=toint(2) };\nunion withsource=TableName View_1, View_2",
+"columns": [
+"TableName",
+"x_long",
+"x_int"
+],
+"rows": [
+[
+"View_1",
+"1",
+""
+],
+[
+"View_2",
+"",
+"2"
+]
+]
+},
+{
+"file": "union-operator.md",
+"query": "let View_1 = view () { print x=1 };\nlet View_2 = view () { print x=toint(2) };\nlet View_3 = view () { print x_long=3 };\nunion withsource=TableName View_1, View_2, View_3",
+"columns": [
+"TableName",
+"x_long1",
+"x_int",
+"x_long"
+],
+"rows": [
+[
+"View_1",
+"1",
+"",
+""
+],
+[
+"View_2",
+"",
+"2",
+""
+],
+[
+"View_3",
+"",
+"",
+"3"
+]
+]
+},
+{
+"file": "unixtime-microseconds-todatetime-function.md",
+"query": "print date_time = unixtime_microseconds_todatetime(1546300800000000)",
+"columns": [
+"date_time"
+],
+"rows": [
+[
+"2019-01-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "unixtime-milliseconds-todatetime-function.md",
+"query": "print date_time = unixtime_milliseconds_todatetime(1546300800000)",
+"columns": [
+"date_time"
+],
+"rows": [
+[
+"2019-01-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "unixtime-nanoseconds-todatetime-function.md",
+"query": "print date_time = unixtime_nanoseconds_todatetime(1546300800000000000)",
+"columns": [
+"date_time"
+],
+"rows": [
+[
+"2019-01-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "unixtime-seconds-todatetime-function.md",
+"query": "print date_time = unixtime_seconds_todatetime(1546300800)",
+"columns": [
+"date_time"
+],
+"rows": [
+[
+"2019-01-01 00:00:00.0000000"
+]
+]
+},
+{
+"file": "url-decode-function.md",
+"query": "let url = @'https%3a%2f%2fwww.bing.com%2f';\nprint original = url, decoded = url_decode(url)",
+"columns": [
+"original",
+"decoded"
+],
+"rows": [
+[
+"https%3a%2f%2fwww.bing.com%2f",
+"https://www.bing.com/"
+]
+]
+},
+{
+"file": "variance-aggregation-function.md",
+"query": "range x from 1 to 5 step 1\n| summarize make_list(x), variance(x)",
+"columns": [
+"list_x",
+"variance_x"
+],
+"rows": [
+[
+"[ 1, 2, 3, 4, 5]",
+"2.5"
+]
+]
+},
+{
+"file": "varianceif-aggregation-function.md",
+"query": "range x from 1 to 100 step 1\n| summarize varianceif(x, x%2 == 0)",
+"columns": [
+"varianceif_x"
+],
+"rows": [
+[
+"850"
+]
+]
+},
+{
+"file": "zip-function.md",
+"query": "print zip(dynamic([1,3,5]), dynamic([2,4,6]))",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"[[1,2],[3,4],[5,6]]"
+]
+]
+},
+{
+"file": "zip-function.md",
+"query": "print zip(dynamic([\"A\", 1, 1.5]), dynamic([{}, \"B\"]))",
+"columns": [
+"print_0"
+],
+"rows": [
+[
+"[[\"A\",{}], [1,\"B\"], [1.5, null]]"
+]
+]
+}
+]
