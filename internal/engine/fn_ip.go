@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/hex"
 	"math/bits"
 	"net/netip"
 	"regexp"
@@ -119,6 +120,11 @@ func flatten(values []any) []any {
 	return out
 }
 
+// longIPv4 is the IPv4 address of a 32-bit number.
+func longIPv4(n int64) netip.Addr {
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+}
+
 func init() {
 	families := []struct {
 		name  string
@@ -126,81 +132,50 @@ func init() {
 		bits  int
 	}{{"ipv4", ipv4, 32}, {"ipv6", ipv6, 128}}
 	for _, family := range families {
-		parse, bits := family.parse, family.bits
+		parse, bits := func(v any) (netip.Prefix, bool) { return family.parse(str(v)) }, family.bits
 		// compare compares two addresses within the smaller prefix, or the
 		// optional mask argument.
-		compare := func(a []any) (int, bool) {
-			x, ok1 := parse(str(a[0]))
-			y, ok2 := parse(str(a[1]))
-			if !ok1 || !ok2 {
-				return 0, false
+		compare := func(result func(c int) any) func([]any) any {
+			return func(a []any) any {
+				x, ok1 := parse(a[0])
+				y, ok2 := parse(a[1])
+				if !ok1 || !ok2 {
+					return nil
+				}
+				x, ok1 = withMask(x, a, 2, bits)
+				y, ok2 = withMask(y, a, 2, bits)
+				if !ok1 || !ok2 {
+					return nil
+				}
+				return result(comparePrefixes(x, y))
 			}
-			x, ok1 = withMask(x, a, 2, bits)
-			y, ok2 = withMask(y, a, 2, bits)
-			if !ok1 || !ok2 {
-				return 0, false
-			}
-			return comparePrefixes(x, y), true
 		}
-		register(family.name+"_compare", 2, 3, ret(value.Long), func(a []any) any {
-			if c, ok := compare(a); ok {
-				return int64(c)
-			}
-			return nil
-		})
-		register(family.name+"_is_match", 2, 3, ret(value.Bool), func(a []any) any {
-			if c, ok := compare(a); ok {
-				return c == 0
-			}
-			return nil
-		})
-		register(family.name+"_is_in_range", 2, 2, ret(value.Bool), func(a []any) any {
-			ip, ok1 := parse(str(a[0]))
-			r, ok2 := parse(str(a[1]))
-			if !ok1 || !ok2 {
-				return nil
-			}
+		register(family.name+"_compare", 2, 3, ret(value.Long), compare(func(c int) any { return int64(c) }))
+		register(family.name+"_is_match", 2, 3, ret(value.Bool), compare(func(c int) any { return c == 0 }))
+		register(family.name+"_is_in_range", 2, 2, ret(value.Bool), typed2(parse, parse, func(ip, r netip.Prefix) any {
 			return r.Masked().Contains(ip.Addr())
-		})
-		register(family.name+"_is_in_any_range", 2, 64, ret(value.Bool), func(a []any) any {
-			ip, ok := parse(str(a[0]))
-			if !ok {
-				return nil
-			}
+		}))
+		register(family.name+"_is_in_any_range", 2, 64, ret(value.Bool), typedRest(parse, func(ip netip.Prefix, a []any) any {
 			for _, v := range flatten(a[1:]) {
-				if r, ok := parse(str(v)); ok && r.Masked().Contains(ip.Addr()) {
+				if r, ok := parse(v); ok && r.Masked().Contains(ip.Addr()) {
 					return true
 				}
 			}
 			return false
-		})
+		}))
 	}
-	register("ipv4_is_private", 1, 1, ret(value.Bool), func(a []any) any {
-		p, ok := ipv4(str(a[0]))
-		if !ok {
-			return nil
-		}
-		return p.Addr().IsPrivate()
-	})
-	register("parse_ipv4", 1, 1, ret(value.Long), func(a []any) any {
-		p, ok := ipv4(str(a[0]))
-		if !ok {
-			return nil
-		}
-		m := p.Masked()
-		return ipv4Long(m.Addr())
-	})
-	register("parse_ipv4_mask", 2, 2, ret(value.Long), func(a []any) any {
-		p, ok := ipv4(str(a[0]))
-		if !ok {
-			return nil
-		}
-		p, ok = withMask(p, a, 1, 32)
+	ipv4Arg := func(v any) (netip.Prefix, bool) { return ipv4(str(v)) }
+	ipv6Arg := func(v any) (netip.Prefix, bool) { return ipv6(str(v)) }
+	onIPv4 := func(f func(p netip.Prefix) any) func([]any) any { return typed1(ipv4Arg, f) }
+	register("ipv4_is_private", 1, 1, ret(value.Bool), onIPv4(func(p netip.Prefix) any { return p.Addr().IsPrivate() }))
+	register("parse_ipv4", 1, 1, ret(value.Long), onIPv4(func(p netip.Prefix) any { return ipv4Long(p.Masked().Addr()) }))
+	register("parse_ipv4_mask", 2, 2, ret(value.Long), typedRest(ipv4Arg, func(p netip.Prefix, a []any) any {
+		p, ok := withMask(p, a, 1, 32)
 		if !ok {
 			return nil
 		}
 		return ipv4Long(p.Masked().Addr())
-	})
+	}))
 	format := func(withPrefix bool) func([]any) any {
 		return func(a []any) any {
 			var addr netip.Addr
@@ -209,7 +184,7 @@ func init() {
 				if n < 0 || n > 0xFFFFFFFF {
 					return ""
 				}
-				addr = netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+				addr = longIPv4(n)
 			} else {
 				p, ok := ipv4(str(a[0]))
 				if !ok {
@@ -233,11 +208,9 @@ func init() {
 	}
 	register("format_ipv4", 1, 2, ret(value.String), format(false))
 	register("format_ipv4_mask", 1, 2, ret(value.String), format(true))
-	register("ipv4_range_to_cidr_list", 2, 2, ret(value.Dynamic), func(a []any) any {
-		from, ok1 := ipv4(str(a[0]))
-		to, ok2 := ipv4(str(a[1]))
+	cidrs := func(from, to netip.Prefix) any {
 		lo, hi := ipv4Long(from.Addr()), ipv4Long(to.Addr())
-		if !ok1 || !ok2 || lo > hi {
+		if lo > hi {
 			return nil
 		}
 		// The largest aligned blocks that cover the range.
@@ -250,37 +223,23 @@ func init() {
 			for size > hi-lo+1 {
 				size /= 2
 			}
-			out = append(out, netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(lo >> 24), byte(lo >> 16), byte(lo >> 8), byte(lo)}), 32-bits.Len64(uint64(size))+1).String())
+			out = append(out, netip.PrefixFrom(longIPv4(lo), 32-bits.Len64(uint64(size))+1).String())
 			lo += size
 		}
 		return out
-	})
-	register("ipv4_netmask_suffix", 1, 1, ret(value.Long), func(a []any) any {
-		p, ok := ipv4(str(a[0]))
-		if !ok {
-			return nil
-		}
-		return int64(p.Bits())
-	})
-	register("parse_ipv6", 1, 1, ret(value.String), func(a []any) any {
-		p, ok := ipv6(str(a[0]))
-		if !ok {
-			return nil
-		}
+	}
+	register("ipv4_range_to_cidr_list", 2, 2, ret(value.Dynamic), typed2(ipv4Arg, ipv4Arg, cidrs))
+	register("ipv4_netmask_suffix", 1, 1, ret(value.Long), onIPv4(func(p netip.Prefix) any { return int64(p.Bits()) }))
+	register("parse_ipv6", 1, 1, ret(value.String), typed1(ipv6Arg, func(p netip.Prefix) any {
 		return expandIPv6(p.Masked().Addr())
-	})
-	register("parse_ipv6_mask", 2, 2, ret(value.String), func(a []any) any {
-		p, ok := ipv6(str(a[0]))
-		if !ok {
-			return nil
-		}
-		bits, ok := toLong(a[1])
-		if !ok || bits < 0 || bits > 128 {
+	}))
+	register("parse_ipv6_mask", 2, 2, ret(value.String), typed2(ipv6Arg, toLong, func(p netip.Prefix, bits int64) any {
+		if bits < 0 || bits > 128 {
 			return nil
 		}
 		p = netip.PrefixFrom(p.Addr(), min(int(bits), p.Bits()))
 		return expandIPv6(p.Masked().Addr())
-	})
+	}))
 	hasIPv4 := func(prefix bool) func([]any) any {
 		return func(a []any) any {
 			found := ipv4sIn(str(a[0]))
@@ -307,10 +266,7 @@ func expandIPv6(a netip.Addr) string {
 	b := a.As16()
 	parts := make([]string, 8)
 	for k := range parts {
-		parts[k] = strconv.FormatUint(uint64(b[2*k])<<8|uint64(b[2*k+1]), 16)
-		for len(parts[k]) < 4 {
-			parts[k] = "0" + parts[k]
-		}
+		parts[k] = hex.EncodeToString(b[2*k : 2*k+2])
 	}
 	return strings.Join(parts, ":")
 }
