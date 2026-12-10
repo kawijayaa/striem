@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -12,11 +13,11 @@ import (
 func typeRegex(t value.Type) string {
 	switch t {
 	case value.Long, value.Int:
-		return `(-?\d+)`
+		return `-?\d+`
 	case value.Real, value.Decimal:
-		return `(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)`
+		return `-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?`
 	case value.Bool:
-		return `((?i:true|false))`
+		return `(?i:true|false)`
 	}
 	return ""
 }
@@ -74,14 +75,20 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 				}
 				typ = outputType(typ)
 			}
-			columns = append(columns, column{name: unquoteName(item.Name), typ: typ})
-			if r := typeRegex(typ); r != "" && spec.Kind != "relaxed" {
-				pattern.WriteString(r)
-			} else if last {
-				pattern.WriteString("(.*)")
-			} else {
-				pattern.WriteString("(.*?)")
+			// Named groups keep the user's own groups in regex constants from
+			// shifting the columns. Regex mode is greedy unless flags has U;
+			// relaxed mode falls back to any text when the type does not match.
+			inner := ".*?"
+			if last || spec.Kind == "regex" {
+				inner = ".*"
 			}
+			if r := typeRegex(typ); r != "" && spec.Kind == "relaxed" {
+				inner = r + "|" + inner
+			} else if r != "" {
+				inner = r
+			}
+			fmt.Fprintf(&pattern, "(?P<p%d>%s)", len(columns), inner)
+			columns = append(columns, column{name: unquoteName(item.Name), typ: typ})
 		}
 	}
 	text := pattern.String()
@@ -100,42 +107,37 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 	where := op.Kind == "parse-where"
 	f := source.eval
 	x.charge(t.Rows * len(columns))
+	groups := make([]int, len(columns))
+	for k := range groups {
+		groups[k] = re.SubexpIndex(fmt.Sprintf("p%d", k))
+	}
 	for i := 0; i < t.Rows; i++ {
 		x.check()
+		// Strict kinds treat a typed column that does not convert as no match.
 		match := re.FindStringSubmatch(toStr(f(i)))
-		if match == nil {
+		row := make([]any, len(columns))
+		failed := match == nil
+		for k, c := range columns {
+			if failed {
+				break
+			}
+			s := match[groups[k]]
+			if c.typ == value.String || c.typ == value.Dynamic {
+				row[k] = s
+			} else if row[k] = value.Convert(strings.TrimSpace(s), c.typ); row[k] == nil {
+				failed = spec.Kind != "relaxed"
+			}
+		}
+		if failed {
 			if where {
 				continue
 			}
 			for k, c := range columns {
-				var v any
+				row[k] = nil
 				if c.typ == value.String {
-					v = ""
+					row[k] = ""
 				}
-				values[k] = append(values[k], v)
 			}
-			keep = append(keep, int32(i))
-			continue
-		}
-		failed := false
-		row := make([]any, len(columns))
-		for k, c := range columns {
-			s := ""
-			if k+1 < len(match) {
-				s = match[k+1]
-			}
-			if c.typ == value.String || c.typ == value.Dynamic {
-				row[k] = s
-				continue
-			}
-			v := value.Convert(s, c.typ)
-			if v == nil && spec.Kind != "relaxed" {
-				failed = true
-			}
-			row[k] = v
-		}
-		if failed && where {
-			continue
 		}
 		for k := range columns {
 			values[k] = append(values[k], row[k])
