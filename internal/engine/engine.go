@@ -158,10 +158,6 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 					x.settings[strings.ToLower(s.Name)] = c.eval(0)
 				}
 			}
-		case *syntax.QueryParametersStatement:
-			return nil, errorAt(s, "declare query_parameters is not supported")
-		case *syntax.PatternStatement:
-			return nil, errorAt(s, "declare pattern is not supported")
 		case *syntax.ControlStatement:
 			return nil, errorAt(s, "%s statements are not supported", s.Kind)
 		}

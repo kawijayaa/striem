@@ -75,11 +75,10 @@ func parseStatement(tokens []Token) (Statement, []ParseError) {
 	case "let":
 		return parseLet(tokens)
 	case "declare":
-		if len(tokens) > 1 && lower(tokens[1]) == "query_parameters" {
-			return parseQueryParameters(tokens)
-		}
-		if len(tokens) > 1 && lower(tokens[1]) == "pattern" {
-			return parsePattern(tokens)
+		// declare pattern and declare query_parameters are not run, so
+		// the kind keeps the second word for the engine's error.
+		if len(tokens) > 1 {
+			first += " " + lower(tokens[1])
 		}
 		return &ControlStatement{Kind: first, Raw: tokens, Span: span}, nil
 	case "set":
@@ -385,9 +384,6 @@ func parseOperator(tokens []Token) (Operator, []ParseError) {
 	}
 	if kind == "top-nested" {
 		return parseTopNested(op, stripQueryHints(body))
-	}
-	if kind == "reduce" {
-		return parseReduce(op, stripQueryHints(body))
 	}
 	if kind != "as" {
 		body = stripQueryHints(body)

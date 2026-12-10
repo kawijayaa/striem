@@ -69,28 +69,6 @@ type ControlStatement struct {
 	Span Span
 }
 
-// PatternStatement is declare pattern Name [= (Params)[Path] { Entries }].
-// A pattern without entries is declared empty.
-type PatternStatement struct {
-	Name    string
-	Params  []string
-	Path    string
-	HasPath bool
-	Entries []PatternEntry
-	Span    Span
-}
-
-// PatternEntry maps argument values (and a path value) to a query.
-type PatternEntry struct {
-	Args []string
-	Path string
-	Body *Pipeline
-	Span Span
-}
-
-func (*PatternStatement) statementNode()   {}
-func (s *PatternStatement) NodeSpan() Span { return s.Span }
-
 // SetStatement is set Option [= Value], a request option.
 type SetStatement struct {
 	Name  string
@@ -100,15 +78,6 @@ type SetStatement struct {
 
 func (*SetStatement) statementNode()   {}
 func (s *SetStatement) NodeSpan() Span { return s.Span }
-
-// QueryParametersStatement declares request-supplied scalar values.
-type QueryParametersStatement struct {
-	Parameters []FunctionParameter
-	Span       Span
-}
-
-func (*QueryParametersStatement) statementNode()   {}
-func (s *QueryParametersStatement) NodeSpan() Span { return s.Span }
 
 func (*ControlStatement) statementNode()   {}
 func (s *ControlStatement) NodeSpan() Span { return s.Span }
@@ -283,15 +252,6 @@ type TopNestedLevel struct {
 
 type TopNestedSpec struct{ Levels []TopNestedLevel }
 
-// ReduceSpec is reduce [kind = source] by By [with threshold, characters].
-type ReduceSpec struct {
-	Source     bool
-	By         Expression
-	Threshold  Expression
-	Characters Expression
-}
-
-func (ReduceSpec) operatorBody()     {}
 func (TopHittersSpec) operatorBody() {}
 func (TopNestedSpec) operatorBody()  {}
 
