@@ -80,11 +80,11 @@ func parseStatement(tokens []Token) (Statement, []ParseError) {
 		if len(tokens) > 1 {
 			first += " " + lower(tokens[1])
 		}
-		return &ControlStatement{Kind: first, Raw: tokens, Span: span}, nil
+		return &ControlStatement{Kind: first, Span: span}, nil
 	case "set":
 		return parseSet(tokens)
 	case "alias", "restrict":
-		return &ControlStatement{Kind: first, Raw: tokens, Span: span}, nil
+		return &ControlStatement{Kind: first, Span: span}, nil
 	default:
 		pipeline, errs := parsePipeline(tokens)
 		return &ExpressionStatement{Pipeline: pipeline, Span: span}, errs
@@ -112,7 +112,7 @@ func parseSet(tokens []Token) (Statement, []ParseError) {
 }
 
 func parseLet(tokens []Token) (Statement, []ParseError) {
-	statement := &LetStatement{Raw: tokens, Span: tokensSpan(tokens)}
+	statement := &LetStatement{Span: tokensSpan(tokens)}
 	equal := topLevelToken(tokens, "=")
 	if equal < 2 {
 		return statement, []ParseError{{Code: "KQLP0101", Message: "expected 'let name = expression'", Span: statement.Span}}
@@ -231,7 +231,7 @@ func flattenPipelineParentheses(tokens []Token) ([]Token, []ParseError) {
 }
 
 func parseSource(tokens []Token) (Source, []ParseError) {
-	source := Source{Kind: "expression", Raw: tokens, Span: tokensSpan(tokens)}
+	source := Source{Kind: "expression", Span: tokensSpan(tokens)}
 	if tokens[0].Text == "." {
 		return parseManagement(source, tokens)
 	}

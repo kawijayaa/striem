@@ -54,7 +54,6 @@ type LetStatement struct {
 	Value    Expression
 	Pipeline *Pipeline
 	Function *FunctionDefinition
-	Raw      []Token
 	Span     Span
 }
 
@@ -65,7 +64,6 @@ func (s *LetStatement) NodeSpan() Span { return s.Span }
 // directly produce a SQL relation: alias, declare, restrict, or set.
 type ControlStatement struct {
 	Kind string
-	Raw  []Token
 	Span Span
 }
 
@@ -108,7 +106,6 @@ type Source struct {
 	From    Expression
 	To      Expression
 	Step    Expression
-	Raw     []Token
 	Span    Span
 }
 

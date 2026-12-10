@@ -6,19 +6,16 @@ import "strings"
 // pipeline. Only the documented table metadata forms are validated here;
 // other commands remain opaque and require a command runtime.
 type ManagementCommand struct {
-	Kind   string
-	Tables []string
-	Table  string
-	Format string
-	Raw    []Token
-	Span   Span
+	Kind  string
+	Table string
+	Span  Span
 }
 
 func (command *ManagementCommand) NodeSpan() Span { return command.Span }
 
 func parseManagement(source Source, tokens []Token) (Source, []ParseError) {
 	source.Kind = "management"
-	command := &ManagementCommand{Raw: tokens, Span: source.Span}
+	command := &ManagementCommand{Span: source.Span}
 	source.Command = command
 	fail := func(message string) (Source, []ParseError) {
 		return source, []ParseError{{Code: "KQLP0250", Message: message, Span: source.Span}}
@@ -50,11 +47,9 @@ func parseManagement(source Source, tokens []Token) (Source, []ParseError) {
 			return fail("show tables requires a nonempty table list")
 		}
 		for _, part := range parts {
-			name, ok := managementName(part)
-			if !ok {
+			if _, ok := managementName(part); !ok {
 				return fail("show tables requires table names separated by commas")
 			}
-			command.Tables = append(command.Tables, name)
 		}
 		return source, nil
 	}
@@ -87,11 +82,9 @@ func parseManagement(source Source, tokens []Token) (Source, []ParseError) {
 	command.Kind = "show.table.schema"
 	tail := tokens[formatAt:]
 	if len(tail) == 1 && (lower(tail[0]) == "cslschema" || lower(tail[0]) == "kqlschema") {
-		command.Format = "csl"
 		return source, nil
 	}
 	if len(tail) == 3 && lower(tail[0]) == "schema" && lower(tail[1]) == "as" && lower(tail[2]) == "json" {
-		command.Format = "json"
 		return source, nil
 	}
 	return fail("expected cslschema, kqlschema or schema as json")
