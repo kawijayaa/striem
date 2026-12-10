@@ -236,18 +236,13 @@ func searchMatcher(term string, caseSensitive bool) func(string) bool {
 		return re.MatchString
 	}
 	switch {
+	case leading && trailing && caseSensitive:
+		return containsCSMatcher(core)
 	case leading && trailing:
-		if caseSensitive {
-			return func(s string) bool { return strings.Contains(s, core) }
-		}
-		lower := strings.ToLower(core)
-		return func(s string) bool { return containsFold(s, lower) }
-	case trailing:
-		return hasPrefixMatcher(core, caseSensitive)
-	case leading:
-		return hasSuffixMatcher(core, caseSensitive)
+		return containsMatcher(core)
 	}
-	return hasMatcher(core, caseSensitive)
+	// A * frees the edge it sits on.
+	return termMatcher(core, caseSensitive, !leading, !trailing)
 }
 
 func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {

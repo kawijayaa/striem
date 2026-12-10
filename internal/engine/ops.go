@@ -126,44 +126,42 @@ func stringPredicate(left, right *cexpr, negated bool, match func(a, b string) b
 	}), left, right)
 }
 
+// stringMatchers builds the matcher of each string operator from its term.
+var stringMatchers = map[string]func(term string) func(string) bool{
+	"has":           func(t string) func(string) bool { return termMatcher(t, false, true, true) },
+	"has_cs":        func(t string) func(string) bool { return termMatcher(t, true, true, true) },
+	"hasprefix":     func(t string) func(string) bool { return termMatcher(t, false, true, false) },
+	"hasprefix_cs":  func(t string) func(string) bool { return termMatcher(t, true, true, false) },
+	"hassuffix":     func(t string) func(string) bool { return termMatcher(t, false, false, true) },
+	"hassuffix_cs":  func(t string) func(string) bool { return termMatcher(t, true, false, true) },
+	"contains":      containsMatcher,
+	"contains_cs":   containsCSMatcher,
+	"containscs":    containsCSMatcher,
+	"startswith":    func(t string) func(string) bool { return func(s string) bool { return hasPrefixFold(s, t) } },
+	"startswith_cs": func(t string) func(string) bool { return func(s string) bool { return strings.HasPrefix(s, t) } },
+	"endswith":      func(t string) func(string) bool { return func(s string) bool { return hasSuffixFold(s, t) } },
+	"endswith_cs":   func(t string) func(string) bool { return func(s string) bool { return strings.HasSuffix(s, t) } },
+}
+
 // stringOperator returns a matcher factory for the string operators.
 func stringOperator(op string) (func(term string) func(string) bool, bool, bool) {
 	negated := strings.HasPrefix(op, "!") || strings.HasPrefix(op, "not")
-	base := strings.TrimPrefix(strings.TrimPrefix(op, "!"), "not")
-	switch base {
-	case "has":
-		return func(t string) func(string) bool { return hasMatcher(t, false) }, negated, true
-	case "has_cs":
-		return func(t string) func(string) bool { return hasMatcher(t, true) }, negated, true
-	case "hasprefix":
-		return func(t string) func(string) bool { return hasPrefixMatcher(t, false) }, negated, true
-	case "hasprefix_cs":
-		return func(t string) func(string) bool { return hasPrefixMatcher(t, true) }, negated, true
-	case "hassuffix":
-		return func(t string) func(string) bool { return hasSuffixMatcher(t, false) }, negated, true
-	case "hassuffix_cs":
-		return func(t string) func(string) bool { return hasSuffixMatcher(t, true) }, negated, true
-	case "contains":
-		return func(t string) func(string) bool {
-			lower := strings.ToLower(t)
-			return func(s string) bool { return containsFold(s, lower) }
-		}, negated, true
-	case "contains_cs", "containscs":
-		return func(t string) func(string) bool { return func(s string) bool { return strings.Contains(s, t) } }, negated, true
-	case "startswith":
-		return func(t string) func(string) bool {
-			return func(s string) bool { return len(s) >= len(t) && strings.EqualFold(s[:len(t)], t) }
-		}, negated, true
-	case "startswith_cs":
-		return func(t string) func(string) bool { return func(s string) bool { return strings.HasPrefix(s, t) } }, negated, true
-	case "endswith":
-		return func(t string) func(string) bool {
-			return func(s string) bool { return len(s) >= len(t) && strings.EqualFold(s[len(s)-len(t):], t) }
-		}, negated, true
-	case "endswith_cs":
-		return func(t string) func(string) bool { return func(s string) bool { return strings.HasSuffix(s, t) } }, negated, true
-	}
-	return nil, false, false
+	pred, ok := stringMatchers[strings.TrimPrefix(strings.TrimPrefix(op, "!"), "not")]
+	return pred, negated, ok
+}
+
+func containsMatcher(term string) func(string) bool {
+	lower := strings.ToLower(term)
+	return func(s string) bool { return containsFold(s, lower) }
+}
+
+func containsCSMatcher(term string) func(string) bool {
+	return func(s string) bool { return strings.Contains(s, term) }
+}
+
+func hasPrefixFold(s, t string) bool { return len(s) >= len(t) && strings.EqualFold(s[:len(t)], t) }
+func hasSuffixFold(s, t string) bool {
+	return len(s) >= len(t) && strings.EqualFold(s[len(s)-len(t):], t)
 }
 
 func isAlnum(c byte) bool {
@@ -256,25 +254,17 @@ func termSearch(s, term string, caseSensitive bool, needStart, needEnd bool) boo
 	return false
 }
 
+// termMatcher matches term where its start, its end or both fall on term
+// boundaries, as has, hasprefix and hassuffix do.
+func termMatcher(term string, caseSensitive, start, end bool) func(string) bool {
+	if !caseSensitive {
+		term = strings.ToLower(term)
+	}
+	return func(s string) bool { return termSearch(s, term, caseSensitive, start, end) }
+}
+
 func hasMatcher(term string, caseSensitive bool) func(string) bool {
-	if !caseSensitive {
-		term = strings.ToLower(term)
-	}
-	return func(s string) bool { return termSearch(s, term, caseSensitive, true, true) }
-}
-
-func hasPrefixMatcher(term string, caseSensitive bool) func(string) bool {
-	if !caseSensitive {
-		term = strings.ToLower(term)
-	}
-	return func(s string) bool { return termSearch(s, term, caseSensitive, true, false) }
-}
-
-func hasSuffixMatcher(term string, caseSensitive bool) func(string) bool {
-	if !caseSensitive {
-		term = strings.ToLower(term)
-	}
-	return func(s string) bool { return termSearch(s, term, caseSensitive, false, true) }
+	return termMatcher(term, caseSensitive, true, true)
 }
 
 // MaxRegexLength bounds regular expressions. RE2 runs in linear time, so
@@ -311,47 +301,38 @@ func cachedRegex(pattern string) (*regexp.Regexp, error) {
 // arithmetic compiles + - * / %.
 func arithmetic(n *syntax.BinaryExpression, op string, left, right *cexpr) (*cexpr, error) {
 	lt, rt := left.typ, right.typ
-	lf, rf := left.eval, right.eval
-	var out *cexpr
-	if op == "+" && lt == value.String && rt == value.String {
-		return nil, errorAt(n, "use strcat() to join strings")
-	}
+	var typ value.Type
 	switch {
+	case op == "+" && lt == value.String && rt == value.String:
+		return nil, errorAt(n, "use strcat() to join strings")
 	case lt == value.Dynamic || rt == value.Dynamic || lt == value.Null || rt == value.Null:
-		out = dynamicExpr(value.Dynamic, func(i int) any { return arith(op, lf(i), rf(i)) })
+		typ = value.Dynamic
+	case lt == value.Int && rt == value.Int:
+		typ = value.Int
 	case lt.Numeric() && rt.Numeric():
-		typ := numericResult(lt, rt)
-		if typ == value.Long && (lt == value.Int && rt == value.Int) {
-			typ = value.Int
-		}
-		out = dynamicExpr(typ, func(i int) any { return arith(op, lf(i), rf(i)) })
+		typ = numericResult(lt, rt)
 	case lt == value.Datetime && rt == value.Timespan && (op == "+" || op == "-"),
 		lt == value.Timespan && rt == value.Datetime && op == "+":
-		out = dynamicExpr(value.Datetime, func(i int) any { return arith(op, lf(i), rf(i)) })
+		typ = value.Datetime
 	case lt == value.Datetime && rt == value.Datetime && op == "-":
-		out = dynamicExpr(value.Timespan, func(i int) any { return arith(op, lf(i), rf(i)) })
-	case lt == value.Timespan && rt == value.Timespan:
-		typ := value.Timespan
-		if op == "/" {
-			typ = value.Real
-		} else if op == "*" {
-			return nil, errorAt(n, "cannot multiply two timespans")
-		}
-		out = dynamicExpr(typ, func(i int) any { return arith(op, lf(i), rf(i)) })
-	case lt == value.Timespan && rt.Numeric() && (op == "*" || op == "/"),
+		typ = value.Timespan
+	case lt == value.Timespan && rt == value.Timespan && op == "*":
+		return nil, errorAt(n, "cannot multiply two timespans")
+	case lt == value.Timespan && rt == value.Timespan && op == "/":
+		typ = value.Real
+	case lt == value.Timespan && rt == value.Timespan,
+		lt == value.Timespan && rt.Numeric() && (op == "*" || op == "/"),
 		lt.Numeric() && rt == value.Timespan && op == "*":
-		out = dynamicExpr(value.Timespan, func(i int) any { return arith(op, lf(i), rf(i)) })
+		typ = value.Timespan
 	default:
 		return nil, errorAt(n, "operator %s cannot be applied to %s and %s", op, lt, rt)
 	}
-	return fold(out, left, right), nil
+	lf, rf := left.eval, right.eval
+	return fold(dynamicExpr(typ, func(i int) any { return arith(op, lf(i), rf(i)) }), left, right), nil
 }
 
 // arith applies an arithmetic operator to runtime values.
 func arith(op string, a, b any) any {
-	if a == nil || b == nil {
-		return nil
-	}
 	switch x := a.(type) {
 	case int64:
 		switch y := b.(type) {
@@ -361,7 +342,7 @@ func arith(op string, a, b any) any {
 			return realArith(op, float64(x), y)
 		case value.TimespanValue:
 			if op == "*" {
-				return value.TimespanValue(x * int64(y))
+				return arith(op, y, x)
 			}
 		}
 	case float64:
@@ -372,21 +353,21 @@ func arith(op string, a, b any) any {
 			return realArith(op, x, y)
 		case value.TimespanValue:
 			if op == "*" {
-				return value.TimespanValue(int64(x * float64(y)))
+				return arith(op, y, x)
 			}
 		}
 	case value.DatetimeValue:
 		switch y := b.(type) {
 		case value.TimespanValue:
 			if op == "+" {
-				return value.DatetimeValue(int64(x) + int64(y))
+				return x + value.DatetimeValue(y)
 			}
 			if op == "-" {
-				return value.DatetimeValue(int64(x) - int64(y))
+				return x - value.DatetimeValue(y)
 			}
 		case value.DatetimeValue:
 			if op == "-" {
-				return value.TimespanValue(int64(x) - int64(y))
+				return value.TimespanValue(x - y)
 			}
 		}
 	case value.TimespanValue:
@@ -410,18 +391,13 @@ func arith(op string, a, b any) any {
 			}
 		case value.DatetimeValue:
 			if op == "+" {
-				return value.DatetimeValue(int64(x) + int64(y))
+				return arith(op, y, x)
 			}
 		case int64:
-			switch op {
-			case "*":
+			if op == "*" {
 				return x * value.TimespanValue(y)
-			case "/":
-				if y == 0 {
-					return nil
-				}
-				return value.TimespanValue(float64(x) / float64(y))
 			}
+			return arith(op, x, float64(y))
 		case float64:
 			switch op {
 			case "*":
@@ -433,8 +409,6 @@ func arith(op string, a, b any) any {
 				return value.TimespanValue(float64(x) / y)
 			}
 		}
-	case bool, string:
-		return nil
 	}
 	return nil
 }
@@ -448,18 +422,15 @@ func longArith(op string, x, y int64) any {
 	case "*":
 		return x * y
 	case "/":
-		if y == 0 {
-			return nil
-		}
-		if x == math.MinInt64 && y == -1 {
+		if y == 0 || (x == math.MinInt64 && y == -1) {
 			return nil
 		}
 		return x / y
 	case "%":
-		if y == 0 || y == -1 {
-			if y == -1 {
-				return int64(0)
-			}
+		if y == -1 {
+			return int64(0)
+		}
+		if y == 0 {
 			return nil
 		}
 		return x % y
@@ -518,21 +489,12 @@ func comparison(n *syntax.BinaryExpression, op string, left, right *cexpr) (*cex
 			return nil, errorAt(n, "cannot compare %s with %s", lt, rt)
 		}
 	}
-	var test func(c int) bool
-	switch op {
-	case "==":
-		test = func(c int) bool { return c == 0 }
-	case "!=":
-		test = func(c int) bool { return c != 0 }
-	case "<":
-		test = func(c int) bool { return c < 0 }
-	case "<=":
-		test = func(c int) bool { return c <= 0 }
-	case ">":
-		test = func(c int) bool { return c > 0 }
-	case ">=":
-		test = func(c int) bool { return c >= 0 }
-	}
+	test := map[string]func(c int) bool{
+		"<":  func(c int) bool { return c < 0 },
+		"<=": func(c int) bool { return c <= 0 },
+		">":  func(c int) bool { return c > 0 },
+		">=": func(c int) bool { return c >= 0 },
+	}[op]
 	equality := op == "==" || op == "!="
 	ltyp, rtyp := lt, rt
 	out := dynamicExpr(value.Bool, func(i int) any {
@@ -554,12 +516,7 @@ func comparison(n *syntax.BinaryExpression, op string, left, right *cexpr) (*cex
 			}
 			return nil
 		}
-		if dynamicSide {
-			a, b = alignDynamic(a, b, ltyp, rtyp)
-			if a == nil || b == nil {
-				return nil
-			}
-		} else if ltyp != rtyp {
+		if dynamicSide || ltyp != rtyp {
 			a, b = alignDynamic(a, b, ltyp, rtyp)
 			if a == nil || b == nil {
 				return nil
@@ -606,15 +563,10 @@ func alignDynamic(a, b any, at, bt value.Type) (any, any) {
 	switch b.(type) {
 	case string:
 		if _, ok := a.(string); !ok {
-			if at == value.Dynamic {
-				switch a.(type) {
-				case value.Bag, []any:
-					return value.ToString(a), b
+			if at != value.Dynamic {
+				if converted := value.Convert(b, value.StaticType(a)); converted != nil {
+					return a, converted
 				}
-				return value.ToString(a), b
-			}
-			if converted := value.Convert(b, value.StaticType(a)); converted != nil {
-				return a, converted
 			}
 			return value.ToString(a), b
 		}
