@@ -3,6 +3,7 @@ package value
 import (
 	"bytes"
 	"strconv"
+	"unicode/utf8"
 )
 
 // unusualNumbers reports JSON numbers that AppendJSON would write
@@ -67,4 +68,89 @@ func hasSpaceOutsideStrings(data []byte) bool {
 // whitespace outside strings and no numbers spelled another way.
 func PlainJSON(raw []byte) bool {
 	return bytes.IndexByte(raw, '\\') < 0 && !hasSpaceOutsideStrings(raw) && !unusualNumbers(raw)
+}
+
+// SortedJSON reports whether raw, plain JSON as PlainJSON accepts, is
+// exactly as AppendJSON writes its value: every object's keys strictly in
+// byte order, valid UTF-8 and no characters AppendQuoted escapes.
+func SortedJSON(raw []byte) bool {
+	if !utf8.Valid(raw) || bytes.Contains(raw, []byte(" ")) || bytes.Contains(raw, []byte(" ")) {
+		return false
+	}
+	end, ok := sortedValue(raw, 0)
+	return ok && end == len(raw)
+}
+
+func sortedValue(d []byte, i int) (int, bool) {
+	if i >= len(d) {
+		return i, false
+	}
+	switch d[i] {
+	case '{':
+		i++
+		if i < len(d) && d[i] == '}' {
+			return i + 1, true
+		}
+		var prev []byte
+		for first := true; ; first = false {
+			if i >= len(d) || d[i] != '"' {
+				return i, false
+			}
+			n := bytes.IndexByte(d[i+1:], '"')
+			if n < 0 {
+				return i, false
+			}
+			key := d[i+1 : i+1+n]
+			if !first && bytes.Compare(prev, key) >= 0 {
+				return i, false
+			}
+			prev = key
+			i += n + 2
+			if i >= len(d) || d[i] != ':' {
+				return i, false
+			}
+			var ok bool
+			if i, ok = sortedValue(d, i+1); !ok {
+				return i, false
+			}
+			if i < len(d) && d[i] == ',' {
+				i++
+				continue
+			}
+			if i < len(d) && d[i] == '}' {
+				return i + 1, true
+			}
+			return i, false
+		}
+	case '[':
+		i++
+		if i < len(d) && d[i] == ']' {
+			return i + 1, true
+		}
+		for {
+			var ok bool
+			if i, ok = sortedValue(d, i); !ok {
+				return i, false
+			}
+			if i < len(d) && d[i] == ',' {
+				i++
+				continue
+			}
+			if i < len(d) && d[i] == ']' {
+				return i + 1, true
+			}
+			return i, false
+		}
+	case '"':
+		n := bytes.IndexByte(d[i+1:], '"')
+		if n < 0 {
+			return i, false
+		}
+		return i + n + 2, true
+	}
+	j := i
+	for j < len(d) && d[j] != ',' && d[j] != ']' && d[j] != '}' {
+		j++
+	}
+	return j, j > i
 }

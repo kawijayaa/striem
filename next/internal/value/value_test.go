@@ -196,6 +196,34 @@ func TestPlainJSON(t *testing.T) {
 	}
 }
 
+func TestSortedJSON(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"a":1,"b":{"c":[{"x":1,"y":2}],"d":"}"}}`: true,
+		`{"b":1,"a":2}`:       false,
+		`{"a":{"y":1,"x":2}}`: false,
+		`[{"b":1,"a":2}]`:     false,
+		`{"a":1,"a":2}`:       false,
+		`{"":1,"a":"x,y]"}`:   true,
+		`{"A":1,"a":2}`:       true,
+		"{\"a\":\"\u2028\"}":  false,
+		"{\"a\":\"\xff\"}":    false,
+		`{}`:                  true,
+		`[]`:                  true,
+		`{"a":1}x`:            false,
+	} {
+		if got := SortedJSON([]byte(raw)); got != want {
+			t.Errorf("%s: %v", raw, got)
+		}
+		// Whenever it reports true, the text is AppendJSON's.
+		if want {
+			v, err := ParseJSON([]byte(raw))
+			if err != nil || string(AppendJSON(nil, v)) != raw {
+				t.Errorf("%s: re-encodes as %s", raw, AppendJSON(nil, v))
+			}
+		}
+	}
+}
+
 func TestTerms(t *testing.T) {
 	text := AppendTextTerms(nil, []byte("C:\\Windows\\cmd.exe /c WHOAMI"))
 	for _, term := range []string{"c", "windows", "cmd", "exe", "whoami"} {

@@ -32,7 +32,7 @@ const (
 
 // FormatVersion changes whenever the segment layout does, so cached
 // segments from older builds are rebuilt.
-const FormatVersion = 3
+const FormatVersion = 4
 
 // MaxColumns bounds the columns of one dataset. Further keys are kept in
 // the overflow column, so a hostile file cannot exhaust file descriptors.
