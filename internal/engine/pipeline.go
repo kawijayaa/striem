@@ -113,6 +113,13 @@ func (x *executor) printSource(s *syntax.Source, sc *scope) (*table.Table, error
 		if c.agg != nil {
 			return nil, errorAt(item, "aggregations are only allowed in summarize")
 		}
+		if tuple := tupleNames(item); tuple != nil && name == "" {
+			for t, name := range tuple {
+				columns = append(columns, table.Column{Name: names.unique(name), Type: value.Dynamic})
+				vectors = append(vectors, table.Slice{tupleItem(c, t).eval(0)})
+			}
+			continue
+		}
 		if name == "" {
 			name = "print_" + itoa(k)
 		}

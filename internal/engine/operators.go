@@ -351,6 +351,15 @@ func (x *executor) assignments(items []syntax.Expression, e *env) ([]assignment,
 			for k, name := range n.Names {
 				names[k] = unquoteName(name)
 			}
+			if tuple := tupleNames(n.Value); tuple != nil {
+				for k := range tuple {
+					if k < len(names) {
+						tuple[k] = names[k]
+					}
+					out = append(out, assignment{name: tuple[k], expr: tupleItem(c, k), node: n})
+				}
+				break
+			}
 			out = append(out, assignment{names: names, expr: c, node: n})
 		case *syntax.ColumnPatternExpression:
 			if e.t == nil {
@@ -364,7 +373,13 @@ func (x *executor) assignments(items []syntax.Expression, e *env) ([]assignment,
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, assignment{name: c.name, expr: c, node: item})
+			tuple := tupleNames(item)
+			for k, name := range tuple {
+				out = append(out, assignment{name: name, expr: tupleItem(c, k), node: item})
+			}
+			if tuple == nil {
+				out = append(out, assignment{name: c.name, expr: c, node: item})
+			}
 		}
 		if x.volatiles != before {
 			for k := start; k < len(out); k++ {

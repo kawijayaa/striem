@@ -119,37 +119,52 @@ func init() {
 		}
 		return out
 	})
+	// The sorts reorder further arrays like the first; nulls_last is an
+	// optional last Boolean.
 	sorter := func(desc bool) func([]any) any {
 		return func(a []any) any {
+			nullsLast := true
+			if b, ok := a[len(a)-1].(bool); ok && len(a) > 1 {
+				nullsLast, a = b, a[:len(a)-1]
+			}
 			x, ok := array(a[0])
 			if !ok {
 				return nil
 			}
-			nullsLast := true
-			if len(a) > 1 {
-				if b, ok := a[len(a)-1].(bool); ok {
-					nullsLast = !b
-				}
+			order := make([]int, len(x))
+			for k := range order {
+				order[k] = k
 			}
-			out := append([]any{}, x...)
-			sort.SliceStable(out, func(i, j int) bool {
-				if out[i] == nil || out[j] == nil {
-					if out[i] == nil && out[j] == nil {
-						return false
-					}
-					return (out[i] == nil) != nullsLast
+			sort.SliceStable(order, func(i, j int) bool {
+				p, q := x[order[i]], x[order[j]]
+				if p == nil || q == nil {
+					return p != q && (p == nil) != nullsLast
 				}
-				c := value.Compare(out[i], out[j])
 				if desc {
-					return c > 0
+					return value.Compare(p, q) > 0
 				}
-				return c < 0
+				return value.Compare(p, q) < 0
 			})
+			out := make([]any, len(a))
+			for k, v := range a {
+				y, ok := array(v)
+				if !ok || len(y) != len(x) {
+					return nil
+				}
+				sorted := make([]any, len(y))
+				for i, o := range order {
+					sorted[i] = y[o]
+				}
+				out[k] = sorted
+			}
+			if len(out) == 1 {
+				return out[0]
+			}
 			return out
 		}
 	}
-	register("array_sort_asc", 1, 2, ret(value.Dynamic), sorter(false))
-	register("array_sort_desc", 1, 2, ret(value.Dynamic), sorter(true))
+	register("array_sort_asc", 1, -1, ret(value.Dynamic), sorter(false))
+	register("array_sort_desc", 1, -1, ret(value.Dynamic), sorter(true))
 	register("array_sum", 1, 1, ret(value.Real), func(a []any) any {
 		x, ok := array(a[0])
 		if !ok {
@@ -660,4 +675,36 @@ func jsonPath(doc any, path string) (any, bool) {
 		}
 	}
 	return current, true
+}
+
+// tupleNames gives the columns of a call that returns several values, one
+// array_sort_asc or array_sort_desc result per sorted array, or nil.
+func tupleNames(node syntax.Expression) []string {
+	call, ok := node.(*syntax.CallExpression)
+	if !ok {
+		return nil
+	}
+	if name, _ := callName(call); !strings.EqualFold(name, "array_sort_asc") && !strings.EqualFold(name, "array_sort_desc") {
+		return nil
+	}
+	args := call.Args
+	if lit, ok := args[len(args)-1].(*syntax.LiteralExpression); ok && lit.Kind != syntax.StringToken && lit.Kind != syntax.NumberToken {
+		args = args[:len(args)-1]
+	}
+	if len(args) < 2 {
+		return nil
+	}
+	names := make([]string, len(args))
+	for k, arg := range args {
+		names[k] = "array" + strconv.Itoa(k+1) + "_sorted"
+		if n, ok := arg.(*syntax.NameExpression); ok {
+			names[k] = unquoteName(n.Name) + "_sorted"
+		}
+	}
+	return names
+}
+
+// tupleItem reads value k of a call that returns several values.
+func tupleItem(c *cexpr, k int) *cexpr {
+	return dynamicExpr(value.Dynamic, func(i int) any { return indexValue(c.eval(i), int64(k)) })
 }

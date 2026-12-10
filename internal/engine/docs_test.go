@@ -25,12 +25,6 @@ import (
 // match, so the list stays accurate.
 var docKnown = map[int]string{
 	3:   "todo",    // around-function.md
-	23:  "todo",    // array-sort-asc-function.md
-	25:  "todo",    // array-sort-asc-function.md
-	27:  "todo",    // array-sort-asc-function.md
-	28:  "todo",    // array-sort-desc-function.md
-	30:  "todo",    // array-sort-desc-function.md
-	32:  "todo",    // array-sort-desc-function.md
 	37:  "todo",    // assert-function.md
 	43:  "todo",    // bag-remove-keys-function.md
 	55:  "todo",    // base64-encode-fromarray-function.md
