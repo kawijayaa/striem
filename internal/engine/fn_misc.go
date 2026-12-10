@@ -117,6 +117,8 @@ var userAgents = sync.OnceValue(func() *uaparser.Parser {
 })
 
 func init() {
+	// typeof(long) names a type for extract() and extract_json().
+	register("typeof", 1, 1, ret(value.String), func(a []any) any { return a[0] })
 	register("hash_md5", 1, 1, ret(value.String), func(a []any) any {
 		b, ok := hashBytes(a[0])
 		if !ok {

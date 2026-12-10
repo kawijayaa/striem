@@ -144,6 +144,7 @@ func TestQueries(t *testing.T) {
 		{`print reverse(datetime(2020-01-01 00:00:00.5)), hash_md5(datetime(2020-01-01))`, "print_0:string,print_1:string\nZ0000005.00:00:00T10-10-0202|786c530672d1f8db31fee25ea8a9390b"},
 		{`print datetime(2025, 6, 14, 1, 2), datetime(1970-5-12)`, "print_0:datetime,print_1:datetime\n\"2025-06-14T01:02:00Z\"|\"1970-05-12T00:00:00Z\""},
 		{`print dynamic({"a": dynamic([1, dynamic({})]), "b": dynamic(null)})`, "print_0:dynamic\n{\"a\":[1,{}],\"b\":null}"},
+		{`print extract(@"x(\d+)", 1, "x07", typeof(long)), extract_json("$.a", '{"a":"5"}', typeof(int))`, "print_0:long,print_1:int\n7|5"},
 		{`print gettype(dynamic(5)), gettype(5), gettype(dynamic(5000000000))`, "print_0:string,print_1:string,print_2:string\nint|long|long"},
 		{`datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1 | count`, "Count:long\n1"},
 		{`Logs | summarize arg_min(Bytes, *) by User | where User == "alice" | getschema | project ColumnName`, "ColumnName:string\nUser\nBytes\nTimeGenerated\nAction\nData"},

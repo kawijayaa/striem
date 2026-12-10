@@ -27,8 +27,6 @@ var docKnown = map[int]string{
 	3:   "todo",    // around-function.md
 	37:  "todo",    // assert-function.md
 	64:  "todo",    // bin-auto-function.md
-	98:  "todo",    // extract-function.md
-	99:  "todo",    // extract-json-function.md
 	103: "todo",    // format-ipv4-function.md
 	104: "todo",    // format-ipv4-mask-function.md
 	114: "dropped", // hll-merge-function.md
