@@ -125,6 +125,8 @@ func aggregateName(n *syntax.CallExpression, name string, args []*cexpr) string 
 	switch name {
 	case "count":
 		return "count_"
+	case "percentilesw_array":
+		return "percentile_" + inferredName(n.Args[0])
 	case "countif":
 		return "countif_"
 	case "dcount", "count_distinct":
@@ -562,6 +564,47 @@ func nearestRank(sorted []any, p float64) any {
 	return sorted[rank-1]
 }
 
+// weightedAgg collects values with integer weights for percentilesw.
+type weightedAgg struct {
+	f, w  evalFn
+	pairs []weighted
+	x     *executor
+	ps    []float64
+}
+
+type weighted struct {
+	v any
+	w int64
+}
+
+func (a *weightedAgg) add(i int) {
+	v := a.f(i)
+	w, ok := toLong(a.w(i))
+	if v == nil || !ok || w <= 0 {
+		return
+	}
+	a.pairs = append(a.pairs, weighted{v, w})
+	a.x.charge(1)
+}
+func (a *weightedAgg) result() any {
+	sort.SliceStable(a.pairs, func(i, j int) bool { return value.Compare(a.pairs[i].v, a.pairs[j].v) < 0 })
+	var total int64
+	for _, p := range a.pairs {
+		total += p.w
+	}
+	out := make([]any, len(a.ps))
+	for k, p := range a.ps {
+		rank, seen := max(1, int64(math.Ceil(p/100*float64(total)))), int64(0)
+		for _, pair := range a.pairs {
+			if seen += pair.w; seen >= rank {
+				out[k] = pair.v
+				break
+			}
+		}
+	}
+	return out
+}
+
 type bitAgg struct {
 	f    evalFn
 	acc  int64
@@ -829,6 +872,15 @@ func init() {
 			}}
 		}, nil
 	}})
+	// percentilesw(x, weight, p1, ...) counts each value weight times.
+	weightedPercentiles := func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+		ps, err := percentileArgs(n, args, 2)
+		if err != nil {
+			return nil, err
+		}
+		return func() aggregator { return &weightedAgg{f: args[0].eval, w: args[1].eval, x: x, ps: ps} }, nil
+	}
+	registerAgg([]string{"percentilesw", "percentilesw_array"}, &aggSpec{min: 3, max: -1, ret: ret(value.Dynamic), build: weightedPercentiles})
 	stats := func(conditional bool, finish func(values []float64) any) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 			f := args[0].eval

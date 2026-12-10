@@ -118,7 +118,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 			item := collector.items[before]
 			if call, ok := node.(*syntax.CallExpression); ok && call == item.call {
 				switch item.name {
-				case "arg_max", "argmax", "arg_min", "argmin", "take_any", "any", "take_anyif", "anyif", "percentiles":
+				case "arg_max", "argmax", "arg_min", "argmin", "take_any", "any", "take_anyif", "anyif", "percentiles", "percentilesw":
 					o.tuple = item
 				}
 			}
@@ -176,7 +176,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 		if o.tuple != nil {
 			results := collector.results[indexOf(collector.items, o.tuple)]
 			columns := o.tuple.columns
-			if o.tuple.name == "percentiles" {
+			if strings.HasPrefix(o.tuple.name, "percentiles") {
 				args := o.tuple.call.Args
 				columns = nil
 				base := "percentile_" + o.expr.name
@@ -189,7 +189,11 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 				if c, err := x.compile(args[0], e); err == nil {
 					typ = c.typ
 				}
-				for _, a := range args[1:] {
+				from := 1
+				if o.tuple.name == "percentilesw" {
+					from = 2 // after the weight
+				}
+				for _, a := range args[from:] {
 					columns = append(columns, table.Column{Name: base + "_" + strings.ReplaceAll(syntaxText(a), ".", "_"), Type: typ})
 				}
 			}
