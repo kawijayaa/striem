@@ -94,36 +94,38 @@ func inferredName(expression syntax.Expression) string {
 		if !ok {
 			return ""
 		}
-		name := strings.ToLower(lastName(function.Name))
-		rule, ok := nameRules[name]
-		if !ok {
-			return ""
-		}
-		first := ""
-		if len(v.Args) > 0 {
-			first = inferredName(v.Args[0])
-		}
-		return applyRule(rule, name, first, len(v.Args))
+		s, _ := ruleName(strings.ToLower(lastName(function.Name)), v.Args)
+		return s
 	}
 	return ""
 }
 
-func applyRule(rule nameRule, name, first string, args int) string {
+// ruleName applies the result-name rule of the function name to a call's
+// arguments, reporting false when it has no rule.
+func ruleName(name string, args []syntax.Expression) (string, bool) {
+	rule, ok := nameRules[name]
+	if !ok {
+		return "", false
+	}
+	first := ""
+	if len(args) > 0 {
+		first = inferredName(args[0])
+	}
 	switch rule.kind {
 	case nameFirst:
-		return first
+		return first, true
 	case nameOnly:
-		if args == 1 {
-			return first
+		if len(args) == 1 {
+			return first, true
 		}
 	case namePrefixFirst:
-		return rule.prefix + "_" + first
+		return rule.prefix + "_" + first, true
 	case nameFunctionFirst:
 		if first != "" {
-			return name + "_" + first
+			return name + "_" + first, true
 		}
 	}
-	return ""
+	return "", true
 }
 
 // callResultName names a scalar call's result: conversions keep their
