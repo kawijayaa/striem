@@ -2,7 +2,8 @@
 package catalog
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -88,36 +89,23 @@ func isFieldName(name string) bool {
 
 // New builds the tables of the datasets.
 func New(datasets []Dataset) *Catalog {
-	c := &Catalog{tables: map[string]*table.Table{}}
 	byTable := map[string][]Dataset{}
-	var names []string
 	for _, d := range datasets {
-		if _, ok := byTable[d.Table]; !ok {
-			names = append(names, d.Table)
-		}
 		byTable[d.Table] = append(byTable[d.Table], d)
 	}
-	sort.Strings(names)
-	all := assemble(AllEvents, datasets)
-	c.tables[AllEvents] = all.table
-	c.infos = append(c.infos, all.info)
-	for _, name := range names {
-		if name == AllEvents {
-			continue
-		}
-		t := assemble(name, byTable[name])
-		c.tables[name] = t.table
-		c.infos = append(c.infos, t.info)
+	delete(byTable, AllEvents)
+	names := slices.Sorted(maps.Keys(byTable))
+	byTable[AllEvents] = datasets
+	c := &Catalog{tables: map[string]*table.Table{}}
+	for _, name := range append([]string{AllEvents}, names...) {
+		t, info := assemble(name, byTable[name])
+		c.tables[name] = t
+		c.infos = append(c.infos, info)
 	}
 	return c
 }
 
-type assembled struct {
-	table *table.Table
-	info  TableInfo
-}
-
-func assemble(name string, datasets []Dataset) assembled {
+func assemble(name string, datasets []Dataset) (*table.Table, TableInfo) {
 	type field struct {
 		name string
 		typ  value.Type
@@ -163,7 +151,7 @@ func assemble(name string, datasets []Dataset) assembled {
 			}
 		}
 	}
-	sort.Slice(order, func(a, b int) bool { return order[a] < order[b] })
+	slices.Sort(order)
 	t := &table.Table{Rows: info.Rows}
 	add := func(column table.Column, part func(d Dataset) table.Vector) {
 		parts := make([]table.Vector, len(datasets))
@@ -198,7 +186,7 @@ func assemble(name string, datasets []Dataset) assembled {
 		})
 	}
 	info.Columns = t.Columns
-	return assembled{table: t, info: info}
+	return t, info
 }
 
 func find(s *store.Segment, name string) *store.StoredColumn {
@@ -294,7 +282,7 @@ func newRawData(s *store.Segment) *RawData {
 			r.sorted = append(r.sorted, c)
 		}
 	}
-	sort.Slice(r.sorted, func(a, b int) bool { return r.sorted[a].Meta.Name < r.sorted[b].Meta.Name })
+	slices.SortFunc(r.sorted, func(a, b *store.StoredColumn) int { return strings.Compare(a.Meta.Name, b.Meta.Name) })
 	return r
 }
 
