@@ -100,7 +100,7 @@ func (x *executor) operator(t *table.Table, op *syntax.Operator, sc *scope) (*ta
 		if !ok {
 			return nil, errorAt(op, "search needs a predicate")
 		}
-		return x.searchTable(t, spec, op, e, "")
+		return x.searchTable(t, spec, e)
 	case "top-nested":
 		return x.topNested(t, op.Body.(syntax.TopNestedSpec), e)
 	case "top-hitters":
@@ -147,32 +147,20 @@ func (x *executor) where(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 		}
 		return limitTable(t, 0), nil
 	}
-	keep := x.filterRows(t, spec.Expressions[0], e, pred)
-	return table.SelectTable(t, keep), nil
+	return x.filter(t, pred), nil
 }
 
-// filterRows evaluates a predicate, using the term index for has and
-// search terms when the table offers one.
-func (x *executor) filterRows(t *table.Table, node syntax.Expression, e *env, pred *cexpr) []int32 {
+// filter keeps the rows where pred holds.
+func (x *executor) filter(t *table.Table, pred *cexpr) *table.Table {
 	f := pred.eval
-	candidates := x.indexCandidates(t, node, e)
 	keep := make([]int32, 0, 64)
-	if candidates != nil {
-		for _, i := range candidates {
-			x.check()
-			if truthy(f(int(i))) {
-				keep = append(keep, i)
-			}
-		}
-		return keep
-	}
 	for i := 0; i < t.Rows; i++ {
 		x.check()
 		if truthy(f(i)) {
 			keep = append(keep, int32(i))
 		}
 	}
-	return keep
+	return table.SelectTable(t, keep)
 }
 
 func limitTable(t *table.Table, n int) *table.Table {

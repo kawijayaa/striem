@@ -73,14 +73,7 @@ func (x *executor) compile(node syntax.Expression, e *env) (*cexpr, error) {
 	if e.depth > maxExpressionDepth {
 		return nil, errorAt(node, "expression nesting is too deep")
 	}
-	c, err := x.compileNode(node, e)
-	if err != nil {
-		return nil, err
-	}
-	if c.isConst || c.agg != nil {
-		return c, nil
-	}
-	return c, nil
+	return x.compileNode(node, e)
 }
 
 func (x *executor) compileNode(node syntax.Expression, e *env) (*cexpr, error) {
@@ -318,7 +311,7 @@ func (x *executor) compileIndex(n *syntax.IndexExpression, e *env) (*cexpr, erro
 	}
 	bf, idx := base.eval, index.eval
 	out := dynamicExpr(value.Dynamic, func(i int) any {
-		return indexValue(asDynamic(bf(i), base.typ), idx(i))
+		return indexValue(bf(i), idx(i))
 	})
 	return fold(out, base, index), nil
 }
@@ -334,9 +327,9 @@ func (x *executor) pathAccess(base *cexpr, keys []any, e *env) *cexpr {
 			return out
 		}
 	}
-	bf, typ := base.eval, base.typ
+	bf := base.eval
 	out := dynamicExpr(value.Dynamic, func(i int) any {
-		v := asDynamic(bf(i), typ)
+		v := bf(i)
 		for _, k := range keys {
 			if v == nil {
 				return nil
@@ -346,12 +339,6 @@ func (x *executor) pathAccess(base *cexpr, keys []any, e *env) *cexpr {
 		return v
 	})
 	return fold(out, base)
-}
-
-// asDynamic reads a scalar as a dynamic value. Strings holding JSON are
-// not parsed: KQL needs parse_json for that.
-func asDynamic(v any, t value.Type) any {
-	return v
 }
 
 func indexValue(v any, key any) any {

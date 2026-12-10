@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -39,7 +40,7 @@ func (x *executor) searchSource(s *syntax.Source, sc *scope) (*table.Table, erro
 		if err != nil {
 			return nil, err
 		}
-		matched, err := x.searchTable(t, *spec, s, &env{x: x, scope: sc, t: t}, name)
+		matched, err := x.searchTable(t, *spec, &env{x: x, scope: sc, t: t})
 		if err != nil {
 			return nil, err
 		}
@@ -60,13 +61,12 @@ func (x *executor) searchSource(s *syntax.Source, sc *scope) (*table.Table, erro
 }
 
 // searchTable keeps the rows of t matching a search predicate.
-func (x *executor) searchTable(t *table.Table, spec syntax.SearchSpec, node syntax.Node, e *env, name string) (*table.Table, error) {
+func (x *executor) searchTable(t *table.Table, spec syntax.SearchSpec, e *env) (*table.Table, error) {
 	pred, err := x.compileSearch(spec.Term, e.with(t), spec.Kind == "case_sensitive")
 	if err != nil {
 		return nil, err
 	}
-	keep := x.filterRows(t, spec.Term, e.with(t), pred)
-	return table.SelectTable(t, keep), nil
+	return x.filter(t, pred), nil
 }
 
 // compileSearch compiles a search predicate, where a bare string matches
@@ -206,11 +206,7 @@ func (x *executor) compileSearch(node syntax.Expression, e *env, caseSensitive b
 			return dynamicExpr(value.Bool, func(i int) any { return !truthy(f(i)) }), nil
 		}
 	}
-	c, err := x.compile(node, e)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
+	return x.compile(node, e)
 }
 
 // searchMatcher interprets a search term: a plain term matches a whole
@@ -231,7 +227,7 @@ func searchMatcher(term string, caseSensitive bool) func(string) bool {
 			if k > 0 {
 				pattern += ".*"
 			}
-			pattern += regexpQuote(part)
+			pattern += regexp.QuoteMeta(part)
 		}
 		re, err := compileRegex(pattern)
 		if err != nil {
@@ -269,8 +265,7 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 			// A predicate on a column the table lacks matches nothing there.
 			continue
 		}
-		matched := table.SelectTable(t, x.filterRows(t, spec.Term, e, pred))
-		parts = append(parts, matched)
+		parts = append(parts, x.filter(t, pred))
 		labels = append(labels, name)
 	}
 	out := &table.Table{}
@@ -311,7 +306,6 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 	// The other columns go in one bag per row.
 	var packs []table.Vector
 	for _, p := range parts {
-		p := p
 		packs = append(packs, packVector{t: p})
 	}
 	out.Columns = append(out.Columns, table.Column{Name: "pack_", Type: value.Dynamic})
@@ -333,22 +327,4 @@ func (p packVector) Get(i int) any {
 		bag[c.Name] = v
 	}
 	return bag
-}
-
-func regexpQuote(s string) string {
-	const special = `\.+*?()|[]{}^$`
-	var b strings.Builder
-	for _, r := range s {
-		if strings.ContainsRune(special, r) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// indexCandidates returns rows that may satisfy a predicate according to a
-// term index, or nil to scan every row.
-func (x *executor) indexCandidates(t *table.Table, node syntax.Expression, e *env) []int32 {
-	return nil
 }
