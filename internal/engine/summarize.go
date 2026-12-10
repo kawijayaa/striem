@@ -65,11 +65,7 @@ func (x *executor) group(t *table.Table, keys []assignment) *grouping {
 			values[k] = table.Slice{}
 		}
 		if keys[k].expr.typ == value.Real {
-			for i, v := range values[k] {
-				if n, ok := v.(int64); ok {
-					values[k][i] = float64(n)
-				}
-			}
+			realSlice(values[k])
 		}
 		g.keys[k] = values[k]
 	}
@@ -199,11 +195,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 			vector[g] = o.expr.eval(g)
 		}
 		if o.expr.typ == value.Real {
-			for g, v := range vector {
-				if n, ok := v.(int64); ok {
-					vector[g] = float64(n)
-				}
-			}
+			realSlice(vector)
 		}
 		out.Add(table.Column{Name: name, Type: outputType(o.expr.typ)}, vector)
 	}

@@ -510,3 +510,41 @@ func numericResult(a, b value.Type) value.Type {
 	}
 	return value.Long
 }
+
+// scalar compiles node without input rows and evaluates it once.
+func (x *executor) scalar(node syntax.Expression, e *env) (any, error) {
+	c, err := x.compile(node, e.with(nil))
+	if err != nil {
+		return nil, err
+	}
+	return c.eval(0), nil
+}
+
+// count evaluates a non-negative count, such as take's, failing at node
+// with message otherwise.
+func (x *executor) count(node syntax.Expression, e *env, at syntax.Node, message string) (int, error) {
+	v, err := x.scalar(node, e)
+	if err != nil {
+		return 0, err
+	}
+	n, ok := toLong(v)
+	if !ok || n < 0 {
+		return 0, errorAt(at, "%s", message)
+	}
+	return int(n), nil
+}
+
+// asReal turns an int64 into a float64, for columns of type real.
+func asReal(v any) any {
+	if n, ok := v.(int64); ok {
+		return float64(n)
+	}
+	return v
+}
+
+// realSlice makes the values of a real column float64s.
+func realSlice(s table.Slice) {
+	for i, v := range s {
+		s[i] = asReal(v)
+	}
+}

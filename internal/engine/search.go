@@ -274,12 +274,8 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 	if spec.HasProject {
 		for _, column := range spec.Project {
 			name := unquoteName(column.Name)
-			typ := value.Dynamic
-			if column.Type != "" {
-				if t, ok := value.ParseType(column.Type); ok {
-					typ = outputType(t)
-				}
-			}
+			// An unknown type reads as dynamic.
+			typ, _ := columnType(column.Type, value.Dynamic, nil)
 			var vectors []table.Vector
 			for _, p := range parts {
 				if k := p.Index(name); k >= 0 {

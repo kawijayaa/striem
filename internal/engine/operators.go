@@ -41,19 +41,15 @@ func (x *executor) operator(t *table.Table, op *syntax.Operator, sc *scope) (*ta
 		if !ok {
 			return nil, errorAt(op, "expected top N by expression")
 		}
-		count, err := x.compile(spec.Count, e.with(nil))
+		n, err := x.count(spec.Count, e, spec.Count, "top needs a non-negative count")
 		if err != nil {
 			return nil, err
-		}
-		n, ok := toLong(count.eval(0))
-		if !ok || n < 0 {
-			return nil, errorAt(spec.Count, "top needs a non-negative count")
 		}
 		keys := spec.All
 		if len(keys) == 0 {
 			keys = []syntax.OrderedExpression{spec.By}
 		}
-		return x.sort(t, keys, e, int(n))
+		return x.sort(t, keys, e, n)
 	case "count":
 		return newTable([]table.Column{{Name: "Count", Type: value.Long}}, []table.Vector{table.Slice{int64(t.Rows)}}, 1), nil
 	case "join":
@@ -111,11 +107,11 @@ func (x *executor) operator(t *table.Table, op *syntax.Operator, sc *scope) (*ta
 		return x.scan(t, op.Body.(syntax.ScanSpec), op, e)
 	case "sample-distinct":
 		spec := op.Body.(syntax.SampleDistinctSpec)
-		count, err := x.compile(spec.Count, e.with(nil))
+		count, err := x.scalar(spec.Count, e)
 		if err != nil {
 			return nil, err
 		}
-		n, _ := toLong(count.eval(0))
+		n, _ := toLong(count)
 		d, err := x.distinctOf(t, []syntax.Expression{spec.Column}, e)
 		if err != nil {
 			return nil, err
@@ -178,29 +174,19 @@ func limitTable(t *table.Table, n int) *table.Table {
 }
 
 func (x *executor) take(t *table.Table, op *syntax.Operator, e *env) (*table.Table, error) {
-	spec := op.Body.(syntax.ExpressionSpec)
-	c, err := x.compile(spec.Expressions[0], e.with(nil))
+	n, err := x.count(op.Body.(syntax.ExpressionSpec).Expressions[0], e, op, "take needs a non-negative number")
 	if err != nil {
 		return nil, err
 	}
-	n, ok := toLong(c.eval(0))
-	if !ok || n < 0 {
-		return nil, errorAt(op, "take needs a non-negative number")
-	}
-	return limitTable(t, int(min(n, int64(t.Rows)))), nil
+	return limitTable(t, n), nil
 }
 
 func (x *executor) sample(t *table.Table, op *syntax.Operator, e *env) (*table.Table, error) {
-	spec := op.Body.(syntax.ExpressionSpec)
-	c, err := x.compile(spec.Expressions[0], e.with(nil))
+	n, err := x.count(op.Body.(syntax.ExpressionSpec).Expressions[0], e, op, "sample needs a non-negative number")
 	if err != nil {
 		return nil, err
 	}
-	n, ok := toLong(c.eval(0))
-	if !ok || n < 0 {
-		return nil, errorAt(op, "sample needs a non-negative number")
-	}
-	if int(n) >= t.Rows {
+	if n >= t.Rows {
 		return t, nil
 	}
 	// Reservoir sampling keeps input order.
@@ -208,9 +194,9 @@ func (x *executor) sample(t *table.Table, op *syntax.Operator, e *env) (*table.T
 	for i := range picked {
 		picked[i] = int32(i)
 	}
-	for i := int(n); i < t.Rows; i++ {
+	for i := n; i < t.Rows; i++ {
 		x.check()
-		if j := int(randUint64() % uint64(i+1)); j < int(n) {
+		if j := int(randUint64() % uint64(i+1)); j < n {
 			picked[j] = int32(i)
 		}
 	}
@@ -293,20 +279,10 @@ func (x *executor) materializeTyped(c *cexpr, rows int) table.Vector {
 	if c.typ == value.Real {
 		if d, ok := v.(deferred); ok {
 			f := d.f
-			return deferred{n: d.n, f: func(i int) any {
-				v := f(i)
-				if n, ok := v.(int64); ok {
-					return float64(n)
-				}
-				return v
-			}}
+			return deferred{n: d.n, f: func(i int) any { return asReal(f(i)) }}
 		}
 		if s, ok := v.(table.Slice); ok {
-			for i, item := range s {
-				if n, ok := item.(int64); ok {
-					s[i] = float64(n)
-				}
-			}
+			realSlice(s)
 		}
 	}
 	return v
@@ -400,13 +376,13 @@ func (x *executor) projectByNames(t *table.Table, op *syntax.Operator, e *env) (
 	out := &table.Table{Rows: t.Rows}
 	seen := map[int]bool{}
 	for _, node := range op.Body.(syntax.ExpressionSpec).Expressions {
-		c, err := x.compile(node, e.with(nil))
+		v, err := x.scalar(node, e)
 		if err != nil {
 			return nil, err
 		}
-		names, ok := c.eval(0).([]any)
+		names, ok := v.([]any)
 		if !ok {
-			names = []any{c.eval(0)}
+			names = []any{v}
 		}
 		for _, name := range names {
 			for _, k := range matchColumns(t, toStr(name)) {
@@ -464,7 +440,7 @@ func isPlainColumn(c *cexpr, t *table.Table) bool {
 }
 
 func (x *executor) extend(t *table.Table, items []syntax.Expression, e *env) (*table.Table, error) {
-	out := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...)}
+	out := cloneTable(t)
 	names := newNamer(t.Columns)
 	// Each item sees the columns the earlier items added.
 	for _, item := range items {
@@ -474,7 +450,7 @@ func (x *executor) extend(t *table.Table, items []syntax.Expression, e *env) (*t
 		if err != nil {
 			return nil, err
 		}
-		next := &table.Table{Rows: out.Rows, Columns: append([]table.Column(nil), out.Columns...), Vectors: append([]table.Vector(nil), out.Vectors...)}
+		next := cloneTable(out)
 		for _, a := range assigned {
 			if a.names != nil {
 				return nil, errorAt(a.node, "tuple assignment needs a function that returns several values")
@@ -571,7 +547,7 @@ func (x *executor) selectColumns(t *table.Table, op *syntax.Operator) (*table.Ta
 
 func (x *executor) projectRename(t *table.Table, op *syntax.Operator) (*table.Table, error) {
 	spec := op.Body.(syntax.ExpressionSpec)
-	out := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: t.Vectors}
+	out := cloneTable(t)
 	for _, item := range spec.Expressions {
 		n, ok := item.(*syntax.NamedExpression)
 		if !ok {

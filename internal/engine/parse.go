@@ -67,13 +67,9 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 				pattern.WriteString(regexp.QuoteMeta(item.Text))
 			}
 		case syntax.ParseColumn:
-			typ := value.String
-			if item.Type != "" {
-				var ok bool
-				if typ, ok = value.ParseType(item.Type); !ok {
-					return nil, errorAt(op, "unknown type %s", item.Type)
-				}
-				typ = outputType(typ)
+			typ, err := columnType(item.Type, value.String, op)
+			if err != nil {
+				return nil, err
 			}
 			// Named groups keep the user's own groups in regex constants from
 			// shifting the columns. Regex mode is greedy unless flags has U;
@@ -148,7 +144,7 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 	if len(keep) != t.Rows {
 		out = table.SelectTable(t, keep)
 	}
-	out = &table.Table{Columns: append([]table.Column(nil), out.Columns...), Vectors: append([]table.Vector(nil), out.Vectors...), Rows: len(keep)}
+	out = cloneTable(out)
 	for k, c := range columns {
 		out.Set(table.Column{Name: c.name, Type: c.typ}, values[k])
 	}
@@ -198,13 +194,9 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	}
 	keys := make([]key, len(spec.Keys))
 	for k, item := range spec.Keys {
-		typ := value.String
-		if item.Type != "" {
-			var ok bool
-			if typ, ok = value.ParseType(item.Type); !ok {
-				return nil, errorAt(op, "unknown type %s", item.Type)
-			}
-			typ = outputType(typ)
+		typ, err := columnType(item.Type, value.String, op)
+		if err != nil {
+			return nil, err
 		}
 		keys[k] = key{name: unquoteName(item.Name), typ: typ}
 	}
@@ -270,7 +262,7 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 			}
 		}
 	}
-	out := &table.Table{Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...), Rows: t.Rows}
+	out := cloneTable(t)
 	for k, kk := range keys {
 		out.Set(table.Column{Name: kk.name, Type: kk.typ}, values[k])
 	}

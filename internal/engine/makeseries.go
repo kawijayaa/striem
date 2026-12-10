@@ -15,30 +15,24 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 	if err != nil {
 		return nil, err
 	}
-	scalar := e.with(nil)
-	var from, to, step any
+	var from, to any
 	if spec.From != nil {
-		c, err := x.compile(spec.From, scalar)
-		if err != nil {
+		if from, err = x.scalar(spec.From, e); err != nil {
 			return nil, err
 		}
-		from = c.eval(0)
 	}
 	if spec.To != nil {
-		c, err := x.compile(spec.To, scalar)
-		if err != nil {
+		if to, err = x.scalar(spec.To, e); err != nil {
 			return nil, err
 		}
-		to = c.eval(0)
 	}
 	if spec.Step == nil {
 		return nil, errorAt(op, "make-series needs a step")
 	}
-	c, err := x.compile(spec.Step, scalar)
+	step, err := x.scalar(spec.Step, e)
 	if err != nil {
 		return nil, err
 	}
-	step = c.eval(0)
 	// Positions on the axis as numbers.
 	toNumber := func(v any) (float64, bool) {
 		switch n := v.(type) {
@@ -146,11 +140,9 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 			def = 0.0
 		}
 		if item.Default != nil {
-			d, err := x.compile(item.Default, scalar)
-			if err != nil {
+			if def, err = x.scalar(item.Default, e); err != nil {
 				return nil, err
 			}
-			def = d.eval(0)
 		}
 		filled := make([]bool, len(groups.first)*bins)
 		for _, id := range cell {

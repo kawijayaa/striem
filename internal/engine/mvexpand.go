@@ -27,23 +27,19 @@ func (x *executor) expansions(items []syntax.MvExpansion, limitExpr syntax.Expre
 		if name == "" {
 			return nil, 0, errorAt(item.Expression, "name the expanded column: Name = expression")
 		}
-		typ := value.Dynamic
-		if item.Type != "" {
-			t, ok := value.ParseType(item.Type)
-			if !ok {
-				return nil, 0, errorAt(item.Expression, "unknown type %s", item.Type)
-			}
-			typ = outputType(t)
+		typ, err := columnType(item.Type, value.Dynamic, item.Expression)
+		if err != nil {
+			return nil, 0, err
 		}
 		out = append(out, expansion{name: name, expr: c, typ: typ})
 	}
 	limit := int64(-1)
 	if limitExpr != nil {
-		c, err := x.compile(limitExpr, e.with(nil))
+		v, err := x.scalar(limitExpr, e)
 		if err != nil {
 			return nil, 0, err
 		}
-		limit, _ = toLong(c.eval(0))
+		limit, _ = toLong(v)
 	}
 	return out, limit, nil
 }

@@ -215,11 +215,11 @@ func (x *executor) datatableSource(s *syntax.Source, sc *scope) (*table.Table, e
 	columns := make([]table.Column, len(s.Columns))
 	slices := make([]table.Slice, len(s.Columns))
 	for k, c := range s.Columns {
-		t, ok := value.ParseType(c.Type)
-		if !ok {
-			return nil, errorAt(s, "unknown type %s", c.Type)
+		t, err := columnType(c.Type, value.Dynamic, s)
+		if err != nil {
+			return nil, err
 		}
-		columns[k] = table.Column{Name: unquoteName(c.Name), Type: outputType(t)}
+		columns[k] = table.Column{Name: unquoteName(c.Name), Type: t}
 		slices[k] = make(table.Slice, len(s.Rows))
 	}
 	for r, row := range s.Rows {
@@ -337,4 +337,17 @@ func (n *namer) column() string {
 			return candidate
 		}
 	}
+}
+
+// columnType parses a declared column type as results carry it; an empty
+// name gives def.
+func columnType(name string, def value.Type, at syntax.Node) (value.Type, error) {
+	if name == "" {
+		return def, nil
+	}
+	t, ok := value.ParseType(name)
+	if !ok {
+		return def, errorAt(at, "unknown type %s", name)
+	}
+	return outputType(t), nil
 }

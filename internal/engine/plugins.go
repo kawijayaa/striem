@@ -44,11 +44,10 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 	shaped := &table.Table{Rows: out.Rows}
 	used := map[int]bool{}
 	for _, c := range spec.Schema {
-		typ, ok := value.ParseType(c.Type)
-		if !ok {
-			return nil, errorAt(op, "unknown type %s", c.Type)
+		typ, err := columnType(c.Type, value.Dynamic, op)
+		if err != nil {
+			return nil, err
 		}
-		typ = outputType(typ)
 		name := unquoteName(c.Name)
 		k := out.Index(name)
 		var vector table.Vector = table.Const{N: out.Rows}
@@ -90,15 +89,11 @@ func (x *executor) rowsNear(t *table.Table, spec syntax.EvaluateSpec, op *syntax
 	}
 	var counts [2]int64
 	for k := range counts {
-		c, err := x.compile(spec.Args[min(k+1, len(spec.Args)-1)], e.with(nil))
+		n, err := x.count(spec.Args[min(k+1, len(spec.Args)-1)], e, op, "rows_near needs non-negative row counts")
 		if err != nil {
 			return nil, err
 		}
-		if n, ok := toLong(c.eval(0)); ok && n >= 0 {
-			counts[k] = n
-		} else {
-			return nil, errorAt(op, "rows_near needs non-negative row counts")
-		}
+		counts[k] = int64(n)
 	}
 	keep, last := make([]int32, 0), int64(-1)
 	for i := 0; i < t.Rows; i++ {
@@ -121,11 +116,11 @@ func (x *executor) ipv4Lookup(t *table.Table, spec syntax.EvaluateSpec, op *synt
 	unmatched := false
 	for _, a := range spec.Args {
 		if named, ok := a.(*syntax.NamedExpression); ok && strings.EqualFold(unquoteName(named.Name), "return_unmatched") {
-			c, err := x.compile(named.Value, e.with(nil))
+			v, err := x.scalar(named.Value, e)
 			if err != nil {
 				return nil, err
 			}
-			unmatched = truthy(c.eval(0))
+			unmatched = truthy(v)
 		} else {
 			keys = append(keys, a)
 		}
@@ -201,29 +196,21 @@ func (x *executor) bagUnpack(t *table.Table, spec syntax.EvaluateSpec, op *synta
 	prefix, conflict := "", "error"
 	ignored := map[string]bool{}
 	for k, a := range spec.Args[1:] {
-		named, isNamed := a.(*syntax.NamedExpression)
-		var c *cexpr
-		if isNamed {
-			c, err = x.compile(named.Value, e.with(nil))
-		} else {
-			c, err = x.compile(a, e.with(nil))
+		name := []string{"outputcolumnprefix", "columnsconflict", "ignoredproperties"}[min(k, 2)]
+		if named, ok := a.(*syntax.NamedExpression); ok {
+			name, a = strings.ToLower(unquoteName(named.Name)), named.Value
 		}
+		v, err := x.scalar(a, e)
 		if err != nil {
 			return nil, err
 		}
-		name := ""
-		if isNamed {
-			name = strings.ToLower(unquoteName(named.Name))
-		} else {
-			name = []string{"outputcolumnprefix", "columnsconflict", "ignoredproperties"}[min(k, 2)]
-		}
 		switch name {
 		case "outputcolumnprefix":
-			prefix = toStr(c.eval(0))
+			prefix = toStr(v)
 		case "columnsconflict":
-			conflict = toStr(c.eval(0))
+			conflict = toStr(v)
 		case "ignoredproperties":
-			if array, ok := c.eval(0).([]any); ok {
+			if array, ok := v.([]any); ok {
 				for _, v := range array {
 					ignored[toStr(v)] = true
 				}
@@ -283,14 +270,11 @@ func (x *executor) bagUnpack(t *table.Table, spec syntax.EvaluateSpec, op *synta
 		values := make(table.Slice, t.Rows)
 		for i, bag := range bags {
 			if bag != nil {
-				v := bag[key]
-				if typ == value.Real {
-					if n, ok := v.(int64); ok {
-						v = float64(n)
-					}
-				}
-				values[i] = v
+				values[i] = bag[key]
 			}
+		}
+		if typ == value.Real {
+			realSlice(values)
 		}
 		if index := out.Index(name); index >= 0 {
 			switch conflict {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -433,4 +434,9 @@ func unquoteName(name string) string {
 
 func newTable(columns []table.Column, vectors []table.Vector, rows int) *table.Table {
 	return &table.Table{Columns: columns, Vectors: vectors, Rows: rows}
+}
+
+// cloneTable copies t's column lists, so columns can be added or replaced.
+func cloneTable(t *table.Table) *table.Table {
+	return &table.Table{Columns: slices.Clone(t.Columns), Vectors: slices.Clone(t.Vectors), Rows: t.Rows}
 }

@@ -25,17 +25,16 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 	if timeline.typ != value.Datetime || timeline.column < 0 {
 		return nil, errorAt(spec.Args[0], "sequence_detect's timeline must be a datetime column")
 	}
-	scalar := e.with(nil)
-	windowC, err := x.compile(spec.Args[1], scalar)
+	windowV, err := x.scalar(spec.Args[1], e)
 	if err != nil {
 		return nil, err
 	}
-	spanC, err := x.compile(spec.Args[2], scalar)
+	spanV, err := x.scalar(spec.Args[2], e)
 	if err != nil {
 		return nil, err
 	}
-	window, ok1 := windowC.eval(0).(value.TimespanValue)
-	span, ok2 := spanC.eval(0).(value.TimespanValue)
+	window, ok1 := windowV.(value.TimespanValue)
+	span, ok2 := spanV.(value.TimespanValue)
 	if !ok1 || !ok2 {
 		return nil, errorAt(op, "sequence_detect's windows must be timespans")
 	}
@@ -185,11 +184,11 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 	for k, l := range spec.Levels {
 		lv := level{asc: l.Ascending}
 		if l.Count != nil {
-			c, err := x.compile(l.Count, e.with(nil))
+			c, err := x.scalar(l.Count, e)
 			if err != nil {
 				return nil, err
 			}
-			lv.count, _ = toLong(c.eval(0))
+			lv.count, _ = toLong(c)
 			lv.hasN = true
 		}
 		valueNode := l.Value
@@ -208,11 +207,10 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			lv.name = "Column" + strconv.Itoa(k+1)
 		}
 		if l.Others != nil {
-			o, err := x.compile(l.Others, e.with(nil))
-			if err != nil {
+			if lv.others, err = x.scalar(l.Others, e); err != nil {
 				return nil, err
 			}
-			lv.others, lv.hasOther = o.eval(0), true
+			lv.hasOther = true
 		}
 		aggNode := l.Aggregation
 		if named, ok := aggNode.(*syntax.NamedExpression); ok {
@@ -333,11 +331,11 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 }
 
 func (x *executor) topHitters(t *table.Table, spec syntax.TopHittersSpec, e *env) (*table.Table, error) {
-	count, err := x.compile(spec.Count, e.with(nil))
+	count, err := x.scalar(spec.Count, e)
 	if err != nil {
 		return nil, err
 	}
-	n, _ := toLong(count.eval(0))
+	n, _ := toLong(count)
 	key, err := x.compile(spec.Value, e)
 	if err != nil {
 		return nil, err
@@ -443,19 +441,19 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	}
 	var decls []declared
 	for _, d := range spec.Declares {
-		typ, ok := value.ParseType(d.Type)
-		if !ok {
-			return nil, errorAt(op, "unknown type %s", d.Type)
+		typ, err := columnType(d.Type, value.Dynamic, op)
+		if err != nil {
+			return nil, err
 		}
 		var def any
 		if d.Default != nil {
-			c, err := x.compile(d.Default, e.with(nil))
+			v, err := x.scalar(d.Default, e)
 			if err != nil {
 				return nil, err
 			}
-			def = value.Convert(c.eval(0), outputType(typ))
+			def = value.Convert(v, typ)
 		}
-		decls = append(decls, declared{unquoteName(d.Name), outputType(typ), def})
+		decls = append(decls, declared{unquoteName(d.Name), typ, def})
 	}
 	// A sequence is the state of one step: for each step up to it, the row
 	// that matched it and its declared values. Conditions and assignments
@@ -475,7 +473,7 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	n := len(spec.Steps)
 	state := make([]*sequence, n)
 	var ctx *sequence
-	eval := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...)}
+	eval := cloneTable(t)
 	add := func(name string, typ value.Type, fn func(int) any) {
 		eval.Add(table.Column{Name: name, Type: typ}, deferred{n: t.Rows, f: fn})
 	}
