@@ -30,5 +30,6 @@ COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
 ENV ZONEINFO=/zoneinfo.zip STRIEM_DATA_DIR=/data
 EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 CMD ["/striem", "healthcheck"]
 VOLUME ["/data"]
 ENTRYPOINT ["/striem"]
