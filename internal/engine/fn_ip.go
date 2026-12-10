@@ -106,67 +106,81 @@ func ipv4Long(a netip.Addr) int64 {
 	return int64(b[0])<<24 | int64(b[1])<<16 | int64(b[2])<<8 | int64(b[3])
 }
 
+// flatten lists values, with the elements of arrays among them.
+func flatten(values []any) []any {
+	var out []any
+	for _, v := range values {
+		if list, ok := array(v); ok {
+			out = append(out, list...)
+		} else {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func init() {
+	families := []struct {
+		name  string
+		parse func(string) (netip.Prefix, bool)
+		bits  int
+	}{{"ipv4", ipv4, 32}, {"ipv6", ipv6, 128}}
+	for _, family := range families {
+		parse, bits := family.parse, family.bits
+		// compare compares two addresses within the smaller prefix, or the
+		// optional mask argument.
+		compare := func(a []any) (int, bool) {
+			x, ok1 := parse(str(a[0]))
+			y, ok2 := parse(str(a[1]))
+			if !ok1 || !ok2 {
+				return 0, false
+			}
+			x, ok1 = withMask(x, a, 2, bits)
+			y, ok2 = withMask(y, a, 2, bits)
+			if !ok1 || !ok2 {
+				return 0, false
+			}
+			return comparePrefixes(x, y), true
+		}
+		register(family.name+"_compare", 2, 3, ret(value.Long), func(a []any) any {
+			if c, ok := compare(a); ok {
+				return int64(c)
+			}
+			return nil
+		})
+		register(family.name+"_is_match", 2, 3, ret(value.Bool), func(a []any) any {
+			if c, ok := compare(a); ok {
+				return c == 0
+			}
+			return nil
+		})
+		register(family.name+"_is_in_range", 2, 2, ret(value.Bool), func(a []any) any {
+			ip, ok1 := parse(str(a[0]))
+			r, ok2 := parse(str(a[1]))
+			if !ok1 || !ok2 {
+				return nil
+			}
+			return r.Masked().Contains(ip.Addr())
+		})
+		register(family.name+"_is_in_any_range", 2, 64, ret(value.Bool), func(a []any) any {
+			ip, ok := parse(str(a[0]))
+			if !ok {
+				return nil
+			}
+			for _, v := range flatten(a[1:]) {
+				if r, ok := parse(str(v)); ok && r.Masked().Contains(ip.Addr()) {
+					return true
+				}
+			}
+			return false
+		})
+	}
 	register("ipv4_is_private", 1, 1, ret(value.Bool), func(a []any) any {
 		p, ok := ipv4(str(a[0]))
 		if !ok {
 			return nil
 		}
 		return p.Addr().IsPrivate()
-	})
-	register("ipv4_is_in_range", 2, 2, ret(value.Bool), func(a []any) any {
-		ip, ok1 := ipv4(str(a[0]))
-		r, ok2 := ipv4(str(a[1]))
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return r.Masked().Contains(ip.Addr())
-	})
-	register("ipv4_is_in_any_range", 2, 64, ret(value.Bool), func(a []any) any {
-		ip, ok := ipv4(str(a[0]))
-		if !ok {
-			return nil
-		}
-		var ranges []any
-		for _, v := range a[1:] {
-			if list, ok := array(v); ok {
-				ranges = append(ranges, list...)
-			} else {
-				ranges = append(ranges, v)
-			}
-		}
-		for _, v := range ranges {
-			if r, ok := ipv4(str(v)); ok && r.Masked().Contains(ip.Addr()) {
-				return true
-			}
-		}
-		return false
-	})
-	register("ipv4_compare", 2, 3, ret(value.Long), func(a []any) any {
-		x, ok1 := ipv4(str(a[0]))
-		y, ok2 := ipv4(str(a[1]))
-		if !ok1 || !ok2 {
-			return nil
-		}
-		x, ok1 = withMask(x, a, 2, 32)
-		y, ok2 = withMask(y, a, 2, 32)
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return int64(comparePrefixes(x, y))
-	})
-	register("ipv4_is_match", 2, 3, ret(value.Bool), func(a []any) any {
-		x, ok1 := ipv4(str(a[0]))
-		y, ok2 := ipv4(str(a[1]))
-		if !ok1 || !ok2 {
-			return nil
-		}
-		x, ok1 = withMask(x, a, 2, 32)
-		y, ok2 = withMask(y, a, 2, 32)
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return comparePrefixes(x, y) == 0
 	})
 	register("parse_ipv4", 1, 1, ret(value.Long), func(a []any) any {
 		p, ok := ipv4(str(a[0]))
@@ -248,60 +262,6 @@ func init() {
 		}
 		return int64(p.Bits())
 	})
-	register("ipv6_compare", 2, 3, ret(value.Long), func(a []any) any {
-		x, ok1 := ipv6(str(a[0]))
-		y, ok2 := ipv6(str(a[1]))
-		if !ok1 || !ok2 {
-			return nil
-		}
-		x, ok1 = withMask(x, a, 2, 128)
-		y, ok2 = withMask(y, a, 2, 128)
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return int64(comparePrefixes(x, y))
-	})
-	register("ipv6_is_match", 2, 3, ret(value.Bool), func(a []any) any {
-		x, ok1 := ipv6(str(a[0]))
-		y, ok2 := ipv6(str(a[1]))
-		if !ok1 || !ok2 {
-			return nil
-		}
-		x, ok1 = withMask(x, a, 2, 128)
-		y, ok2 = withMask(y, a, 2, 128)
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return comparePrefixes(x, y) == 0
-	})
-	register("ipv6_is_in_range", 2, 2, ret(value.Bool), func(a []any) any {
-		ip, ok1 := ipv6(str(a[0]))
-		r, ok2 := ipv6(str(a[1]))
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return r.Masked().Contains(ip.Addr())
-	})
-	register("ipv6_is_in_any_range", 2, 64, ret(value.Bool), func(a []any) any {
-		ip, ok := ipv6(str(a[0]))
-		if !ok {
-			return nil
-		}
-		var ranges []any
-		for _, v := range a[1:] {
-			if list, ok := array(v); ok {
-				ranges = append(ranges, list...)
-			} else {
-				ranges = append(ranges, v)
-			}
-		}
-		for _, v := range ranges {
-			if r, ok := ipv6(str(v)); ok && r.Masked().Contains(ip.Addr()) {
-				return true
-			}
-		}
-		return false
-	})
 	register("parse_ipv6", 1, 1, ret(value.String), func(a []any) any {
 		p, ok := ipv6(str(a[0]))
 		if !ok {
@@ -324,23 +284,15 @@ func init() {
 	hasIPv4 := func(prefix bool) func([]any) any {
 		return func(a []any) any {
 			found := ipv4sIn(str(a[0]))
-			for _, v := range a[1:] {
-				var targets []any
-				if list, ok := array(v); ok {
-					targets = list
-				} else {
-					targets = []any{v}
-				}
-				for _, t := range targets {
-					target := str(t)
-					for _, ip := range found {
-						if prefix {
-							if strings.HasPrefix(ip.String(), target) && (strings.HasSuffix(target, ".") || len(ip.String()) == len(target)) {
-								return true
-							}
-						} else if ip.String() == target {
+			for _, t := range flatten(a[1:]) {
+				target := str(t)
+				for _, ip := range found {
+					if prefix {
+						if strings.HasPrefix(ip.String(), target) && (strings.HasSuffix(target, ".") || len(ip.String()) == len(target)) {
 							return true
 						}
+					} else if ip.String() == target {
+						return true
 					}
 				}
 			}
