@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/csv"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"math"
 	"math/bits"
@@ -117,6 +118,12 @@ var userAgents = sync.OnceValue(func() *uaparser.Parser {
 })
 
 func init() {
+	register("assert", 2, 2, ret(value.Bool), func(a []any) any {
+		if a[0] != true {
+			panic(stopError{fmt.Errorf("assertion failed: %s", str(a[1]))})
+		}
+		return true
+	})
 	// typeof(long) names a type for extract() and extract_json().
 	register("typeof", 1, 1, ret(value.String), func(a []any) any { return a[0] })
 	register("hash_md5", 1, 1, ret(value.String), func(a []any) any {

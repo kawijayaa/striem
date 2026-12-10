@@ -609,13 +609,15 @@ func (x *executor) bindArguments(n *syntax.CallExpression, f *syntax.FunctionDef
 		}
 		positional = append(positional, a)
 	}
-	for k, p := range params {
+	// Positional arguments fill the parameters not given by name.
+	next := 0
+	for _, p := range params {
 		name := unquoteName(p.Name)
 		var arg syntax.Expression
-		if k < len(positional) {
-			arg = positional[k]
-		} else if a, ok := named[name]; ok {
+		if a, ok := named[name]; ok {
 			arg = a
+		} else if next < len(positional) {
+			arg, next = positional[next], next+1
 		} else if p.Default != nil {
 			arg = p.Default
 		} else {
