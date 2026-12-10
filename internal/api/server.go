@@ -169,19 +169,16 @@ func (s *Server) readiness(w http.ResponseWriter, r *http.Request) {
 		// the access key learn what the deployment is.
 		name = ""
 	}
+	status, code := "ok", http.StatusOK
 	if !ready {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "loading", "challengeName": name})
-		return
+		status, code = "loading", http.StatusServiceUnavailable
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "challengeName": name})
+	writeJSON(w, code, map[string]string{"status": status, "challengeName": name})
 }
 
 func (s *Server) whenReady(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.mu.RLock()
-		ready := s.deployment != nil
-		s.mu.RUnlock()
-		if !ready {
+		if d, _ := s.current(); d == nil {
 			writeError(w, http.StatusServiceUnavailable, "deployment is still loading", nil)
 			return
 		}
