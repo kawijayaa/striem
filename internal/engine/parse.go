@@ -165,13 +165,21 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	if err != nil {
 		return nil, err
 	}
+	// quote and escape may repeat; a quote is one character, or an opening
+	// and a closing one.
 	options := map[string]string{}
+	q := kvQuoting{}
 	for _, o := range spec.Options {
 		v := o.Value.Text
 		if o.Value.Kind == syntax.StringToken {
 			v, _ = syntax.DecodeString(v)
 		}
 		options[o.Name] = v
+		if o.Name == "quote" && v != "" {
+			q.open, q.close = q.open+v[:1], q.close+v[len(v)-1:]
+		} else if o.Name == "escape" {
+			q.escape += v
+		}
 	}
 	var re *regexp.Regexp
 	if pattern, ok := options["regex"]; ok {
@@ -184,9 +192,10 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	}
 	pairDelimiter, hasPair := options["pair_delimiter"]
 	kvDelimiter, hasKV := options["kv_delimiter"]
-	quote := options["quote"]
-	escape := options["escape"]
 	greedy := strings.EqualFold(options["greedy"], "true")
+	if q.open == "" && !(hasPair && hasKV) {
+		q.open, q.close = `"'`, `"'`
+	}
 	type key struct {
 		name string
 		typ  value.Type
@@ -221,24 +230,31 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 				}
 			}
 		case hasPair && hasKV:
-			for _, part := range splitQuoted(text, pairDelimiter, quote, escape) {
+			// In greedy mode a part without a key/value delimiter continues
+			// the previous value, so values run to the next key.
+			last := ""
+			for _, part := range q.split(text, pairDelimiter) {
 				k, v, found := strings.Cut(part, kvDelimiter)
 				if !found {
+					if greedy && last != "" {
+						pairs[last] += pairDelimiter + part
+					}
 					continue
 				}
-				k = strings.TrimSpace(k)
-				if !greedy {
-					v = strings.TrimSpace(v)
-				}
+				last = ""
+				k = q.unquote(k)
 				if _, seen := pairs[k]; !seen {
-					pairs[k] = unquote(v, quote)
+					pairs[k], last = v, k
 				}
+			}
+			for k, v := range pairs {
+				pairs[k] = q.unquote(v)
 			}
 		default:
 			// Without delimiters, a key is followed by = or : and its value
 			// runs to the next space, comma or semicolon.
 			for _, k := range keys {
-				if v, ok := findValue(text, k.name, quote); ok {
+				if v, ok := q.find(text, k.name); ok {
 					pairs[k.name] = v
 				}
 			}
@@ -271,47 +287,65 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	return out, nil
 }
 
-func splitQuoted(s, delimiter, quote, escape string) []string {
+// kvQuoting holds parse-kv's quote pairs (open[k] closes with close[k]) and
+// escape characters.
+type kvQuoting struct{ open, close, escape string }
+
+// quoted returns the end of the quoted value starting at s[0] (just past its
+// closing quote), or 0 when s does not start a closed one.
+func (q kvQuoting) quoted(s string) int {
+	k := -1
+	if s != "" {
+		k = strings.IndexByte(q.open, s[0])
+	}
+	if k < 0 {
+		return 0
+	}
+	for i := 1; i < len(s); i++ {
+		if strings.IndexByte(q.escape, s[i]) >= 0 {
+			i++
+		} else if s[i] == q.close[k] {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func (q kvQuoting) split(s, delimiter string) []string {
 	if delimiter == "" {
 		return []string{s}
 	}
 	var parts []string
-	var current strings.Builder
-	var inQuote byte
+	start := 0
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if escape != "" && c == escape[0] && i+1 < len(s) {
-			current.WriteByte(c)
-			current.WriteByte(s[i+1])
-			i++
-			continue
-		}
-		if quote != "" && strings.IndexByte(quote, c) >= 0 {
-			if inQuote == 0 {
-				inQuote = c
-			} else if inQuote == c {
-				inQuote = 0
-			}
-		}
-		if inQuote == 0 && strings.HasPrefix(s[i:], delimiter) {
-			parts = append(parts, current.String())
-			current.Reset()
+		if n := q.quoted(s[i:]); n > 0 {
+			i += n - 1
+		} else if strings.HasPrefix(s[i:], delimiter) {
+			parts = append(parts, s[start:i])
 			i += len(delimiter) - 1
-			continue
+			start = i + 1
 		}
-		current.WriteByte(c)
 	}
-	return append(parts, current.String())
+	return append(parts, s[start:])
 }
 
-func unquote(v, quote string) string {
-	if len(v) >= 2 && quote != "" && strings.IndexByte(quote, v[0]) >= 0 && v[len(v)-1] == v[0] {
-		return v[1 : len(v)-1]
+// unquote trims a key or value and strips its quotes and escapes.
+func (q kvQuoting) unquote(v string) string {
+	v = strings.TrimSpace(v)
+	if n := q.quoted(v); n != len(v) {
+		return v
 	}
-	return v
+	var b strings.Builder
+	for i := 1; i < len(v)-1; i++ {
+		if strings.IndexByte(q.escape, v[i]) >= 0 && i+1 < len(v)-1 {
+			i++
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
 }
 
-func findValue(text, key, quote string) (string, bool) {
+func (q kvQuoting) find(text, key string) (string, bool) {
 	for from := 0; from < len(text); {
 		i := strings.Index(text[from:], key)
 		if i < 0 {
@@ -320,14 +354,9 @@ func findValue(text, key, quote string) (string, bool) {
 		i += from
 		end := i + len(key)
 		if (i == 0 || !isAlnum(text[i-1])) && end < len(text) && (text[end] == '=' || text[end] == ':') {
-			rest := text[end+1:]
-			if quote == "" {
-				quote = `"'`
-			}
-			if len(rest) > 0 && strings.IndexByte(quote, rest[0]) >= 0 {
-				if close := strings.IndexByte(rest[1:], rest[0]); close >= 0 {
-					return rest[1 : close+1], true
-				}
+			rest := strings.TrimLeft(text[end+1:], " \t")
+			if n := q.quoted(rest); n > 0 {
+				return q.unquote(rest[:n]), true
 			}
 			stop := strings.IndexAny(rest, " \t,;")
 			if stop < 0 {

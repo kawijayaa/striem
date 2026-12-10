@@ -63,12 +63,6 @@ var docKnown = map[int]string{
 	179: "dropped", // merge-tdigest-function.md
 	195: "todo",    // pack-all-function.md
 	201: "todo",    // parse-ipv6-mask-function.md
-	204: "todo",    // parse-kv-operator.md
-	205: "todo",    // parse-kv-operator.md
-	206: "todo",    // parse-kv-operator.md
-	208: "todo",    // parse-kv-operator.md
-	209: "todo",    // parse-kv-operator.md
-	210: "todo",    // parse-kv-operator.md
 	214: "todo",    // parse-operator.md
 	215: "todo",    // parse-operator.md
 	216: "todo",    // parse-operator.md
