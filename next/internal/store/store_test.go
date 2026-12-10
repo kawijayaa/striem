@@ -112,3 +112,71 @@ func TestOverflowColumn(t *testing.T) {
 		t.Fatalf("overflow holds %#v", overflow.GetAs(0, value.Dynamic))
 	}
 }
+
+func TestIndexFold(t *testing.T) {
+	cases := []struct {
+		data, needle string
+		want         int
+	}{
+		{"Hello World", "world", 6},
+		{"aAaB", "ab", 2},
+		{"xyz", "xyzz", -1},
+		{"", "a", -1},
+		{"123-45", "-4", 3},
+		{"WORLD", "world", 0},
+	}
+	for _, c := range cases {
+		if got := IndexFold([]byte(c.data), c.needle); got != c.want {
+			t.Errorf("%q in %q: %d want %d", c.needle, c.data, got, c.want)
+		}
+	}
+}
+
+func TestMayContainFold(t *testing.T) {
+	cases := []struct {
+		v      any
+		needle string
+		want   bool
+	}{
+		{"PowerShell.exe", "shell", true},
+		{"cmd.exe", "shell", false},
+		{int64(4624), "462", true},
+		{int64(4624), "999", false},
+		{true, "tru", true},
+		{value.Bag{"a": "Mimikatz"}, "mimikatz", true},
+		{value.Bag{"a": "x"}, "mimikatz", false},
+		{nil, "x", false},
+	}
+	for _, c := range cases {
+		if got := EncodedMayContainFold(EncodeJSONValue(nil, c.v), c.needle); got != c.want {
+			t.Errorf("%v / %s: %v", c.v, c.needle, got)
+		}
+	}
+	for _, needle := range []string{"a:b", `a"`, "a/b", "", "é"} {
+		if value.SafeNeedle(needle) {
+			t.Errorf("%q is not safe", needle)
+		}
+	}
+}
+
+func TestTermIndex(t *testing.T) {
+	var rows []Row
+	for i := 0; i < TermBlockRows*2+10; i++ {
+		text := "common"
+		if i == TermBlockRows+5 {
+			text = "rare needle"
+		}
+		rows = append(rows, Row{Time: int64(i), Fields: []Field{field("msg", text), field("n", int64(i))}})
+	}
+	s := writeSegment(t, rows)
+	rare := []uint64{value.TermHash([]byte("rare"))}
+	if s.MayHaveTerms(0, rare) || !s.MayHaveTerms(TermBlockRows+1, rare) || s.MayHaveTerms(2*TermBlockRows+3, rare) {
+		t.Error("blocks")
+	}
+	if !s.MayHaveTerms(2*TermBlockRows+9, []uint64{value.TermHash([]byte("msg")), value.TermHash([]byte("8200"))}) {
+		t.Error("column names and numbers are terms")
+	}
+	if !s.MayHaveTerms(0, nil) {
+		t.Error("no terms rules nothing out")
+	}
+}

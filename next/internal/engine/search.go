@@ -81,8 +81,54 @@ func (x *executor) compileSearch(node syntax.Expression, e *env, caseSensitive b
 			}
 			match := searchMatcher(term, caseSensitive)
 			t := e.t
+			// Stored columns rule out rows that lack the term's longest
+			// literal run without decoding them, and match dynamic values
+			// token by token in place. Typed columns whose text cannot
+			// hold the run are skipped.
+			core := strings.ToLower(literalCore(term))
+			safe := value.SafeNeedle(core)
+			inner := strings.Contains(strings.Trim(term, "*"), "*")
+			// A term without wildcards matches as has does, at term
+			// boundaries; wildcards free the edge they sit on.
+			start := !inner && !strings.HasPrefix(term, "*")
+			end := !inner && !strings.HasSuffix(term, "*")
+			want := &needle{lower: core, terms: value.NeedleTerms(core, start, end)}
+			filters := make([]func(int, *needle) bool, len(t.Columns))
+			texts := make([]func(int, func(string) bool) bool, len(t.Columns))
+			skip := make([]bool, len(t.Columns))
+			// RawData holds every stored column's text, so columns it
+			// covers need no separate check.
+			cover := -1
+			for k, c := range t.Columns {
+				if c.Type == value.Dynamic && covered(t.Vectors[k], t.Vectors[k]) {
+					cover = k
+					break
+				}
+			}
+			for k, c := range t.Columns {
+				switch {
+				case cover >= 0 && k != cover && (c.Type == value.String || c.Type == value.Dynamic) && covered(t.Vectors[k], t.Vectors[cover]):
+					skip[k] = true
+				case safe && (c.Type == value.String || c.Type == value.Dynamic):
+					filters[k] = containsFilter(t.Vectors[k])
+					if c.Type == value.Dynamic && !inner {
+						texts[k] = textMatcher(t.Vectors[k])
+					}
+				case core != "":
+					skip[k] = !typeCanHold(c.Type, core)
+				}
+			}
 			return dynamicExpr(value.Bool, func(i int) any {
 				for k, c := range t.Columns {
+					if skip[k] || (filters[k] != nil && !filters[k](i, want)) {
+						continue
+					}
+					if texts[k] != nil {
+						if texts[k](i, match) {
+							return true
+						}
+						continue
+					}
 					v := t.Vectors[k].Get(i)
 					if v == nil {
 						continue

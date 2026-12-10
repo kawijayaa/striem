@@ -32,7 +32,7 @@ const (
 
 // FormatVersion changes whenever the segment layout does, so cached
 // segments from older builds are rebuilt.
-const FormatVersion = 1
+const FormatVersion = 3
 
 // MaxColumns bounds the columns of one dataset. Further keys are kept in
 // the overflow column, so a hostile file cannot exhaust file descriptors.
@@ -94,6 +94,7 @@ type Writer struct {
 	columns []*columnWriter
 	byName  map[string]int
 	scratch []byte
+	terms   *termWriter
 }
 
 type columnWriter struct {
@@ -116,7 +117,12 @@ func NewWriter(dir string) (*Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Writer{dir: dir, timeF: f, time: bufio.NewWriterSize(f, 1<<16), byName: map[string]int{}, minTime: math.MaxInt64, maxTime: math.MinInt64}, nil
+	terms, err := newTermWriter(dir)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Writer{dir: dir, timeF: f, time: bufio.NewWriterSize(f, 1<<16), byName: map[string]int{}, minTime: math.MaxInt64, maxTime: math.MinInt64, terms: terms}, nil
 }
 
 // Row is one record being written: its time and its column values, each
@@ -161,6 +167,7 @@ func (w *Writer) Append(row Row) error {
 		if err := w.columns[index].write(w.rows, field.Encoded); err != nil {
 			return fmt.Errorf("column %q: %w", field.Name, err)
 		}
+		w.terms.add(index, field.Name, field.Encoded)
 	}
 	if overflow != nil {
 		index, ok := w.byName[OverflowColumn]
@@ -174,8 +181,12 @@ func (w *Writer) Append(row Row) error {
 		if err := w.columns[index].write(w.rows, w.scratch); err != nil {
 			return err
 		}
+		w.terms.add(index, OverflowColumn, w.scratch)
 	}
 	w.rows++
+	if w.rows%TermBlockRows == 0 {
+		return w.terms.flush()
+	}
 	return nil
 }
 
@@ -248,6 +259,10 @@ func (w *Writer) Close(skipped int) (Meta, error) {
 	}
 	keep(w.time.Flush())
 	keep(w.timeF.Close())
+	if w.rows%TermBlockRows != 0 {
+		keep(w.terms.flush())
+	}
+	keep(w.terms.close(w.dir))
 	for _, c := range w.columns {
 		for c.rows < w.rows {
 			keep(c.writeOffset())
@@ -272,6 +287,7 @@ func (w *Writer) Close(skipped int) (Meta, error) {
 // Abort closes the writer's files without finishing the segment.
 func (w *Writer) Abort() {
 	w.timeF.Close()
+	w.terms.abort()
 	for _, c := range w.columns {
 		c.offF.Close()
 		c.datF.Close()

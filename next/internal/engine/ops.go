@@ -93,13 +93,13 @@ func (x *executor) compileBinary(n *syntax.BinaryExpression, e *env) (*cexpr, er
 			if right.isConst {
 				term := toStr(right.eval(0))
 				match := pred(term)
-				out = dynamicExpr(value.Bool, func(i int) any {
+				out = prefilter(left, op, term, negated, match, dynamicExpr(value.Bool, func(i int) any {
 					v := lf(i)
 					if v == nil && left.typ != value.String && left.typ != value.Dynamic {
 						return nil
 					}
 					return match(toStr(v)) != negated
-				})
+				}))
 			} else {
 				out = dynamicExpr(value.Bool, func(i int) any {
 					return pred(toStr(rf(i)))(toStr(lf(i))) != negated

@@ -167,8 +167,10 @@ func encodeField(b []byte, raw []byte) ([]byte, any) {
 	}
 	switch raw[0] {
 	case '{', '[':
-		if !bytes.Contains(raw, []byte(`"{`)) && !bytes.Contains(raw, []byte(`"[`)) {
-			return store.EncodeRawJSON(b, compact(raw)), nil
+		// JSON is stored as value.AppendJSON writes it, apart from key
+		// order, so searches can match its bytes in place.
+		if !bytes.Contains(raw, []byte(`"{`)) && !bytes.Contains(raw, []byte(`"[`)) && value.PlainJSON(raw) {
+			return store.EncodeRawJSON(b, raw), nil
 		}
 		v, err := value.ParseJSON(raw)
 		if err != nil {
@@ -193,19 +195,6 @@ func encodeField(b []byte, raw []byte) ([]byte, any) {
 		return b, nil
 	}
 	return store.EncodeJSONValue(b, v), v
-}
-
-func compact(raw []byte) []byte {
-	for _, c := range raw {
-		if c == '\n' || c == '\r' || c == '\t' || c == ' ' {
-			var out bytes.Buffer
-			if json.Compact(&out, raw) == nil {
-				return out.Bytes()
-			}
-			return raw
-		}
-	}
-	return raw
 }
 
 func embeddedJSON(s string) (any, bool) {

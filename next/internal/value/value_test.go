@@ -176,3 +176,57 @@ func TestConvert(t *testing.T) {
 		t.Error("ToString scalars")
 	}
 }
+
+func TestPlainJSON(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"a":1,"b":[true,null],"c":"x y"}`: true,
+		`{"a": 1}`:                          false,
+		`{"a":"\u0041"}`:                    false,
+		`{"a":1.5}`:                         true,
+		`{"a":1.50}`:                        false,
+		`{"a":1e3}`:                         false,
+		`{"a":0.000001}`:                    FormatReal(0.000001) == "0.000001",
+		`{"a":-0}`:                          false,
+		`{"a":12345678901234567}`:           false,
+		`{"a":"1e3 and 1.50"}`:              true,
+	} {
+		if got := PlainJSON([]byte(raw)); got != want {
+			t.Errorf("%s: %v", raw, got)
+		}
+	}
+}
+
+func TestTerms(t *testing.T) {
+	text := AppendTextTerms(nil, []byte("C:\\Windows\\cmd.exe /c WHOAMI"))
+	for _, term := range []string{"c", "windows", "cmd", "exe", "whoami"} {
+		found := false
+		for _, h := range text {
+			found = found || h == TermHash([]byte(term))
+		}
+		if !found {
+			t.Errorf("%s missing", term)
+		}
+	}
+	json, _ := AppendJSONTerms(nil, []byte(`{"k":"a\nb\u0041c","n":12}`), nil)
+	want := map[uint64]bool{TermHash([]byte("k")): true, TermHash([]byte("a")): true, TermHash([]byte("bac")): true, TermHash([]byte("n")): true, TermHash([]byte("12")): true}
+	if len(json) != len(want) {
+		t.Fatalf("json terms %d", len(json))
+	}
+	for _, h := range json {
+		if !want[h] {
+			t.Errorf("unexpected term %x", h)
+		}
+	}
+	if got := NeedleTerms("198.51.100.77", true, true); len(got) != 4 {
+		t.Errorf("has terms %d", len(got))
+	}
+	if got := NeedleTerms("asey.morg", false, false); len(got) != 0 {
+		t.Errorf("contains edges are partial: %d", len(got))
+	}
+	if got := NeedleTerms("a.mid.b", false, false); len(got) != 1 || got[0] != TermHash([]byte("mid")) {
+		t.Errorf("interior term: %v", got)
+	}
+	if got := NeedleTerms(".exe", false, true); len(got) != 1 {
+		t.Errorf("leading punctuation bounds the term: %v", got)
+	}
+}

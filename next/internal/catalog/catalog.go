@@ -216,6 +216,20 @@ type Column struct {
 func (c *Column) Len() int      { return c.c.Len() }
 func (c *Column) Get(i int) any { return c.c.GetAs(i, c.typ) }
 
+// SegmentKey identifies the segment the column's rows come from.
+func (c *Column) SegmentKey() any { return c.c.Segment() }
+
+// MayContainFold rules out rows whose block lacks one of terms or whose
+// stored bytes lack the needle.
+func (c *Column) MayContainFold(i int, lowerNeedle string, terms []uint64) bool {
+	return c.c.Segment().MayHaveTerms(i, terms) && c.c.MayContainFold(i, lowerNeedle)
+}
+
+// MatchText applies match to row i's value text.
+func (c *Column) MatchText(i int, match func(string) bool) bool {
+	return c.c.MatchText(i, match)
+}
+
 // Path extracts a dynamic path from each row's stored JSON.
 func (c *Column) Path(keys []any) table.Vector {
 	return &pathVector{c: c.c, keys: keys}
@@ -227,6 +241,12 @@ type pathVector struct {
 }
 
 func (p *pathVector) Len() int { return p.c.Len() }
+
+// MayContainFold checks the whole stored value, which holds the path's.
+func (p *pathVector) MayContainFold(i int, lowerNeedle string, terms []uint64) bool {
+	return p.c.Segment().MayHaveTerms(i, terms) && p.c.MayContainFold(i, lowerNeedle)
+}
+
 func (p *pathVector) Get(i int) any {
 	payload := p.c.JSONPayload(i)
 	if payload == nil {
@@ -273,6 +293,50 @@ func (r *RawData) Get(i int) any {
 		bag[name] = v
 	}
 	return bag
+}
+
+// MayContainFold checks every stored key and value of row i.
+func (r *RawData) MayContainFold(i int, lowerNeedle string, terms []uint64) bool {
+	if !r.s.MayHaveTerms(i, terms) {
+		return false
+	}
+	for _, c := range r.s.Columns() {
+		if c.Meta.Name == ingest.SourceColumn {
+			continue
+		}
+		raw := c.Raw(i)
+		if len(raw) == 0 {
+			continue
+		}
+		if store.IndexFold([]byte(c.Meta.Name), lowerNeedle) >= 0 || store.EncodedMayContainFold(raw, lowerNeedle) {
+			return true
+		}
+	}
+	return false
+}
+
+// SegmentKey identifies the segment the record's rows come from.
+func (r *RawData) SegmentKey() any { return r.s }
+
+// Covers reports that RawData's text holds every stored column's text.
+func (r *RawData) Covers() bool { return true }
+
+// MatchText applies match to each stored key and value of row i, which
+// for a needle within one token equals matching the record's JSON text.
+func (r *RawData) MatchText(i int, match func(string) bool) bool {
+	for _, c := range r.s.Columns() {
+		if c.Meta.Name == ingest.SourceColumn {
+			continue
+		}
+		raw := c.Raw(i)
+		if len(raw) == 0 {
+			continue
+		}
+		if (c.Meta.Name != store.OverflowColumn && match(c.Meta.Name)) || store.EncodedMatchText(raw, match) {
+			return true
+		}
+	}
+	return false
 }
 
 // Path reads RawData.Key... from the stored column for Key.

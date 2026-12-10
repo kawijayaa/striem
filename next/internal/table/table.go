@@ -128,6 +128,12 @@ func NewConcat(parts []Vector) Vector {
 
 func (c *Concat) Len() int { return c.n }
 func (c *Concat) Get(i int) any {
+	part, offset := c.Locate(i)
+	return c.Parts[part].Get(offset)
+}
+
+// Locate returns the part holding row i and the row's index in it.
+func (c *Concat) Locate(i int) (part, offset int) {
 	lo, hi := 0, len(c.starts)-1
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
@@ -137,7 +143,7 @@ func (c *Concat) Get(i int) any {
 			hi = mid - 1
 		}
 	}
-	return c.Parts[lo].Get(i - c.starts[lo])
+	return lo, i - c.starts[lo]
 }
 
 // Mapped converts each value of Base with Fn on read.

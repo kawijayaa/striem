@@ -24,6 +24,8 @@ type cexpr struct {
 	agg *aggCollector
 	// column is the input column a bare reference reads, or -1.
 	column int
+	// vector is the vector a column or path reference reads, if any.
+	vector table.Vector
 }
 
 func constant(v any, t value.Type) *cexpr {
@@ -227,7 +229,7 @@ func (e *env) column(name string) *cexpr {
 		return nil
 	}
 	vector := e.t.Vectors[index]
-	return &cexpr{typ: e.t.Columns[index].Type, eval: func(i int) any { return vector.Get(i) }, name: name, column: index}
+	return &cexpr{typ: e.t.Columns[index].Type, eval: func(i int) any { return vector.Get(i) }, name: name, column: index, vector: vector}
 }
 
 func negate(n *syntax.UnaryExpression, operand *cexpr) (*cexpr, error) {
@@ -323,6 +325,7 @@ func (x *executor) pathAccess(base *cexpr, keys []any, e *env) *cexpr {
 		if fast := pathVector(e.t.Vectors[base.column], keys); fast != nil {
 			out := dynamicExpr(value.Dynamic, func(i int) any { return fast.Get(i) })
 			out.agg = base.agg
+			out.vector = fast
 			return out
 		}
 	}

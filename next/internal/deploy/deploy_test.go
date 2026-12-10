@@ -130,3 +130,49 @@ func TestSymlinkEscape(t *testing.T) {
 		t.Fatal("a symlink out of the manifest directory must be refused")
 	}
 }
+
+func TestTextSearchFilters(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 9000; i++ {
+		b.WriteString(`{"ts":"2026-08-04T08:00:00Z","msg":"noise","d":{"v":1}}` + "\n")
+	}
+	tricky := []string{
+		`{"ts":"2026-08-04T08:00:00Z","msg":"x","d":{"cmd":"\u004dimikatz.exe"}}`,
+		`{"ts":"2026-08-04T08:00:00Z","msg":"x","d":{"n":1e3, "f":2.50}}`,
+		`{"ts":"2026-08-04T08:00:00Z","msg":"x","d":{"SecretKey":true}}`,
+		`{"ts":"2026-08-04T08:00:00Z","msg":"C:\\Tools\\PsExec.exe","port":4444}`,
+	}
+	for _, r := range tricky {
+		b.WriteString(r + "\n")
+	}
+	manifest, data := setup(t, base, map[string]string{"logs.json": b.String()})
+	d, err := Load(context.Background(), manifest, Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]int64{
+		`Logs | where RawData has "mimikatz" | count`:            1,
+		`Logs | where d has "mimikatz.exe" | count`:              1,
+		`Logs | where RawData has "1000" | count`:                1,
+		`Logs | where RawData has "2.5" | count`:                 1,
+		`Logs | where RawData has "secretkey" | count`:           1,
+		`Logs | where RawData contains "ecretK" | count`:         1,
+		`Logs | where msg has "psexec" | count`:                  1,
+		`Logs | where RawData has "4444" | count`:                1,
+		`search "mimikatz" | count`:                              1,
+		`search "psexec.exe" | count`:                            1,
+		`search "4444" | count`:                                  1,
+		`Logs | where RawData !has "mimikatz" | count`:           9003,
+		`Logs | where RawData has "noise" | count`:               9000,
+		`Logs | where tostring(d.cmd) startswith "MIMI" | count`: 1,
+	}
+	for q, want := range cases {
+		r, err := engine.Run(context.Background(), d.Catalog, q, engine.Options{ResultRows: 1})
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if got := r.Rows[0][0]; got != want {
+			t.Errorf("%s: %v, want %d", q, got, want)
+		}
+	}
+}

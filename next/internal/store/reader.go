@@ -18,6 +18,7 @@ type Segment struct {
 	Meta    Meta
 	times   []byte
 	columns []*StoredColumn
+	terms   *termIndex
 }
 
 // StoredColumn is one column of a segment.
@@ -27,7 +28,11 @@ type StoredColumn struct {
 	off  []byte
 	dat  []byte
 	rows int
+	seg  *Segment
 }
+
+// Segment returns the segment holding the column.
+func (c *StoredColumn) Segment() *Segment { return c.seg }
 
 // Open maps a complete segment.
 func Open(dir string) (*Segment, error) {
@@ -50,7 +55,7 @@ func Open(dir string) (*Segment, error) {
 		return nil, fmt.Errorf("segment time column has %d bytes, expected %d", len(s.times), meta.Rows*8)
 	}
 	for i, cm := range meta.Columns {
-		c := &StoredColumn{Meta: cm, Type: cm.Type(), rows: meta.Rows}
+		c := &StoredColumn{Meta: cm, Type: cm.Type(), rows: meta.Rows, seg: s}
 		if c.off, err = mapFile(filepath.Join(dir, "c"+strconv.Itoa(i)+".off")); err != nil {
 			return nil, err
 		}
@@ -65,7 +70,16 @@ func Open(dir string) (*Segment, error) {
 		}
 		s.columns = append(s.columns, c)
 	}
+	if s.terms, err = openTermIndex(dir, meta.Rows); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+// MayHaveTerms reports whether the block holding row could contain every
+// term hash; false means no row of the block does.
+func (s *Segment) MayHaveTerms(row int, hashes []uint64) bool {
+	return len(hashes) == 0 || s.terms.mayHave(row, hashes)
 }
 
 // Rows is the segment's row count.
@@ -150,4 +164,12 @@ func (c *StoredColumn) StringPayload(i int) ([]byte, bool) {
 		return nil, false
 	}
 	return raw[1:], true
+}
+
+// unsafeString views b as a string without copying; b must not change.
+func unsafeString(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	return unsafe.String(&b[0], len(b))
 }
