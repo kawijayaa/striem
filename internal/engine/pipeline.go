@@ -2,6 +2,7 @@ package engine
 
 import (
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -253,13 +254,26 @@ func outputType(t value.Type) value.Type {
 	return t
 }
 
-// matchTables expands table names and * patterns.
+// matchTables expands table names and * patterns, which also match the
+// views declared with let.
 func (x *executor) matchTables(pattern string, sc *scope) []string {
 	if !strings.ContainsAny(pattern, "*?") {
 		return []string{pattern}
 	}
-	var names []string
+	var names, views []string
+	for current := sc; current != nil; current = current.parent {
+		for name, b := range current.vars {
+			if ok, _ := path.Match(pattern, name); ok && b.kind == bindFunction && b.function.View && sc.lookup(name) == b {
+				views = append(views, name)
+			}
+		}
+	}
+	sort.Strings(views)
+	names = append(names, views...)
 	for _, name := range x.catalog.TableNames() {
+		if sc.lookup(name) != nil {
+			continue
+		}
 		if ok, _ := path.Match(pattern, name); ok {
 			names = append(names, name)
 		}

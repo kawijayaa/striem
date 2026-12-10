@@ -150,6 +150,7 @@ func TestQueries(t *testing.T) {
 		{`Logs | where TimeGenerated > ago(1d) | count`, "Count:long\n4"},
 		{`range x from 1 to 3 step 1 | extend k = long(null) | summarize arg_max(k, x), arg_min(k, x)`, "k:long,x:long,k1:long,x1:long\nnull|1|null|1"},
 		{`Logs | summarize count(Bytes), countif(isnotnull(Bytes)), dcount(Bytes)`, "count_Bytes:long,countif_:long,dcount_Bytes:long\n4|3|3"},
+		{`let V1 = view () { print x=1 }; let V2 = view () { print x=2 }; let V3 = () { print x=3 }; union withsource=T V*, Lo* | summarize count() by T | sort by T asc`, "T:string,count_:long\nLogs|4\nV1|1\nV2|1"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {
