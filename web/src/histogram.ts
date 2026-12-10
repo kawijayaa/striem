@@ -32,7 +32,16 @@ export function binTimes(times: number[]): Bins | null {
     if (t < lo) lo = t;
     if (t > hi) hi = t;
   }
-  const step = stepFor(Math.max(hi - lo, 1000));
+  let step = stepFor(Math.max(hi - lo, 1000));
+  // Few distinct times, such as the bins of a summarize: one bar each,
+  // as wide as the smallest gap allows.
+  const distinct = [...new Set(times)].sort((a, b) => a - b);
+  if (distinct.length > 1 && distinct.length <= 60) {
+    let gap = Infinity;
+    for (let k = 1; k < distinct.length; k++) gap = Math.min(gap, distinct[k] - distinct[k - 1]);
+    const wide = steps.filter(s => s <= gap).pop();
+    if (wide && wide > step && distinct.every(t => t % wide === distinct[0] % wide)) step = wide;
+  }
   const counts = new Map<number, number>();
   for (const t of times) {
     const b = Math.floor(t / step) * step;
