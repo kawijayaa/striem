@@ -349,23 +349,18 @@ func (x *executor) pivot(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Op
 	for k, a := range by {
 		out.Add(table.Column{Name: names.unique(a.name), Type: a.expr.typ}, groups.keys[k])
 	}
-	order := make([]int, np)
-	for p := range order {
-		order[p] = p
-	}
+	order := iota32(np)
 	sort.Slice(order, func(a, b int) bool {
-		return value.ToString(pivots.keys[0].Get(order[a])) < value.ToString(pivots.keys[0].Get(order[b]))
+		return value.ToString(pivots.keys[0].Get(int(order[a]))) < value.ToString(pivots.keys[0].Get(int(order[b])))
 	})
 	for _, p := range order {
-		values := make(table.Slice, len(groups.first))
-		for g := range values {
-			if v := agg.eval(g*np + p); v != nil {
-				values[g] = v
-			} else if agg.typ == value.Long {
-				values[g] = int64(0)
+		values := sliceOf(len(groups.first), func(g int) any {
+			if v := agg.eval(g*np + int(p)); v != nil || agg.typ != value.Long {
+				return v
 			}
-		}
-		name := value.ToString(pivots.keys[0].Get(p))
+			return int64(0)
+		})
+		name := value.ToString(pivots.keys[0].Get(int(p)))
 		out.Add(table.Column{Name: names.unique(name), Type: agg.typ}, values)
 	}
 	return out, nil

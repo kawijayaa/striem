@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/kawijayaa/striem/internal/syntax"
 	"github.com/kawijayaa/striem/internal/table"
 	"github.com/kawijayaa/striem/internal/value"
@@ -66,37 +68,49 @@ func elements(v any, bagAsArray bool) []any {
 	return []any{v}
 }
 
+// expandRow lists what each item of row i expands into, and how many rows
+// that makes. A null expands into one null unless nullIsEmpty.
+func expandRow(items []expansion, i int, limit int64, bagAsArray, nullIsEmpty bool) ([][]any, int) {
+	lists := make([][]any, len(items))
+	longest := 0
+	for k, item := range items {
+		if v := item.expr.eval(i); v != nil || !nullIsEmpty {
+			lists[k] = elements(v, bagAsArray)
+		}
+		longest = max(longest, len(lists[k]))
+	}
+	if limit >= 0 && int64(longest) > limit {
+		longest = int(limit)
+	}
+	return lists, longest
+}
+
+// at returns an item's value in expanded row j, of the item's type.
+func (item expansion) at(list []any, j int) any {
+	if j >= len(list) {
+		return nil
+	}
+	if item.typ != value.Dynamic {
+		return value.Convert(list[j], item.typ)
+	}
+	return list[j]
+}
+
 func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax.Operator, e *env) (*table.Table, error) {
 	items, limit, err := x.expansions(spec.Items, spec.Limit, e)
 	if err != nil {
 		return nil, err
 	}
-	bagAsArray := spec.Kind == "array"
 	var rows []int32
 	expanded := make([]table.Slice, len(items))
 	var indexes table.Slice
 	for i := 0; i < t.Rows; i++ {
 		x.check()
-		lists := make([][]any, len(items))
-		longest := 0
-		for k, item := range items {
-			lists[k] = elements(item.expr.eval(i), bagAsArray)
-			longest = max(longest, len(lists[k]))
-		}
-		if limit >= 0 && int64(longest) > limit {
-			longest = int(limit)
-		}
-		for j := 0; j < longest; j++ {
+		lists, n := expandRow(items, i, limit, spec.Kind == "array", false)
+		for j := 0; j < n; j++ {
 			rows = append(rows, int32(i))
-			for k := range items {
-				var v any
-				if j < len(lists[k]) {
-					v = lists[k][j]
-				}
-				if items[k].typ != value.Dynamic {
-					v = value.Convert(v, items[k].typ)
-				}
-				expanded[k] = append(expanded[k], v)
+			for k, item := range items {
+				expanded[k] = append(expanded[k], item.at(lists[k], j))
 			}
 			if spec.ItemIndex != "" {
 				indexes = append(indexes, int64(j))
@@ -109,19 +123,12 @@ func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax
 	}
 	x.rowLimit(len(rows))
 	out := table.SelectTable(t, rows)
-	out.Columns = append([]table.Column(nil), out.Columns...)
+	out.Columns = slices.Clone(out.Columns)
 	for k, item := range items {
-		vector := table.Vector(expanded[k])
-		if expanded[k] == nil {
-			vector = table.Slice{}
-		}
-		out.Set(table.Column{Name: item.name, Type: item.typ}, vector)
+		out.Set(table.Column{Name: item.name, Type: item.typ}, orEmpty(expanded[k]))
 	}
 	if spec.ItemIndex != "" {
-		if indexes == nil {
-			indexes = table.Slice{}
-		}
-		out.Add(table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long}, indexes)
+		out.Add(table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long}, orEmpty(indexes))
 	}
 	return out, nil
 }
@@ -135,49 +142,23 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 	var outerRows []int32
 	for i := 0; i < t.Rows; i++ {
 		x.check()
-		lists := make([][]any, len(items))
-		longest := 0
-		for k, item := range items {
-			lists[k] = elements(item.expr.eval(i), false)
-			if v := item.expr.eval(i); v == nil {
-				lists[k] = nil
-			}
-			longest = max(longest, len(lists[k]))
-		}
-		if limit >= 0 && int64(longest) > limit {
-			longest = int(limit)
-		}
-		sub := &table.Table{Rows: longest}
+		lists, n := expandRow(items, i, limit, false, true)
+		sub := &table.Table{Rows: n}
 		for k, c := range t.Columns {
-			if itemNamed(items, c.Name) {
-				continue
+			if !slices.ContainsFunc(items, func(item expansion) bool { return item.name == c.Name }) {
+				sub.Add(c, table.Const{Value: t.Vectors[k].Get(i), N: n})
 			}
-			sub.Add(c, table.Const{Value: t.Vectors[k].Get(i), N: longest})
 		}
 		for k, item := range items {
-			values := make(table.Slice, longest)
-			for j := range values {
-				if j < len(lists[k]) {
-					values[j] = lists[k][j]
-					if item.typ != value.Dynamic {
-						values[j] = value.Convert(values[j], item.typ)
-					}
-				}
-			}
-			sub.Add(table.Column{Name: item.name, Type: item.typ}, values)
+			sub.Add(table.Column{Name: item.name, Type: item.typ}, sliceOf(n, func(j int) any { return item.at(lists[k], j) }))
 		}
 		if spec.ItemIndex != "" {
-			values := make(table.Slice, longest)
-			for j := range values {
-				values[j] = int64(j)
-			}
-			sub.Add(table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long}, values)
+			indexes := sliceOf(n, func(j int) any { return int64(j) })
+			sub.Add(table.Column{Name: unquoteName(spec.ItemIndex), Type: value.Long}, indexes)
 		}
-		result := sub
-		for k := range spec.Operators {
-			if result, err = x.operator(result, &spec.Operators[k], e.scope); err != nil {
-				return nil, err
-			}
+		result, err := x.operators(sub, spec.Operators, e.scope)
+		if err != nil {
+			return nil, err
 		}
 		for j := 0; j < result.Rows; j++ {
 			outerRows = append(outerRows, int32(i))
@@ -185,28 +166,18 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 		results = append(results, result)
 		x.rowLimit(len(outerRows))
 	}
-	inner := unionTables(results, false)
 	if len(results) == 0 {
 		// No rows: keep the outer columns.
 		return limitTable(t, 0), nil
 	}
+	inner := unionTables(results, false)
 	out := &table.Table{Rows: len(outerRows)}
 	for k, c := range t.Columns {
-		if inner.Index(c.Name) >= 0 {
-			continue
+		if inner.Index(c.Name) < 0 {
+			out.Add(c, table.Select(t.Vectors[k], outerRows))
 		}
-		out.Add(c, table.Select(t.Vectors[k], outerRows))
 	}
 	out.Columns = append(out.Columns, inner.Columns...)
 	out.Vectors = append(out.Vectors, inner.Vectors...)
 	return out, nil
-}
-
-func itemNamed(items []expansion, name string) bool {
-	for _, item := range items {
-		if item.name == name {
-			return true
-		}
-	}
-	return false
 }

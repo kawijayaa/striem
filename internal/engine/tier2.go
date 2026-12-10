@@ -324,18 +324,13 @@ func (x *executor) topHitters(t *table.Table, spec syntax.TopHittersSpec, e *env
 			totals[g] = arith("+", totals[g], v)
 		}
 	}
-	order := make([]int32, len(groups.first))
-	for g := range order {
-		order[g] = int32(g)
-	}
+	order := iota32(len(groups.first))
 	sort.SliceStable(order, func(a, b int) bool { return value.Compare(totals[order[a]], totals[order[b]]) > 0 })
 	if int(n) < len(order) {
 		order = order[:n]
 	}
-	keys, sums := make(table.Slice, len(order)), make(table.Slice, len(order))
-	for k, g := range order {
-		keys[k], sums[k] = groups.keys[0].Get(int(g)), totals[g]
-	}
+	keys := table.Select(groups.keys[0], order)
+	sums := sliceOf(len(order), func(k int) any { return totals[order[k]] })
 	keyName := key.name
 	if keyName == "" {
 		keyName = "Column1"
@@ -362,7 +357,6 @@ func (x *executor) partition(t *table.Table, spec syntax.PartitionSpec, op *synt
 	}
 	var results []*table.Table
 	for g, rows := range members {
-		part := table.SelectTable(t, rows)
 		var result *table.Table
 		var err error
 		if spec.WithSource {
@@ -370,12 +364,7 @@ func (x *executor) partition(t *table.Table, spec syntax.PartitionSpec, op *synt
 			inner.vars[t.Columns[key].Name] = &binding{kind: bindScalar, value: groups.keys[0].Get(g), typ: t.Columns[key].Type}
 			result, err = x.pipeline(spec.Body, inner)
 		} else {
-			result = part
-			for k := range spec.Body.Operators {
-				if result, err = x.operator(result, &spec.Body.Operators[k], sc); err != nil {
-					break
-				}
-			}
+			result, err = x.operators(table.SelectTable(t, rows), spec.Body.Operators, sc)
 		}
 		if err != nil {
 			return nil, err
@@ -542,20 +531,13 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	ctx = nil
 	x.rowLimit(len(rows))
 	out := table.SelectTable(t, rows)
-	out.Columns = append([]table.Column(nil), out.Columns...)
+	out.Columns = slices.Clone(out.Columns)
 	for k, d := range decls {
-		values := make(table.Slice, len(rows))
-		for r := range values {
-			values[r] = outDecl[r][k]
-		}
-		out.Add(table.Column{Name: d.name, Type: d.typ}, values)
+		out.Add(table.Column{Name: d.name, Type: d.typ}, sliceOf(len(rows), func(r int) any { return outDecl[r][k] }))
 	}
 	if spec.MatchID != "" {
-		values := make(table.Slice, len(rows))
-		for r := range values {
-			values[r] = outMatch[r]
-		}
-		out.Add(table.Column{Name: unquoteName(spec.MatchID), Type: value.Long}, values)
+		ids := sliceOf(len(rows), func(r int) any { return outMatch[r] })
+		out.Add(table.Column{Name: unquoteName(spec.MatchID), Type: value.Long}, ids)
 	}
 	return out, nil
 }

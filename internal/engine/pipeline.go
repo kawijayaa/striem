@@ -22,8 +22,14 @@ func (x *executor) pipeline(p *syntax.Pipeline, sc *scope) (*table.Table, error)
 	if err != nil {
 		return nil, err
 	}
-	for k := range p.Operators {
-		if t, err = x.operator(t, &p.Operators[k], sc); err != nil {
+	return x.operators(t, p.Operators, sc)
+}
+
+// operators runs operators over t in order.
+func (x *executor) operators(t *table.Table, ops []syntax.Operator, sc *scope) (*table.Table, error) {
+	var err error
+	for k := range ops {
+		if t, err = x.operator(t, &ops[k], sc); err != nil {
 			return nil, err
 		}
 	}
@@ -145,7 +151,6 @@ func (x *executor) rangeSource(s *syntax.Source, sc *scope) (*table.Table, error
 		return nil, err
 	}
 	start, stop, by := from.eval(0), to.eval(0), step.eval(0)
-	name := unquoteName(s.Name)
 	var values table.Slice
 	typ := from.typ
 	switch first := start.(type) {
@@ -156,26 +161,16 @@ func (x *executor) rangeSource(s *syntax.Source, sc *scope) (*table.Table, error
 		if !ok1 || !ok2 || d == 0 {
 			return nil, errorAt(s, "range needs a non-zero step")
 		}
-		count := (b-a)/d + 1
-		if count > float64(x.opts.MaxRows) {
-			x.rowLimit(int(min(count, 1e12)))
+		if (b-a)/d+1 > float64(x.opts.MaxRows) {
+			x.rowLimit(x.opts.MaxRows + 1)
 		}
-		_, isLong := first.(int64)
-		_, stepLong := by.(int64)
-		_, stopLong := stop.(int64)
+		lo, isLong := first.(int64)
+		hi, stopLong := stop.(int64)
+		st, stepLong := by.(int64)
 		if isLong && stepLong && stopLong {
-			lo, hi, st := first.(int64), stop.(int64), by.(int64)
-			for v := lo; (st > 0 && v <= hi) || (st < 0 && v >= hi); v += st {
-				values = append(values, v)
-				x.check()
-			}
-			typ = value.Long
+			values, typ = rangeValues(x, lo, hi, st), value.Long
 		} else {
-			for v := a; (d > 0 && v <= b) || (d < 0 && v >= b); v += d {
-				values = append(values, v)
-				x.check()
-			}
-			typ = value.Real
+			values, typ = rangeValues(x, a, b, d), value.Real
 		}
 	case value.DatetimeValue:
 		end, ok1 := stop.(value.DatetimeValue)
@@ -183,31 +178,32 @@ func (x *executor) rangeSource(s *syntax.Source, sc *scope) (*table.Table, error
 		if !ok1 || !ok2 || d == 0 {
 			return nil, errorAt(s, "a datetime range needs a datetime end and a non-zero timespan step")
 		}
-		if count := (int64(end)-int64(first))/int64(d) + 1; count > int64(x.opts.MaxRows) {
-			x.rowLimit(x.opts.MaxRows + 1)
-		}
-		for v := first; (d > 0 && v <= end) || (d < 0 && v >= end); v = value.DatetimeValue(int64(v) + int64(d)) {
-			values = append(values, v)
-			x.check()
-		}
+		values = rangeValues(x, first, end, value.DatetimeValue(d))
 	case value.TimespanValue:
 		end, ok1 := stop.(value.TimespanValue)
 		d, ok2 := by.(value.TimespanValue)
 		if !ok1 || !ok2 || d == 0 {
 			return nil, errorAt(s, "a timespan range needs a timespan end and a non-zero step")
 		}
-		if count := (int64(end)-int64(first))/int64(d) + 1; count > int64(x.opts.MaxRows) {
-			x.rowLimit(x.opts.MaxRows + 1)
-		}
-		for v := first; (d > 0 && v <= end) || (d < 0 && v >= end); v += d {
-			values = append(values, v)
-			x.check()
-		}
+		values = rangeValues(x, first, end, d)
 	default:
 		return nil, errorAt(s, "range needs a number, datetime or timespan start")
 	}
 	x.charge(len(values))
-	return newTable([]table.Column{{Name: name, Type: typ}}, []table.Vector{values}, len(values)), nil
+	return newTable([]table.Column{{Name: unquoteName(s.Name), Type: typ}}, []table.Vector{values}, len(values)), nil
+}
+
+// rangeValues steps from from to to, failing past the row limit.
+func rangeValues[T ~int64 | ~float64](x *executor, from, to, step T) table.Slice {
+	if count := (to-from)/step + 1; count > T(x.opts.MaxRows) {
+		x.rowLimit(x.opts.MaxRows + 1)
+	}
+	var values table.Slice
+	for v := from; (step > 0 && v <= to) || (step < 0 && v >= to); v += step {
+		values = append(values, v)
+		x.check()
+	}
+	return values
 }
 
 func (x *executor) datatableSource(s *syntax.Source, sc *scope) (*table.Table, error) {

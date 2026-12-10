@@ -491,12 +491,10 @@ func (x *executor) selectColumns(t *table.Table, op *syntax.Operator) (*table.Ta
 		case *syntax.ColumnPatternExpression:
 			matched = matchColumns(t, n.Pattern)
 			if n.Order != "" {
+				descending := strings.HasSuffix(n.Order, "desc")
 				sort.SliceStable(matched, func(a, b int) bool {
-					less := strings.Compare(t.Columns[matched[a]].Name, t.Columns[matched[b]].Name) < 0
-					if strings.HasSuffix(n.Order, "desc") {
-						return strings.Compare(t.Columns[matched[a]].Name, t.Columns[matched[b]].Name) > 0
-					}
-					return less
+					c := strings.Compare(t.Columns[matched[a]].Name, t.Columns[matched[b]].Name)
+					return c < 0 && !descending || c > 0 && descending
 				})
 			}
 		case *syntax.NameExpression:
@@ -515,32 +513,19 @@ func (x *executor) selectColumns(t *table.Table, op *syntax.Operator) (*table.Ta
 			}
 		}
 	}
-	out := &table.Table{Rows: t.Rows}
-	add := func(k int) {
-		out.Add(t.Columns[k], t.Vectors[k])
+	// project-reorder puts the selected columns first and keeps the rest.
+	keep := op.Kind == "project-keep"
+	if op.Kind != "project-reorder" {
+		selected = nil
 	}
-	switch op.Kind {
-	case "project-away":
-		for k := range t.Columns {
-			if !seen[k] {
-				add(k)
-			}
+	for k := range t.Columns {
+		if seen[k] == keep {
+			selected = append(selected, k)
 		}
-	case "project-keep":
-		for k := range t.Columns {
-			if seen[k] {
-				add(k)
-			}
-		}
-	case "project-reorder":
-		for _, k := range selected {
-			add(k)
-		}
-		for k := range t.Columns {
-			if !seen[k] {
-				add(k)
-			}
-		}
+	}
+	out := &table.Table{Rows: t.Rows}
+	for _, k := range selected {
+		out.Add(t.Columns[k], t.Vectors[k])
 	}
 	return out, nil
 }
@@ -615,24 +600,15 @@ func getschema(t *table.Table) *table.Table {
 	}, []table.Vector{names, ordinals, types, csl}, n)
 }
 
+var netTypes = map[value.Type]string{
+	value.Bool: "System.Boolean", value.Int: "System.Int32", value.Long: "System.Int64",
+	value.Real: "System.Double", value.String: "System.String", value.Datetime: "System.DateTime",
+	value.Timespan: "System.TimeSpan", value.Guid: "System.Guid",
+}
+
 func netType(t value.Type) string {
-	switch t {
-	case value.Bool:
-		return "System.Boolean"
-	case value.Int:
-		return "System.Int32"
-	case value.Long:
-		return "System.Int64"
-	case value.Real:
-		return "System.Double"
-	case value.String:
-		return "System.String"
-	case value.Datetime:
-		return "System.DateTime"
-	case value.Timespan:
-		return "System.TimeSpan"
-	case value.Guid:
-		return "System.Guid"
+	if name, ok := netTypes[t]; ok {
+		return name
 	}
 	return "System.Object"
 }

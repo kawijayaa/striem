@@ -2,6 +2,7 @@ package engine
 
 import (
 	"container/heap"
+	"slices"
 	"sort"
 	"strings"
 
@@ -141,21 +142,22 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 	}
 	for _, o := range outputs {
 		if o.tuple != nil {
-			results := collector.results[indexOf(collector.items, o.tuple)]
+			results := collector.results[slices.Index(collector.items, o.tuple)]
 			columns := o.tuple.columns
 			if strings.HasPrefix(o.tuple.name, "percentiles") {
 				args := o.tuple.call.Args
 				columns = nil
-				base := "percentile_" + o.expr.name
-				if first, ok := args[0].(*syntax.NameExpression); ok {
-					base = "percentile_" + unquoteName(first.Name)
-				} else if c, err := x.compile(args[0], e); err == nil && c.name != "" {
-					base = "percentile_" + c.name
-				}
-				typ := value.Real
+				base, typ := o.expr.name, value.Real
 				if c, err := x.compile(args[0], e); err == nil {
 					typ = c.typ
+					if c.name != "" {
+						base = c.name
+					}
 				}
+				if first, ok := args[0].(*syntax.NameExpression); ok {
+					base = unquoteName(first.Name)
+				}
+				base = "percentile_" + base
 				from := 1
 				if o.tuple.name == "percentilesw" {
 					from = 2 // after the weight
@@ -164,7 +166,10 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 					columns = append(columns, table.Column{Name: base + "_" + strings.ReplaceAll(syntaxText(a), ".", "_"), Type: typ})
 				}
 			}
-			star := hasStar(o.tuple.call)
+			star := slices.ContainsFunc(o.tuple.call.Args, func(a syntax.Expression) bool {
+				_, ok := a.(*syntax.StarExpression)
+				return ok
+			})
 			emitted := map[string]bool{}
 			for c, column := range columns {
 				name := column.Name
@@ -175,12 +180,12 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 					continue
 				}
 				emitted[name] = true
-				vector := make(table.Slice, ngroups)
-				for g := range vector {
+				vector := sliceOf(ngroups, func(g int) any {
 					if tuple, ok := results[g].([]any); ok && c < len(tuple) {
-						vector[g] = tuple[c]
+						return tuple[c]
 					}
-				}
+					return nil
+				})
 				out.Add(table.Column{Name: names.unique(name), Type: outputType(column.Type)}, vector)
 			}
 			continue
@@ -190,34 +195,13 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 			name = o.names[0]
 		}
 		name = names.name(name)
-		vector := make(table.Slice, ngroups)
-		for g := range vector {
-			vector[g] = o.expr.eval(g)
-		}
+		vector := sliceOf(ngroups, o.expr.eval)
 		if o.expr.typ == value.Real {
 			realSlice(vector)
 		}
 		out.Add(table.Column{Name: name, Type: outputType(o.expr.typ)}, vector)
 	}
 	return out, nil
-}
-
-func hasStar(call *syntax.CallExpression) bool {
-	for _, a := range call.Args {
-		if _, ok := a.(*syntax.StarExpression); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func indexOf(items []*aggItem, item *aggItem) int {
-	for k, candidate := range items {
-		if candidate == item {
-			return k
-		}
-	}
-	return -1
 }
 
 // syntaxText renders a literal argument for a column name.
@@ -312,10 +296,7 @@ func (x *executor) sort(t *table.Table, items []syntax.OrderedExpression, e *env
 		})
 		return table.SelectTable(t, rows), nil
 	}
-	order := make([]int32, t.Rows)
-	for i := range order {
-		order[i] = int32(i)
-	}
+	order := iota32(t.Rows)
 	x.charge(t.Rows / 2)
 	sort.SliceStable(order, func(a, b int) bool {
 		x.check()
