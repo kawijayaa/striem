@@ -244,6 +244,11 @@ func TestAccessKey(t *testing.T) {
 	if w.Code != 303 || w.Header().Get("Location") != "/" {
 		t.Fatalf("key link: %d %v", w.Code, w.Header())
 	}
+	for path, want := range map[string]string{"//evil.example/x": "/evil.example/x", "/\\evil.example": "/evil.example", "/a/b": "/a/b"} {
+		if w := get(h, path+"?key="+key+"&q=1"); w.Header().Get("Location") != want+"?q=1" {
+			t.Errorf("%s redirects to %q", path, w.Header().Get("Location"))
+		}
+	}
 	cookie := w.Result().Cookies()[0]
 	if cookie.Value == key || !cookie.HttpOnly {
 		t.Fatalf("cookie %+v", cookie)

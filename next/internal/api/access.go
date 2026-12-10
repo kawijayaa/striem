@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -117,8 +118,8 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 			s.setAccessCookie(w, cookieName, session, secure)
 			// Drop the key from the address bar and history.
 			query.Del("key")
-			location := *r.URL
-			location.RawQuery = query.Encode()
+			// The path stays on this site: "//host" would leave it.
+			location := url.URL{Path: "/" + strings.TrimLeft(r.URL.Path, "/\\"), RawQuery: query.Encode()}
 			http.Redirect(w, r, location.RequestURI(), http.StatusSeeOther)
 			return
 		}
