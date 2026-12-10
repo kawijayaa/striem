@@ -54,6 +54,9 @@ type env struct {
 	serialized bool
 	// rowState is shared by row window functions in one operator.
 	depth int
+	// packed is how many leading columns pack_all() packs, if not all:
+	// extend's own columns are not packed.
+	packed int
 }
 
 func (e *env) with(t *table.Table) *env {
@@ -61,6 +64,7 @@ func (e *env) with(t *table.Table) *env {
 	copy.t = t
 	copy.aggs = nil
 	copy.inner = nil
+	copy.packed = 0
 	return &copy
 }
 

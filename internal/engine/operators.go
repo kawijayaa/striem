@@ -486,7 +486,9 @@ func (x *executor) extend(t *table.Table, items []syntax.Expression, e *env) (*t
 	names := newNamer(t.Columns)
 	// Each item sees the columns the earlier items added.
 	for _, item := range items {
-		assigned, err := x.assignments([]syntax.Expression{item}, e.with(out))
+		inner := e.with(out)
+		inner.packed = len(t.Columns)
+		assigned, err := x.assignments([]syntax.Expression{item}, inner)
 		if err != nil {
 			return nil, err
 		}

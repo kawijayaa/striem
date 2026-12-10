@@ -397,15 +397,18 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 			}
 			ignoreNulls = truthy(a.eval(0))
 		}
-		t := e.t
+		t, columns := e.t, e.t.Columns
+		if e.packed > 0 {
+			columns = columns[:e.packed]
+		}
 		return dynamicExpr(value.Dynamic, func(i int) any {
 			bag := value.Bag{}
-			for k, c := range t.Columns {
+			for k, c := range columns {
 				v := t.Vectors[k].Get(i)
 				if v == nil && c.Type == value.String {
 					v = ""
 				}
-				if v == nil && ignoreNulls {
+				if ignoreNulls && (v == nil || v == "") {
 					continue
 				}
 				bag[c.Name] = v
