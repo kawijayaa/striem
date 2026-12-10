@@ -52,6 +52,33 @@ func registerPrepared(names string, min, max int, r func([]*cexpr) value.Type, p
 	return f
 }
 
+// typed1, typed2 and typedRest adapt functions of converted arguments: a
+// call whose first (and second) argument does not convert returns null.
+// typedRest passes on all the arguments too.
+func typed1[A any](ca func(any) (A, bool), f func(x A) any) func([]any) any {
+	return typedRest(ca, func(x A, _ []any) any { return f(x) })
+}
+
+func typed2[A, B any](ca func(any) (A, bool), cb func(any) (B, bool), f func(x A, y B) any) func([]any) any {
+	return func(a []any) any {
+		x, ok1 := ca(a[0])
+		y, ok2 := cb(a[1])
+		if !ok1 || !ok2 {
+			return nil
+		}
+		return f(x, y)
+	}
+}
+
+func typedRest[A any](ca func(any) (A, bool), f func(x A, a []any) any) func([]any) any {
+	return func(a []any) any {
+		if x, ok := ca(a[0]); ok {
+			return f(x, a)
+		}
+		return nil
+	}
+}
+
 func callName(n *syntax.CallExpression) (string, bool) {
 	name, ok := n.Function.(*syntax.NameExpression)
 	if !ok {

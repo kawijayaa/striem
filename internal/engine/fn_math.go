@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"math"
 	"math/bits"
 	"strconv"
@@ -9,34 +10,18 @@ import (
 )
 
 func realFn(f func(float64) float64) func([]any) any {
-	return func(a []any) any {
-		x, ok := toReal(a[0])
-		if !ok {
-			return nil
-		}
-		return f(x)
-	}
+	return typed1(toReal, func(x float64) any { return f(x) })
 }
 
 func realFn2(f func(x, y float64) float64) func([]any) any {
-	return func(a []any) any {
-		x, ok1 := toReal(a[0])
-		y, ok2 := toReal(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return f(x, y)
-	}
+	return typed2(toReal, toReal, func(x, y float64) any { return f(x, y) })
 }
 
-func longFn2(f func(a, b int64) any) func([]any) any {
+// realTest reports whether a number passes test; other values fail it.
+func realTest(test func(float64) bool) func([]any) any {
 	return func(a []any) any {
-		x, ok1 := toLong(a[0])
-		y, ok2 := toLong(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return f(x, y)
+		x, ok := toReal(a[0])
+		return ok && test(x)
 	}
 }
 
@@ -81,12 +66,13 @@ func binValue(v, size any) any {
 }
 
 func init() {
-	register("tolong", 1, 1, ret(value.Long), func(a []any) any { return value.Convert(a[0], value.Long) })
-	register("toint", 1, 1, ret(value.Int), func(a []any) any { return value.Convert(a[0], value.Int) })
-	register("toreal todouble todecimal", 1, 1, ret(value.Real), func(a []any) any { return value.Convert(a[0], value.Real) })
-	register("tobool toboolean", 1, 1, ret(value.Bool), func(a []any) any { return value.Convert(a[0], value.Bool) })
-	register("todatetime", 1, 1, ret(value.Datetime), func(a []any) any { return value.Convert(a[0], value.Datetime) })
-	register("totimespan totime", 1, 1, ret(value.Timespan), func(a []any) any { return value.Convert(a[0], value.Timespan) })
+	conversions := map[string]value.Type{
+		"tolong": value.Long, "toint": value.Int, "toreal todouble todecimal": value.Real,
+		"tobool toboolean": value.Bool, "todatetime": value.Datetime, "totimespan totime": value.Timespan,
+	}
+	for names, t := range conversions {
+		register(names, 1, 1, ret(t), func(a []any) any { return value.Convert(a[0], t) })
+	}
 	register("toguid", 1, 1, ret(value.String), func(a []any) any {
 		s := str(a[0])
 		if !isGUID(s) {
@@ -181,43 +167,25 @@ func init() {
 	register("sign", 1, 1, retArg(0), func(a []any) any {
 		switch x := a[0].(type) {
 		case int64:
-			switch {
-			case x > 0:
-				return int64(1)
-			case x < 0:
-				return int64(-1)
-			}
-			return int64(0)
+			return int64(cmp.Compare(x, 0))
 		case float64:
-			switch {
-			case x > 0:
-				return 1.0
-			case x < 0:
-				return -1.0
+			if math.IsNaN(x) {
+				return 0.0
 			}
-			return 0.0
+			return float64(cmp.Compare(x, 0))
 		}
 		return nil
 	})
-	register("isnan", 1, 1, ret(value.Bool), func(a []any) any { x, ok := toReal(a[0]); return ok && math.IsNaN(x) })
-	register("isinf", 1, 1, ret(value.Bool), func(a []any) any { x, ok := toReal(a[0]); return ok && math.IsInf(x, 0) })
-	register("isfinite", 1, 1, ret(value.Bool), func(a []any) any {
-		x, ok := toReal(a[0])
-		return ok && !math.IsInf(x, 0) && !math.IsNaN(x)
-	})
+	register("isnan", 1, 1, ret(value.Bool), realTest(math.IsNaN))
+	register("isinf", 1, 1, ret(value.Bool), realTest(func(x float64) bool { return math.IsInf(x, 0) }))
+	register("isfinite", 1, 1, ret(value.Bool), realTest(func(x float64) bool {
+		return !math.IsInf(x, 0) && !math.IsNaN(x)
+	}))
 	extreme := func(max bool) func([]any) any {
 		return func(a []any) any {
 			var best any
 			for _, v := range a {
-				if v == nil {
-					continue
-				}
-				if best == nil {
-					best = v
-					continue
-				}
-				c := value.Compare(v, best)
-				if (max && c > 0) || (!max && c < 0) {
+				if v != nil && (best == nil || better(value.Compare(v, best), max)) {
 					best = v
 				}
 			}
@@ -227,40 +195,24 @@ func init() {
 	unifyAll := func(args []*cexpr) value.Type { return unify(args...) }
 	register("max_of", 1, 64, unifyAll, extreme(true))
 	register("min_of", 1, 64, unifyAll, extreme(false))
-	register("binary_and", 2, 2, ret(value.Long), longFn2(func(a, b int64) any { return a & b }))
-	register("binary_or", 2, 2, ret(value.Long), longFn2(func(a, b int64) any { return a | b }))
-	register("binary_xor", 2, 2, ret(value.Long), longFn2(func(a, b int64) any { return a ^ b }))
-	register("binary_shift_left", 2, 2, ret(value.Long), longFn2(func(a, b int64) any {
-		if b < 0 || b > 63 {
-			return nil
-		}
-		return a << b
-	}))
-	register("binary_shift_right", 2, 2, ret(value.Long), longFn2(func(a, b int64) any {
-		if b < 0 || b > 63 {
-			return nil
-		}
-		return a >> b
-	}))
-	register("binary_not", 1, 1, ret(value.Long), func(a []any) any {
-		x, ok := toLong(a[0])
-		if !ok {
-			return nil
-		}
-		return ^x
-	})
-	register("bitset_count_ones", 1, 1, ret(value.Long), func(a []any) any {
-		x, ok := toLong(a[0])
-		if !ok {
-			return nil
-		}
+	shift := func(f func(a, b int64) int64) func([]any) any {
+		return typed2(toLong, toLong, func(a, b int64) any {
+			if b < 0 || b > 63 {
+				return nil
+			}
+			return f(a, b)
+		})
+	}
+	register("binary_and", 2, 2, ret(value.Long), typed2(toLong, toLong, func(a, b int64) any { return a & b }))
+	register("binary_or", 2, 2, ret(value.Long), typed2(toLong, toLong, func(a, b int64) any { return a | b }))
+	register("binary_xor", 2, 2, ret(value.Long), typed2(toLong, toLong, func(a, b int64) any { return a ^ b }))
+	register("binary_shift_left", 2, 2, ret(value.Long), shift(func(a, b int64) int64 { return a << b }))
+	register("binary_shift_right", 2, 2, ret(value.Long), shift(func(a, b int64) int64 { return a >> b }))
+	register("binary_not", 1, 1, ret(value.Long), typed1(toLong, func(x int64) any { return ^x }))
+	register("bitset_count_ones", 1, 1, ret(value.Long), typed1(toLong, func(x int64) any {
 		return int64(bits.OnesCount64(uint64(x)))
-	})
-	register("tohex", 1, 2, ret(value.String), func(a []any) any {
-		x, ok := toLong(a[0])
-		if !ok {
-			return nil
-		}
+	}))
+	register("tohex", 1, 2, ret(value.String), typedRest(toLong, func(x int64, a []any) any {
 		s := strconv.FormatUint(uint64(x), 16)
 		if len(a) > 1 {
 			width, _ := toLong(a[1])
@@ -269,7 +221,7 @@ func init() {
 			}
 		}
 		return s
-	})
+	}))
 }
 
 func isGUID(s string) bool {
