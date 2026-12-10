@@ -1,0 +1,346 @@
+// Package store keeps ingested datasets as memory-mapped column segments.
+//
+// A segment is a directory holding meta.json, time.bin (one little-endian
+// int64 tick count per row) and, per column, c<N>.off (n+1 little-endian
+// uint32 offsets) and c<N>.dat (the encoded values). A value is a tag byte
+// followed by its payload; an empty value is null.
+package store
+
+import (
+	"bufio"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/kawijayaa/striem/next/internal/value"
+)
+
+// Value tags.
+const (
+	tagFalse  = 1
+	tagTrue   = 2
+	tagLong   = 3
+	tagReal   = 4
+	tagString = 5
+	tagJSON   = 6
+)
+
+// FormatVersion changes whenever the segment layout does, so cached
+// segments from older builds are rebuilt.
+const FormatVersion = 1
+
+// MaxColumns bounds the columns of one dataset. Further keys are kept in
+// the overflow column, so a hostile file cannot exhaust file descriptors.
+const MaxColumns = 512
+
+// OverflowColumn holds keys past MaxColumns as one bag.
+const OverflowColumn = "AdditionalFields"
+
+// ColumnMeta describes one stored column.
+type ColumnMeta struct {
+	Name string `json:"name"`
+	// Counts of each tag, indexed by tag.
+	Tags [7]int64 `json:"tags"`
+}
+
+// Type infers the column's KQL type from the tags it holds.
+func (c ColumnMeta) Type() value.Type {
+	bools := c.Tags[tagFalse] + c.Tags[tagTrue]
+	longs, reals, strings, objects := c.Tags[tagLong], c.Tags[tagReal], c.Tags[tagString], c.Tags[tagJSON]
+	kinds := 0
+	for _, n := range []int64{bools, longs + reals, strings, objects} {
+		if n > 0 {
+			kinds++
+		}
+	}
+	switch {
+	case kinds == 0:
+		return value.String
+	case kinds > 1 || objects > 0:
+		return value.Dynamic
+	case bools > 0:
+		return value.Bool
+	case reals > 0:
+		return value.Real
+	case longs > 0:
+		return value.Long
+	}
+	return value.String
+}
+
+// Meta is a segment's meta.json.
+type Meta struct {
+	Version int          `json:"version"`
+	Rows    int          `json:"rows"`
+	Skipped int          `json:"skipped"`
+	MinTime int64        `json:"minTime"`
+	MaxTime int64        `json:"maxTime"`
+	Columns []ColumnMeta `json:"columns"`
+}
+
+// Writer builds a segment.
+type Writer struct {
+	dir     string
+	rows    int
+	minTime int64
+	maxTime int64
+	time    *bufio.Writer
+	timeF   *os.File
+	columns []*columnWriter
+	byName  map[string]int
+	scratch []byte
+}
+
+type columnWriter struct {
+	meta   ColumnMeta
+	offF   *os.File
+	datF   *os.File
+	off    *bufio.Writer
+	dat    *bufio.Writer
+	size   uint64
+	rows   int // offsets written after the first
+	tmpBuf [8]byte
+}
+
+// NewWriter starts a segment in dir, which must not exist yet.
+func NewWriter(dir string) (*Writer, error) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, err
+	}
+	f, err := os.Create(filepath.Join(dir, "time.bin"))
+	if err != nil {
+		return nil, err
+	}
+	return &Writer{dir: dir, timeF: f, time: bufio.NewWriterSize(f, 1<<16), byName: map[string]int{}, minTime: math.MaxInt64, maxTime: math.MinInt64}, nil
+}
+
+// Row is one record being written: its time and its column values, each
+// already encoded with Encode.
+type Row struct {
+	Time   int64
+	Fields []Field
+}
+
+// Field is a column name and its encoded value.
+type Field struct {
+	Name    string
+	Encoded []byte
+}
+
+// Append writes one row.
+func (w *Writer) Append(row Row) error {
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], uint64(row.Time))
+	if _, err := w.time.Write(b[:]); err != nil {
+		return err
+	}
+	w.minTime = min(w.minTime, row.Time)
+	w.maxTime = max(w.maxTime, row.Time)
+	var overflow value.Bag
+	for _, field := range row.Fields {
+		index, ok := w.byName[field.Name]
+		if !ok {
+			if len(w.columns) >= MaxColumns-1 && field.Name != OverflowColumn {
+				if overflow == nil {
+					overflow = value.Bag{}
+				}
+				decoded, _ := Decode(field.Encoded, value.Dynamic)
+				overflow[field.Name] = decoded
+				continue
+			}
+			var err error
+			if index, err = w.addColumn(field.Name); err != nil {
+				return err
+			}
+		}
+		if err := w.columns[index].write(w.rows, field.Encoded); err != nil {
+			return fmt.Errorf("column %q: %w", field.Name, err)
+		}
+	}
+	if overflow != nil {
+		index, ok := w.byName[OverflowColumn]
+		if !ok {
+			var err error
+			if index, err = w.addColumn(OverflowColumn); err != nil {
+				return err
+			}
+		}
+		w.scratch = EncodeJSONValue(w.scratch[:0], overflow)
+		if err := w.columns[index].write(w.rows, w.scratch); err != nil {
+			return err
+		}
+	}
+	w.rows++
+	return nil
+}
+
+func (w *Writer) addColumn(name string) (int, error) {
+	n := len(w.columns)
+	off, err := os.Create(filepath.Join(w.dir, "c"+strconv.Itoa(n)+".off"))
+	if err != nil {
+		return 0, err
+	}
+	dat, err := os.Create(filepath.Join(w.dir, "c"+strconv.Itoa(n)+".dat"))
+	if err != nil {
+		off.Close()
+		return 0, err
+	}
+	c := &columnWriter{meta: ColumnMeta{Name: name}, offF: off, datF: dat, off: bufio.NewWriterSize(off, 1<<14), dat: bufio.NewWriterSize(dat, 1<<15)}
+	if err := c.writeOffset(); err != nil {
+		return 0, err
+	}
+	w.columns = append(w.columns, c)
+	w.byName[name] = n
+	return n, nil
+}
+
+var errColumnTooLarge = errors.New("column data exceeds 4 GiB")
+
+func (c *columnWriter) writeOffset() error {
+	if c.size > math.MaxUint32 {
+		return errColumnTooLarge
+	}
+	binary.LittleEndian.PutUint32(c.tmpBuf[:4], uint32(c.size))
+	_, err := c.off.Write(c.tmpBuf[:4])
+	return err
+}
+
+// write stores encoded at row, padding earlier rows with nulls. A key
+// repeated within one record keeps its first value.
+func (c *columnWriter) write(row int, encoded []byte) error {
+	if c.rows > row {
+		return nil
+	}
+	for c.rows < row {
+		if err := c.writeOffset(); err != nil {
+			return err
+		}
+		c.rows++
+	}
+	if len(encoded) > 0 {
+		c.meta.Tags[encoded[0]]++
+	}
+	if _, err := c.dat.Write(encoded); err != nil {
+		return err
+	}
+	c.size += uint64(len(encoded))
+	c.rows++
+	return c.writeOffset()
+}
+
+// Close finishes the segment and writes meta.json last, so a segment with
+// meta.json is complete.
+func (w *Writer) Close(skipped int) (Meta, error) {
+	meta := Meta{Version: FormatVersion, Rows: w.rows, Skipped: skipped, MinTime: w.minTime, MaxTime: w.maxTime}
+	if w.rows == 0 {
+		meta.MinTime, meta.MaxTime = 0, 0
+	}
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	keep(w.time.Flush())
+	keep(w.timeF.Close())
+	for _, c := range w.columns {
+		for c.rows < w.rows {
+			keep(c.writeOffset())
+			c.rows++
+		}
+		keep(c.off.Flush())
+		keep(c.dat.Flush())
+		keep(c.offF.Close())
+		keep(c.datF.Close())
+		meta.Columns = append(meta.Columns, c.meta)
+	}
+	if firstErr != nil {
+		return meta, firstErr
+	}
+	data, err := json.Marshal(meta)
+	if err != nil {
+		return meta, err
+	}
+	return meta, os.WriteFile(filepath.Join(w.dir, "meta.json"), data, 0o640)
+}
+
+// Abort closes the writer's files without finishing the segment.
+func (w *Writer) Abort() {
+	w.timeF.Close()
+	for _, c := range w.columns {
+		c.offF.Close()
+		c.datF.Close()
+	}
+}
+
+// EncodeScalar encodes a decoded scalar or dynamic value.
+func EncodeJSONValue(b []byte, v any) []byte {
+	switch x := v.(type) {
+	case nil:
+		return b
+	case bool:
+		if x {
+			return append(b, tagTrue)
+		}
+		return append(b, tagFalse)
+	case int64:
+		b = append(b, tagLong)
+		return binary.AppendVarint(b, x)
+	case float64:
+		b = append(b, tagReal)
+		return binary.LittleEndian.AppendUint64(b, math.Float64bits(x))
+	case string:
+		b = append(b, tagString)
+		return append(b, x...)
+	}
+	b = append(b, tagJSON)
+	return value.AppendJSON(b, v)
+}
+
+// EncodeRawJSON encodes a JSON object or array without decoding it.
+func EncodeRawJSON(b []byte, raw []byte) []byte {
+	b = append(b, tagJSON)
+	return append(b, raw...)
+}
+
+// Decode reads an encoded value as type t.
+func Decode(encoded []byte, t value.Type) (any, error) {
+	if len(encoded) == 0 {
+		return nil, nil
+	}
+	payload := encoded[1:]
+	var v any
+	switch encoded[0] {
+	case tagFalse:
+		v = false
+	case tagTrue:
+		v = true
+	case tagLong:
+		n, _ := binary.Varint(payload)
+		v = n
+	case tagReal:
+		if len(payload) < 8 {
+			return nil, errors.New("truncated real")
+		}
+		v = math.Float64frombits(binary.LittleEndian.Uint64(payload))
+	case tagString:
+		v = string(payload)
+	case tagJSON:
+		parsed, err := value.ParseJSON(payload)
+		if err != nil {
+			return nil, err
+		}
+		v = parsed
+	default:
+		return nil, errors.New("unknown value tag")
+	}
+	if t == value.Dynamic {
+		return v, nil
+	}
+	return value.FromDynamic(v, t), nil
+}
