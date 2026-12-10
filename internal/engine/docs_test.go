@@ -27,9 +27,7 @@ var docKnown = map[int]string{
 	3:   "todo",    // around-function.md
 	37:  "todo",    // assert-function.md
 	64:  "todo",    // bin-auto-function.md
-	88:  "todo",    // day-of-week-function.md
 	90:  "todo",    // dynamic-to-json-function.md
-	94:  "todo",    // endofweek-function.md
 	98:  "todo",    // extract-function.md
 	99:  "todo",    // extract-json-function.md
 	103: "todo",    // format-ipv4-function.md
@@ -45,8 +43,6 @@ var docKnown = map[int]string{
 	243: "dropped", // reduce-operator.md
 	244: "dropped", // reduce-operator.md
 	270: "dropped", // sliding-window-counts-plugin.md
-	274: "todo",    // startofweek-function.md
-	296: "todo",    // todatetime-function.md
 }
 
 type docExample struct {

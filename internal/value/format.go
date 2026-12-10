@@ -221,6 +221,9 @@ var datetimeLayouts = []string{
 	"Jan 2 2006 15:04:05",
 	"Jan 2, 2006 15:04:05",
 	"2 January 2006",
+	"2006-1-2",
+	"2006-1-2 15:4:5",
+	"1-2-2006",
 }
 
 // ParseDatetime parses the datetime forms todatetime() accepts. Text without

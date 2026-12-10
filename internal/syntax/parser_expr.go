@@ -216,7 +216,15 @@ func (p *expressionParser) parsePrefix() Expression {
 				}
 				text.WriteString(current.Text)
 			}
-			argument = &LiteralExpression{Kind: StringToken, Text: strconv.Quote(text.String()), Span: tokensSpan(content)}
+			literal := text.String()
+			// datetime(2025, 6, 14[, hour, minute, second]) lists the parts.
+			if parts := strings.Split(literal, ","); len(parts) >= 3 && len(parts) <= 6 && strings.EqualFold(token.Text, "datetime") {
+				for k := range parts {
+					parts[k] = strings.TrimSpace(parts[k])
+				}
+				literal = strings.Join(parts[:3], "-") + " " + strings.Join(append(parts[3:], "0", "0", "0")[:3], ":")
+			}
+			argument = &LiteralExpression{Kind: StringToken, Text: strconv.Quote(literal), Span: tokensSpan(content)}
 		}
 		expr = &CallExpression{Function: &NameExpression{Name: token.Text, Span: token.Span}, Args: []Expression{argument}, Span: joinSpan(token.Span, p.tokens[close].Span)}
 		p.position = close + 1
