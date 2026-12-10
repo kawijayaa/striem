@@ -57,10 +57,12 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 		shaped.Vectors = append(shaped.Vectors, vector)
 	}
 	if spec.Wildcard {
+		// * keeps the input columns the plugin passes through, not the
+		// ones it creates.
 		var rest []table.Column
 		var vectors []table.Vector
 		for k, c := range out.Columns {
-			if !used[k] && shaped.Index(c.Name) < 0 {
+			if !used[k] && shaped.Index(c.Name) < 0 && t.Index(c.Name) >= 0 {
 				rest = append(rest, c)
 				vectors = append(vectors, out.Vectors[k])
 			}

@@ -153,6 +153,7 @@ func TestQueries(t *testing.T) {
 		{`let V1 = view () { print x=1 }; let V2 = view () { print x=2 }; let V3 = () { print x=3 }; union withsource=T V*, Lo* | summarize count() by T | sort by T asc`, "T:string,count_:long\nLogs|4\nV1|1\nV2|1"},
 		{`union withsource=T (print x=1 | as A), (print x=2 | as B)`, "T:string,x:long\nA|1\nB|2"},
 		{`union (print x=1), (print x=toint(2)), (print x_long=3)`, "x_long1:long,x_int:int,x_long:long\n1|null|null\nnull|2|null\nnull|null|3"},
+		{`print d = dynamic({"a":1,"b":"x"}), k = 2 | evaluate bag_unpack(d) : (*, a:long, c:string)`, "k:long,a:long,c:string\n2|1|null"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

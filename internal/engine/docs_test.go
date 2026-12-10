@@ -34,7 +34,6 @@ var docKnown = map[int]string{
 	32:  "todo",    // array-sort-desc-function.md
 	37:  "todo",    // assert-function.md
 	43:  "todo",    // bag-remove-keys-function.md
-	50:  "todo",    // bag-unpack-plugin.md
 	55:  "todo",    // base64-encode-fromarray-function.md
 	64:  "todo",    // bin-auto-function.md
 	74:  "todo",    // column-names-of-function.md
