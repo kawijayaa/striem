@@ -1,7 +1,6 @@
 package ingest
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +12,7 @@ import (
 
 // decodeEVTX parses an EVTX file. The parser needs to seek, so a stream is
 // first copied to a temporary file in dir's parent.
-func decodeEVTX(ctx context.Context, input io.Reader, maxInputBytes int64, dir string, consume func(int, []byte) error) (err error) {
+func decodeEVTX(input io.Reader, dir string, consume func(int, []byte) error) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("decode EVTX input: %v", recovered)
@@ -34,9 +33,6 @@ func decodeEVTX(ctx context.Context, input io.Reader, maxInputBytes int64, dir s
 	}
 	count := 0
 	for _, chunk := range chunks {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if chunk.Header.LastEventRecNumber < chunk.Header.FirstEventRecNumber ||
 			chunk.Header.LastEventRecNumber-chunk.Header.FirstEventRecNumber >= evtx.EVTX_CHUNK_SIZE/evtx.EVTX_EVENT_RECORD_SIZE {
 			return fmt.Errorf("decode EVTX chunk at offset %d: invalid record range", chunk.Offset)

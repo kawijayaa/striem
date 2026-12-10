@@ -89,6 +89,12 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 	var fields []store.Field
 	var arena []byte
 	consume := func(index int, raw []byte) error {
+		// Every decoder stops here, between records, once ctx ends.
+		if index%1024 == 1 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		if len(raw) > MaxRecordSize {
 			return fmt.Errorf("record %d exceeds the %d MiB limit", index, MaxRecordSize>>20)
 		}
@@ -143,11 +149,11 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 	}
 	switch mapping.Format {
 	case FormatCSV:
-		err = decodeCSV(ctx, reader, consume)
+		err = decodeCSV(reader, consume)
 	case FormatEVTX:
-		err = decodeEVTX(ctx, reader, mapping.MaxInputBytes, dir, consume)
+		err = decodeEVTX(reader, dir, consume)
 	default:
-		err = decodeJSON(ctx, reader, consume)
+		err = decodeJSON(reader, consume)
 	}
 	if err != nil {
 		return result, err
@@ -360,7 +366,7 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func decodeJSON(ctx context.Context, input io.Reader, consume func(int, []byte) error) error {
+func decodeJSON(input io.Reader, consume func(int, []byte) error) error {
 	reader := bufio.NewReaderSize(input, 1<<16)
 	first, err := firstNonSpace(reader)
 	if errors.Is(err, io.EOF) {
@@ -376,11 +382,6 @@ func decodeJSON(ctx context.Context, input io.Reader, consume func(int, []byte) 
 		}
 		count := 0
 		for decoder.More() {
-			if count%1024 == 0 {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-			}
 			var raw json.RawMessage
 			if err := decoder.Decode(&raw); err != nil {
 				return fmt.Errorf("decode record %d: %w", count+1, err)
@@ -400,11 +401,6 @@ func decodeJSON(ctx context.Context, input io.Reader, consume func(int, []byte) 
 	count := 0
 	var pending []byte
 	for {
-		if count%1024 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
 		line, err := readLine(reader, MaxRecordSize+2)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("read record %d: %w", count+1, err)
@@ -472,7 +468,7 @@ func firstNonSpace(reader *bufio.Reader) (byte, error) {
 	}
 }
 
-func decodeCSV(ctx context.Context, input io.Reader, consume func(int, []byte) error) error {
+func decodeCSV(input io.Reader, consume func(int, []byte) error) error {
 	buffered := bufio.NewReader(input)
 	if prefix, _ := buffered.Peek(3); bytes.Equal(prefix, []byte{0xEF, 0xBB, 0xBF}) {
 		buffered.Discard(3)
@@ -500,11 +496,6 @@ func decodeCSV(ctx context.Context, input io.Reader, consume func(int, []byte) e
 	count := 0
 	var raw []byte
 	for {
-		if count%1024 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
 		record, err := reader.Read()
 		if errors.Is(err, io.EOF) {
 			return nil
