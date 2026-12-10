@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,8 @@ type Server struct {
 	errorLogs    logLimiter
 	// now is replaceable in tests.
 	now func() time.Time
+	// queryBytes is each query's byte budget.
+	queryBytes int64
 }
 
 // New returns a server that reports itself loading until SetDeployment.
@@ -75,8 +78,19 @@ type Server struct {
 func New(logger *slog.Logger, static fs.FS) *Server {
 	s := &Server{logger: logger, static: static, now: time.Now}
 	// Queries are CPU bound; more running at once only adds memory.
-	s.queryLimiter.setCapacity(max(2, runtime.GOMAXPROCS(0)))
+	slots := max(2, runtime.GOMAXPROCS(0))
+	s.queryLimiter.setCapacity(slots)
+	s.queryBytes = queryByteBudget(debug.SetMemoryLimit(-1), slots)
 	return s
+}
+
+// queryByteBudget shares half the memory limit among the query slots, so
+// queries running at once stay within it.
+func queryByteBudget(limit int64, slots int) int64 {
+	if limit <= 0 || limit == math.MaxInt64 {
+		return engine.DefaultMaxBytes
+	}
+	return min(engine.DefaultMaxBytes, max(64<<20, limit/int64(2*slots)))
 }
 
 // SetChallengeName shows the deployment name while it loads.
@@ -330,7 +344,7 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started := time.Now()
 	d, _ := s.current()
-	result, err := engine.Run(ctx, d.Catalog, request.Query, engine.Options{Now: s.now(), TimeRange: tr, ResultRows: ResultLimit})
+	result, err := engine.Run(ctx, d.Catalog, request.Query, engine.Options{Now: s.now(), TimeRange: tr, ResultRows: ResultLimit, MaxBytes: s.queryBytes})
 	if err != nil {
 		s.writeQueryError(w, err)
 		return
@@ -352,7 +366,7 @@ func (s *Server) validate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), validateTimeLimit)
 	defer cancel()
 	_, empty := s.current()
-	_, err := engine.Run(ctx, empty, request.Query, engine.Options{Now: s.now(), TimeRange: tr})
+	_, err := engine.Run(ctx, empty, request.Query, engine.Options{Now: s.now(), TimeRange: tr, MaxBytes: s.queryBytes})
 	// Running out of time on empty tables says nothing about the query.
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		s.writeQueryError(w, err)
