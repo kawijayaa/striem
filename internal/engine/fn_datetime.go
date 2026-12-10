@@ -31,7 +31,7 @@ func dtFn(f func(time.Time) any) func([]any) any {
 	}
 }
 
-func offsetArg(a []any, unit string) int {
+func offsetArg(a []any) int {
 	if len(a) < 2 {
 		return 0
 	}
@@ -169,63 +169,34 @@ func zone(name string) (*time.Location, bool) {
 }
 
 func init() {
-	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
-	register("startofday", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(day(t).AddDate(0, 0, offsetArg(a, "day")))
-	})
-	register("endofday", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(day(t).AddDate(0, 0, offsetArg(a, "day")+1)) - 1
-	})
-	register("startofweek", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(startOfWeek(t).AddDate(0, 0, 7*offsetArg(a, "week")))
-	})
-	register("endofweek", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(startOfWeek(t).AddDate(0, 0, 7*offsetArg(a, "week")+7)) - 1
-	})
-	register("startofmonth", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(time.Date(t.Year(), t.Month()+time.Month(offsetArg(a, "month")), 1, 0, 0, 0, 0, time.UTC))
-	})
-	register("endofmonth", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(time.Date(t.Year(), t.Month()+time.Month(offsetArg(a, "month"))+1, 1, 0, 0, 0, 0, time.UTC)) - 1
-	})
-	register("startofyear", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(time.Date(t.Year()+offsetArg(a, "year"), 1, 1, 0, 0, 0, 0, time.UTC))
-	})
-	register("endofyear", 1, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return value.FromTime(time.Date(t.Year()+offsetArg(a, "year")+1, 1, 1, 0, 0, 0, 0, time.UTC)) - 1
-	})
+	// startof<unit>(t, n) is the start of the unit n units after t's;
+	// endof<unit> is the last tick before the next one starts.
+	starts := map[string]func(t time.Time, n int) time.Time{
+		"day": func(t time.Time, n int) time.Time {
+			return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, n)
+		},
+		"week": func(t time.Time, n int) time.Time { return startOfWeek(t).AddDate(0, 0, 7*n) },
+		"month": func(t time.Time, n int) time.Time {
+			return time.Date(t.Year(), t.Month()+time.Month(n), 1, 0, 0, 0, 0, time.UTC)
+		},
+		"year": func(t time.Time, n int) time.Time { return time.Date(t.Year()+n, 1, 1, 0, 0, 0, 0, time.UTC) },
+	}
+	for unit, start := range starts {
+		register("startof"+unit, 1, 2, ret(value.Datetime), func(a []any) any {
+			t, ok := dt(a[0])
+			if !ok {
+				return nil
+			}
+			return value.FromTime(start(t, offsetArg(a)))
+		})
+		register("endof"+unit, 1, 2, ret(value.Datetime), func(a []any) any {
+			t, ok := dt(a[0])
+			if !ok {
+				return nil
+			}
+			return value.FromTime(start(t, offsetArg(a)+1)) - 1
+		})
+	}
 	register("getyear", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Year()) }))
 	register("getmonth monthofyear", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Month()) }))
 	register("dayofmonth", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Day()) }))
