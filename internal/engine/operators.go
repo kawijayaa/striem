@@ -463,13 +463,8 @@ func (x *executor) extend(t *table.Table, items []syntax.Expression, e *env) (*t
 			case !isAssignment(item) && next.Index(name) >= 0:
 				name = names.unique(name)
 			}
-			if index := next.Index(name); index >= 0 {
-				next.Columns[index] = table.Column{Name: name, Type: outputType(a.expr.typ)}
-				next.Vectors[index] = vector
-			} else {
-				names.used[name] = true
-				next.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, vector)
-			}
+			names.used[name] = true
+			next.Set(table.Column{Name: name, Type: outputType(a.expr.typ)}, vector)
 		}
 		out = next
 	}

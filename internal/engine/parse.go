@@ -31,11 +31,7 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 	if err != nil {
 		return nil, err
 	}
-	type column struct {
-		name string
-		typ  value.Type
-	}
-	var columns []column
+	var columns []table.Column
 	var pattern strings.Builder
 	pattern.WriteString("^")
 	flags := ""
@@ -84,7 +80,7 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 				inner = r
 			}
 			fmt.Fprintf(&pattern, "(?P<p%d>%s)", len(columns), inner)
-			columns = append(columns, column{name: unquoteName(item.Name), typ: typ})
+			columns = append(columns, table.Column{Name: unquoteName(item.Name), Type: typ})
 		}
 	}
 	text := pattern.String()
@@ -118,9 +114,9 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 				break
 			}
 			s := match[groups[k]]
-			if c.typ == value.String || c.typ == value.Dynamic {
+			if c.Type == value.String || c.Type == value.Dynamic {
 				row[k] = s
-			} else if row[k] = value.Convert(strings.TrimSpace(s), c.typ); row[k] == nil {
+			} else if row[k] = value.Convert(strings.TrimSpace(s), c.Type); row[k] == nil {
 				failed = spec.Kind != "relaxed"
 			}
 		}
@@ -130,7 +126,7 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 			}
 			for k, c := range columns {
 				row[k] = nil
-				if c.typ == value.String {
+				if c.Type == value.String {
 					row[k] = ""
 				}
 			}
@@ -146,7 +142,7 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 	}
 	out = cloneTable(out)
 	for k, c := range columns {
-		out.Set(table.Column{Name: c.name, Type: c.typ}, values[k])
+		out.Set(c, values[k])
 	}
 	return out, nil
 }
@@ -188,17 +184,13 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	if q.open == "" && !(hasPair && hasKV) {
 		q.open, q.close = `"'`, `"'`
 	}
-	type key struct {
-		name string
-		typ  value.Type
-	}
-	keys := make([]key, len(spec.Keys))
+	keys := make([]table.Column, len(spec.Keys))
 	for k, item := range spec.Keys {
 		typ, err := columnType(item.Type, value.String, op)
 		if err != nil {
 			return nil, err
 		}
-		keys[k] = key{name: unquoteName(item.Name), typ: typ}
+		keys[k] = table.Column{Name: unquoteName(item.Name), Type: typ}
 	}
 	values := make([]table.Slice, len(keys))
 	for k := range values {
@@ -242,29 +234,29 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 			// Without delimiters, a key is followed by = or : and its value
 			// runs to the next space, comma or semicolon.
 			for _, k := range keys {
-				if v, ok := q.find(text, k.name); ok {
-					pairs[k.name] = v
+				if v, ok := q.find(text, k.Name); ok {
+					pairs[k.Name] = v
 				}
 			}
 		}
 		for k, kk := range keys {
-			v, ok := pairs[kk.name]
+			v, ok := pairs[kk.Name]
 			if !ok {
-				if kk.typ == value.String {
+				if kk.Type == value.String {
 					values[k][i] = ""
 				}
 				continue
 			}
-			if kk.typ == value.String {
+			if kk.Type == value.String {
 				values[k][i] = v
 			} else {
-				values[k][i] = value.Convert(v, kk.typ)
+				values[k][i] = value.Convert(v, kk.Type)
 			}
 		}
 	}
 	out := cloneTable(t)
 	for k, kk := range keys {
-		out.Set(table.Column{Name: kk.name, Type: kk.typ}, values[k])
+		out.Set(kk, values[k])
 	}
 	return out, nil
 }
