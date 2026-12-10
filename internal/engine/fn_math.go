@@ -95,6 +95,13 @@ func init() {
 		}
 		return s
 	})
+	register("around", 3, 3, ret(value.Bool), func(a []any) any {
+		lo, hi := arith("-", a[1], a[2]), arith("+", a[1], a[2])
+		if a[0] == nil || lo == nil || hi == nil {
+			return nil
+		}
+		return value.Compare(a[0], lo) >= 0 && value.Compare(a[0], hi) <= 0
+	})
 	register("bin floor", 2, 2, retArg(0), func(a []any) any { return binValue(a[0], a[1]) })
 	register("bin_at", 3, 3, retArg(0), func(a []any) any {
 		v, size, at := a[0], a[1], a[2]
