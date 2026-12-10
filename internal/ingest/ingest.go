@@ -171,36 +171,24 @@ func encodeField(b []byte, raw []byte) ([]byte, any) {
 	if len(raw) == 0 {
 		return b, nil
 	}
-	switch raw[0] {
-	case '{', '[':
-		// JSON is stored exactly as value.AppendJSON writes it, so
-		// searches can match its bytes in place and tostring can return
-		// them as they are.
-		if !bytes.Contains(raw, []byte(`"{`)) && !bytes.Contains(raw, []byte(`"[`)) && value.PlainJSON(raw) && value.SortedJSON(raw) {
-			return store.EncodeRawJSON(b, raw), nil
-		}
-		v, err := value.ParseJSON(raw)
-		if err != nil {
-			return b, nil
-		}
-		v = expandEmbedded(v, 0)
-		return store.EncodeJSONValue(b, v), v
-	case '"':
-		v, err := value.ParseJSON(raw)
-		if err != nil {
-			return b, nil
-		}
-		s := v.(string)
-		if nested, ok := embeddedJSON(s); ok {
-			nested = expandEmbedded(nested, 0)
-			return store.EncodeJSONValue(b, nested), nested
-		}
-		return store.EncodeJSONValue(b, s), s
+	// JSON is stored exactly as value.AppendJSON writes it, so searches
+	// can match its bytes in place and tostring can return them as they are.
+	if (raw[0] == '{' || raw[0] == '[') && !bytes.Contains(raw, []byte(`"{`)) && !bytes.Contains(raw, []byte(`"[`)) &&
+		value.PlainJSON(raw) && value.SortedJSON(raw) {
+		return store.EncodeRawJSON(b, raw), nil
 	}
 	v, err := value.ParseJSON(raw)
 	if err != nil {
 		return b, nil
 	}
+	if s, ok := v.(string); ok {
+		nested, ok := embeddedJSON(s)
+		if !ok {
+			return store.EncodeJSONValue(b, s), s
+		}
+		v = nested
+	}
+	v = expandEmbedded(v, 0)
 	return store.EncodeJSONValue(b, v), v
 }
 
