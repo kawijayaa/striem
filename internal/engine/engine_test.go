@@ -150,6 +150,7 @@ func TestQueries(t *testing.T) {
 		{`print around(5, 4, 1), around(2.5, 1, 1), around(datetime(2021-01-01 01:32), datetime(2021-01-01 01:30), 1min)`, "print_0:bool,print_1:bool,print_2:bool\ntrue|false|false"},
 		{`print ipv4_range_to_cidr_list("10.0.0.1", "10.0.0.6"), ipv4_range_to_cidr_list("0.0.0.0", "255.255.255.255"), ipv4_range_to_cidr_list("10.0.0.2", "10.0.0.1")`, "print_0:dynamic,print_1:dynamic,print_2:dynamic\n[\"10.0.0.1/32\",\"10.0.0.2/31\",\"10.0.0.4/31\",\"10.0.0.6/32\"]|[\"0.0.0.0/0\"]|null"},
 		{`let f = (a:long, b:long) { a - b }; print f(b=1, 5), assert(2 > 1, "never")`, "print_0:long,print_1:bool\n4|true"},
+		{`set query_datascope = hotcache; set query_bin_auto_size = 10; range x from 3 to 25 step 7 | summarize count() by bin_auto(x)`, "x:long,count_:long\n0|1\n10|2\n20|1"},
 		{`print gettype(dynamic(5)), gettype(5), gettype(dynamic(5000000000))`, "print_0:string,print_1:string,print_2:string\nint|long|long"},
 		{`datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1 | count`, "Count:long\n1"},
 		{`Logs | summarize arg_min(Bytes, *) by User | where User == "alice" | getschema | project ColumnName`, "ColumnName:string\nUser\nBytes\nTimeGenerated\nAction\nData"},

@@ -24,7 +24,6 @@ import (
 // features V2_PLAN.md drops; the test fails when a listed example starts to
 // match, so the list stays accurate.
 var docKnown = map[int]string{
-	64:  "todo",    // bin-auto-function.md
 	114: "dropped", // hll-merge-function.md
 	179: "dropped", // merge-tdigest-function.md
 	223: "dropped", // pattern-statement.md

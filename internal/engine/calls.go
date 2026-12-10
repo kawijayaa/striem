@@ -436,6 +436,22 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 			return bag
 		})
 		return fold(out, args...), true, nil
+	case "bin_auto":
+		size, at := x.settings["query_bin_auto_size"], x.settings["query_bin_auto_at"]
+		if len(n.Args) != 1 || size == nil {
+			return nil, true, errorAt(n, "bin_auto() takes 1 argument and needs set query_bin_auto_size")
+		}
+		v, err := x.compile(n.Args[0], e)
+		if err != nil {
+			return nil, true, err
+		}
+		if at == nil {
+			at = map[bool]any{true: value.DatetimeValue(0), false: int64(0)}[v.typ == value.Datetime]
+		}
+		bin := scalarFns["bin_at"].call
+		out := dynamicExpr(v.typ, func(i int) any { return bin([]any{v.eval(i), size, at}) })
+		out.name = v.name
+		return fold(out, v), true, nil
 	case "prev", "next":
 		return x.compileOffset(n, name, e)
 	case "row_number":

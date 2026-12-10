@@ -107,6 +107,8 @@ type executor struct {
 	checks    int
 	depth     int
 	tables    map[string]*table.Table // time-range filtered catalog tables
+	// settings holds the values of set statements, by lowercase name.
+	settings map[string]any
 }
 
 // Run parses and evaluates a query.
@@ -127,7 +129,7 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 	if len(errs) > 0 {
 		return nil, &Error{Message: parseMessage(errs[0]), Span: errs[0].Span}
 	}
-	x := &executor{ctx: ctx, catalog: catalog, opts: opts, now: value.FromTime(opts.Now), tables: map[string]*table.Table{}}
+	x := &executor{ctx: ctx, catalog: catalog, opts: opts, now: value.FromTime(opts.Now), tables: map[string]*table.Table{}, settings: map[string]any{}}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if e, ok := recovered.(stopError); ok {
@@ -152,7 +154,14 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 			}
 			last = t
 		case *syntax.SetStatement:
-			// Request options tune Kusto's execution; none change results here.
+			// Request options tune Kusto's execution; only bin_auto's
+			// change results here.
+			// Values such as hotcache are names, not expressions.
+			if s.Value != nil {
+				if c, err := x.compile(s.Value, &env{x: x, scope: sc}); err == nil && c.isConst {
+					x.settings[strings.ToLower(s.Name)] = c.eval(0)
+				}
+			}
 		case *syntax.QueryParametersStatement:
 			return nil, errorAt(s, "declare query_parameters is not supported")
 		case *syntax.PatternStatement:
