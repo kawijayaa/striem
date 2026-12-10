@@ -323,6 +323,30 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 			return value.DatetimeValue(int64(now) - int64(span))
 		})
 		return fold(out, a), true, nil
+	case "tostring":
+		if len(n.Args) != 1 {
+			return nil, false, nil
+		}
+		arg, err := x.compile(n.Args[0], e)
+		if err != nil || arg.typ != value.Dynamic || arg.vector == nil {
+			return nil, false, nil
+		}
+		text := jsonTexter(arg.vector)
+		if text == nil {
+			return nil, false, nil
+		}
+		eval := arg.eval
+		var buf []byte
+		out := dynamicExpr(value.String, func(i int) any {
+			b, ok := text(i, buf[:0])
+			buf = b
+			if ok {
+				return string(b)
+			}
+			return str(eval(i))
+		})
+		out.name = callResultName(n, "tostring", []*cexpr{arg})
+		return out, true, nil
 	case "rand":
 		args, err := x.compileArgs(n.Args, e)
 		if err != nil {

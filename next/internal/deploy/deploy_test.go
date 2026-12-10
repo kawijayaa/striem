@@ -134,7 +134,7 @@ func TestSymlinkEscape(t *testing.T) {
 func TestTextSearchFilters(t *testing.T) {
 	var b strings.Builder
 	for i := 0; i < 9000; i++ {
-		b.WriteString(`{"ts":"2026-08-04T08:00:00Z","msg":"noise","d":{"v":1}}` + "\n")
+		b.WriteString(`{"ts":"2026-08-04T08:00:00Z","msg":"noise","d":{"v":1,"a":{"z":[1,{"y":2,"b":3}]}}}` + "\n")
 	}
 	tricky := []string{
 		`{"ts":"2026-08-04T08:00:00Z","msg":"x","d":{"cmd":"\u004dimikatz.exe"}}`,
@@ -165,6 +165,10 @@ func TestTextSearchFilters(t *testing.T) {
 		`Logs | where RawData !has "mimikatz" | count`:           9003,
 		`Logs | where RawData has "noise" | count`:               9000,
 		`Logs | where tostring(d.cmd) startswith "MIMI" | count`: 1,
+		// tostring of stored JSON reads its text; it must equal decoding.
+		`Logs | where tostring(RawData) != tostring(pack_array(RawData)[0]) | count`: 0,
+		`Logs | where tostring(d) != tostring(pack_array(d)[0]) | count`:             0,
+		`Logs | where tostring(RawData) has "mimikatz.exe" | count`:                  1,
 	}
 	for q, want := range cases {
 		r, err := engine.Run(context.Background(), d.Catalog, q, engine.Options{ResultRows: 1})

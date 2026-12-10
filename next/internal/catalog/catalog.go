@@ -181,7 +181,7 @@ func assemble(name string, datasets []Dataset) assembled {
 		}
 		return table.Const{Value: d.Source, N: d.Segment.Rows()}
 	})
-	add(table.Column{Name: "RawData", Type: value.Dynamic}, func(d Dataset) table.Vector { return &RawData{s: d.Segment} })
+	add(table.Column{Name: "RawData", Type: value.Dynamic}, func(d Dataset) table.Vector { return newRawData(d.Segment) })
 	for _, key := range order {
 		f := fields[key]
 		if f.bad {
@@ -215,6 +215,15 @@ type Column struct {
 
 func (c *Column) Len() int      { return c.c.Len() }
 func (c *Column) Get(i int) any { return c.c.GetAs(i, c.typ) }
+
+// JSONText appends row i's object or array text as tostring writes it.
+func (c *Column) JSONText(i int, b []byte) ([]byte, bool) {
+	payload := c.c.JSONPayload(i)
+	if payload == nil || !value.SortedJSON(payload) {
+		return b, false
+	}
+	return append(b, payload...), true
+}
 
 // SegmentKey identifies the segment the column's rows come from.
 func (c *Column) SegmentKey() any { return c.c.Segment() }
@@ -264,7 +273,57 @@ func (p *pathVector) Get(i int) any {
 }
 
 // RawData rebuilds each record as a bag of its stored fields.
-type RawData struct{ s *store.Segment }
+type RawData struct {
+	s *store.Segment
+	// sorted holds the record columns in key order, for JSONText.
+	sorted   []*store.StoredColumn
+	overflow *store.StoredColumn
+}
+
+func newRawData(s *store.Segment) *RawData {
+	r := &RawData{s: s}
+	for _, c := range s.Columns() {
+		switch c.Meta.Name {
+		case ingest.SourceColumn:
+		case store.OverflowColumn:
+			r.overflow = c
+		default:
+			r.sorted = append(r.sorted, c)
+		}
+	}
+	sort.Slice(r.sorted, func(a, b int) bool { return r.sorted[a].Meta.Name < r.sorted[b].Meta.Name })
+	return r
+}
+
+// JSONText appends row i's record as tostring writes it, reading stored
+// text directly. It reports false when that needs the decoded record.
+func (r *RawData) JSONText(i int, b []byte) ([]byte, bool) {
+	if r.overflow != nil && len(r.overflow.Raw(i)) > 0 {
+		return b, false
+	}
+	b = append(b, '{')
+	first := true
+	for _, c := range r.sorted {
+		if len(c.Raw(i)) == 0 {
+			continue
+		}
+		if !first {
+			b = append(b, ',')
+		}
+		first = false
+		b = value.AppendQuoted(b, c.Meta.Name)
+		b = append(b, ':')
+		if payload := c.JSONPayload(i); payload != nil {
+			if !value.SortedJSON(payload) {
+				return b, false
+			}
+			b = append(b, payload...)
+			continue
+		}
+		b = value.AppendJSON(b, c.GetAs(i, value.Dynamic))
+	}
+	return append(b, '}'), true
+}
 
 func (r *RawData) Len() int { return r.s.Rows() }
 func (r *RawData) Get(i int) any {

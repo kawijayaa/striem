@@ -248,3 +248,51 @@ func covered(v, cover table.Vector) bool {
 	}
 	return sameRows(v, cover)
 }
+
+// JSONTexter is a stored column that can write a row's dynamic value as
+// tostring would, straight from its stored text.
+type JSONTexter interface {
+	JSONText(i int, b []byte) ([]byte, bool)
+}
+
+type jsonTextFn func(i int, b []byte) ([]byte, bool)
+
+// jsonTexter finds a JSONTexter below selections, ranges and
+// concatenations, or returns nil.
+func jsonTexter(v table.Vector) jsonTextFn {
+	switch x := v.(type) {
+	case JSONTexter:
+		return x.JSONText
+	case *table.Selection:
+		inner := jsonTexter(x.Base)
+		if inner == nil {
+			return nil
+		}
+		return func(i int, b []byte) ([]byte, bool) {
+			j := x.Indexes[i]
+			if j < 0 {
+				return b, false
+			}
+			return inner(int(j), b)
+		}
+	case table.Range:
+		inner := jsonTexter(x.Base)
+		if inner == nil {
+			return nil
+		}
+		return func(i int, b []byte) ([]byte, bool) { return inner(x.Start+i, b) }
+	case *table.Concat:
+		parts := make([]jsonTextFn, len(x.Parts))
+		for k, p := range x.Parts {
+			if parts[k] = jsonTexter(p); parts[k] == nil {
+				// Rows of other parts take the decoding path.
+				parts[k] = func(_ int, b []byte) ([]byte, bool) { return b, false }
+			}
+		}
+		return func(i int, b []byte) ([]byte, bool) {
+			part, offset := x.Locate(i)
+			return parts[part](offset, b)
+		}
+	}
+	return nil
+}
