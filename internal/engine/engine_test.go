@@ -158,6 +158,8 @@ func TestQueries(t *testing.T) {
 		{`range x from 1 to 4 step 1 | summarize percentilesw(x, x, 0, 50, 100), percentilesw_array(x, 5 - x, dynamic([10, 90]))`, "percentile_x_0:long,percentile_x_50:long,percentile_x_100:long,percentile_x:dynamic\n1|3|4|[1,3]"},
 		{`Logs | take 1 | project-by-names "A*", dynamic(["User", "Nope", "Action"]), "User"`, "Action:string,User:string\nlogin|alice"},
 		{`let F = (n:long) { Logs | project User, Bytes }; print a = column_names_of(F(1)), b = column_names_of(Logs)`, "a:dynamic,b:dynamic\n[\"User\",\"Bytes\"]|[\"TimeGenerated\",\"User\",\"Action\",\"Bytes\",\"Data\"]"},
+		{`range x from 1 to 10 step 1 | evaluate rows_near(x == 3 or x == 5 or x == 10, 1, 0) | summarize make_list(x)`, "list_x:dynamic\n[2,3,4,5,9,10]"},
+		{`range x from 1 to 10 step 1 | evaluate rows_near(x == 9, 2) | summarize make_list(x)`, "list_x:dynamic\n[7,8,9,10]"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

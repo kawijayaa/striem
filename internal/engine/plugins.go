@@ -28,6 +28,8 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 		out, err = narrow(t), nil
 	case "sequence_detect":
 		out, err = x.sequenceDetect(t, spec, op, e)
+	case "rows_near":
+		out, err = x.rowsNear(t, spec, op, e)
 	default:
 		return nil, errorAt(op, "the %s plugin is not supported", spec.Plugin)
 	}
@@ -71,6 +73,42 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 		shaped.Vectors = append(vectors, shaped.Vectors...)
 	}
 	return shaped, nil
+}
+
+// rowsNear keeps the rows matching a predicate and the given numbers of
+// rows before and after each.
+func (x *executor) rowsNear(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Operator, e *env) (*table.Table, error) {
+	if len(spec.Args) < 2 || len(spec.Args) > 3 {
+		return nil, errorAt(op, "rows_near takes a predicate and one or two row counts")
+	}
+	pred, err := x.compile(spec.Args[0], e)
+	if err != nil {
+		return nil, err
+	}
+	var counts [2]int64
+	for k := range counts {
+		c, err := x.compile(spec.Args[min(k+1, len(spec.Args)-1)], e.with(nil))
+		if err != nil {
+			return nil, err
+		}
+		if n, ok := toLong(c.eval(0)); ok && n >= 0 {
+			counts[k] = n
+		} else {
+			return nil, errorAt(op, "rows_near needs non-negative row counts")
+		}
+	}
+	keep, last := make([]int32, 0), int64(-1)
+	for i := 0; i < t.Rows; i++ {
+		x.check()
+		if !truthy(pred.eval(i)) {
+			continue
+		}
+		for j := max(int64(i)-counts[0], last+1); j <= min(int64(i)+counts[1], int64(t.Rows)-1); j++ {
+			keep = append(keep, int32(j))
+			last = j
+		}
+	}
+	return table.SelectTable(t, keep), nil
 }
 
 func (x *executor) bagUnpack(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Operator, e *env) (*table.Table, error) {
