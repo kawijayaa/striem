@@ -1,0 +1,422 @@
+// The query editor: CodeMirror with KQL highlighting, our own completion,
+// server-side validation and block-wise running.
+
+import { defaultKeymap, history, historyKeymap, toggleComment } from '@codemirror/commands';
+import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
+import {
+  Decoration, drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, ViewPlugin,
+  type DecorationSet, type ViewUpdate,
+} from '@codemirror/view';
+import { tags } from '@lezer/highlight';
+import type { Schema } from './api';
+import { h } from './dom';
+import { blockAt, context, keywords, kqlLanguage, type Block } from './kql';
+
+export type Diagnostic = { from: number; to: number; message: string };
+
+const setDiagnostic = StateEffect.define<Diagnostic | null>();
+
+const diagnosticField = StateField.define<Diagnostic | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setDiagnostic)) return e.value;
+    if (value && tr.docChanged) {
+      const from = tr.changes.mapPos(value.from, 1);
+      const to = Math.max(from, tr.changes.mapPos(value.to, -1));
+      return { ...value, from, to };
+    }
+    return value;
+  },
+  provide: f => EditorView.decorations.from(f, (d): DecorationSet => {
+    if (!d) return Decoration.none;
+    if (d.to > d.from) return Decoration.set([Decoration.mark({ class: 'cm-diag' }).range(d.from, d.to)]);
+    return Decoration.none;
+  }),
+});
+
+const highlight = HighlightStyle.define([
+  { tag: tags.keyword, class: 'tk' },
+  { tag: tags.string, class: 'ts' },
+  { tag: [tags.number, tags.bool, tags.null], class: 'tn' },
+  { tag: tags.comment, class: 'tc' },
+]);
+
+type Item = { label: string; kind: string; apply: string; caret: number };
+
+const kindLetter: Record<string, string> = { table: 'T', column: 'c', function: 'ƒ', aggregate: 'Σ', operator: '|', keyword: 'k' };
+
+export type EditorOptions = {
+  doc: string;
+  schema: () => Schema | null;
+  onRun: (block: Block) => void;
+  onChange: (doc: string) => void;
+  onCursor: (line: number, column: number) => void;
+  validate: (block: Block, signal: AbortSignal) => Promise<Diagnostic | null>;
+};
+
+export class Editor {
+  readonly view: EditorView;
+  private vimMode = new Compartment();
+  private completer: Completer;
+  private validation: AbortController | null = null;
+  private timer = 0;
+
+  constructor(parent: HTMLElement, private options: EditorOptions) {
+    this.completer = new Completer(options.schema);
+    const completer = this.completer;
+    const self = this;
+    const extensions: Extension[] = [
+      this.vimMode.of([]),
+      lineNumbers(),
+      history(),
+      drawSelection(),
+      highlightActiveLine(),
+      bracketMatching(),
+      kqlLanguage,
+      syntaxHighlighting(highlight),
+      diagnosticField,
+      EditorView.lineWrapping,
+      EditorView.contentAttributes.of({ 'aria-label': 'Query', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
+      Prec.highest(keymap.of([
+        { key: 'ArrowDown', run: () => completer.move(1) },
+        { key: 'ArrowUp', run: () => completer.move(-1) },
+        { key: 'PageDown', run: () => completer.move(8) },
+        { key: 'PageUp', run: () => completer.move(-8) },
+        { key: 'Enter', run: v => completer.accept(v) },
+        { key: 'Tab', run: v => completer.accept(v) },
+        { key: 'Escape', run: () => completer.close() },
+        { key: 'Mod-Enter', run: v => (self.run(v), true) },
+        { key: 'Shift-Enter', run: v => (self.run(v), true) },
+        { key: 'Ctrl-Space', run: v => (completer.open(v, true), true) },
+        { key: 'Mod-/', run: toggleComment },
+      ])),
+      keymap.of([...defaultKeymap, ...historyKeymap]),
+      ViewPlugin.define(view => {
+        completer.attach(view);
+        return {
+          update(u: ViewUpdate) {
+            completer.update(u);
+            if (u.docChanged) {
+              self.options.onChange(u.state.doc.toString());
+              self.scheduleValidate();
+            }
+            if (u.selectionSet || u.docChanged) self.reportCursor();
+          },
+          destroy: () => completer.close(),
+        };
+      }),
+      EditorView.domEventHandlers({ blur: () => { completer.close(); } }),
+    ];
+    this.view = new EditorView({ parent, state: EditorState.create({ doc: options.doc, extensions }) });
+    this.reportCursor();
+    this.scheduleValidate();
+  }
+
+  private reportCursor(): void {
+    const pos = this.view.state.selection.main.head;
+    const line = this.view.state.doc.lineAt(pos);
+    this.options.onCursor(line.number, pos - line.from + 1);
+  }
+
+  /** The selection, or else the query block under the cursor. */
+  current(): Block {
+    const state = this.view.state;
+    const sel = state.selection.main;
+    if (!sel.empty) return { text: state.sliceDoc(sel.from, sel.to), from: sel.from, to: sel.to };
+    return blockAt(state.doc.toString(), sel.head);
+  }
+
+  private run(view: EditorView): void {
+    this.completer.close();
+    const block = this.current();
+    if (block.text.trim()) {
+      view.dispatch({ effects: setDiagnostic.of(null) });
+      this.options.onRun(block);
+    }
+  }
+
+  private scheduleValidate(): void {
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => void this.validateNow(), 450);
+  }
+
+  private async validateNow(): Promise<void> {
+    this.validation?.abort();
+    const block = this.current();
+    if (!block.text.trim()) {
+      this.showDiagnostic(null);
+      return;
+    }
+    const controller = new AbortController();
+    this.validation = controller;
+    try {
+      const d = await this.options.validate(block, controller.signal);
+      if (!controller.signal.aborted) this.showDiagnostic(d);
+    } catch {
+      // Validation is advisory; a failed request leaves things as they are.
+    }
+  }
+
+  /** Shows a diagnostic; null clears it. */
+  showDiagnostic(d: Diagnostic | null): void {
+    if (d) {
+      const len = this.view.state.doc.length;
+      d = { ...d, from: Math.min(d.from, len), to: Math.min(d.to, len) };
+    }
+    this.view.dispatch({ effects: setDiagnostic.of(d) });
+  }
+
+  diagnostic(): Diagnostic | null {
+    return this.view.state.field(diagnosticField);
+  }
+
+  /** Maps a 1-based line and column in block to a document range around one word. */
+  rangeIn(block: Block, line: number, column: number): { from: number; to: number } {
+    const lines = block.text.split('\n');
+    let offset = 0;
+    for (let i = 0; i < Math.min(line - 1, lines.length - 1); i++) offset += lines[i].length + 1;
+    const lineText = lines[Math.min(line, lines.length) - 1] ?? '';
+    const col = Math.min(Math.max(column - 1, 0), lineText.length);
+    let end = col;
+    while (end < lineText.length && /[\w.-]/.test(lineText[end])) end++;
+    if (end === col) end = Math.min(col + 1, lineText.length);
+    let from = block.from + offset + col;
+    let to = block.from + offset + end;
+    if (to === from && from > block.from) from--;
+    to = Math.max(to, from);
+    return { from, to };
+  }
+
+  get text(): string {
+    return this.view.state.doc.toString();
+  }
+
+  /** Replaces the block (or the document when it is empty) with text. */
+  replaceBlock(text: string): void {
+    const block = this.current();
+    const from = block.text.trim() ? block.from : this.view.state.selection.main.head;
+    const to = block.text.trim() ? block.to : from;
+    this.view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+  }
+
+  /** Appends a line to the current block. */
+  appendToBlock(line: string): Block {
+    const block = blockAt(this.text, this.view.state.selection.main.head);
+    if (!block.text.trim()) {
+      this.replaceBlock(line);
+      return this.current();
+    }
+    const insert = '\n' + line;
+    this.view.dispatch({ changes: { from: block.to, insert }, selection: { anchor: block.to + insert.length } });
+    return { text: block.text + insert, from: block.from, to: block.to + insert.length };
+  }
+
+  insert(text: string): void {
+    const sel = this.view.state.selection.main;
+    this.view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length } });
+    this.view.focus();
+  }
+
+  setDoc(text: string): void {
+    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+  }
+
+  focus(): void {
+    this.view.focus();
+  }
+
+  runCurrent(): void {
+    this.run(this.view);
+  }
+
+  async setVim(on: boolean): Promise<void> {
+    let ext: Extension = [];
+    if (on) {
+      const { vim } = await import('@replit/codemirror-vim');
+      ext = vim();
+    }
+    this.view.dispatch({ effects: this.vimMode.reconfigure(ext) });
+  }
+}
+
+class Completer {
+  private view: EditorView | null = null;
+  private dom: HTMLElement | null = null;
+  private items: Item[] = [];
+  private selected = 0;
+  private from = 0;
+  private explicit = false;
+
+  constructor(private schema: () => Schema | null) {}
+
+  attach(view: EditorView): void {
+    this.view = view;
+  }
+
+  update(u: ViewUpdate): void {
+    const typed = u.transactions.some(tr => tr.isUserEvent('input.type'));
+    if (typed) {
+      const pos = u.state.selection.main.head;
+      const ch = u.state.sliceDoc(pos - 1, pos);
+      if (/[\w|.-]/.test(ch) || (ch === ' ' && this.dom)) this.open(u.view, false);
+      else this.close();
+    } else if (this.dom && (u.docChanged || u.selectionSet)) {
+      this.open(u.view, this.explicit);
+    } else if (this.dom && u.geometryChanged) {
+      this.position();
+    }
+  }
+
+  open(view: EditorView, explicit: boolean): void {
+    const schema = this.schema();
+    if (!schema) return;
+    const state = view.state;
+    const pos = state.selection.main.head;
+    if (!state.selection.main.empty) return void this.close();
+    const block = blockAt(state.doc.toString(), pos);
+    const tableNames = new Set(schema.tables.map(t => t.name));
+    const start = Math.min(block.from, pos);
+    const ctx = context(state.sliceDoc(start, pos), start, tableNames);
+    if (ctx.quiet || (!ctx.word && !explicit && !ctx.operator)) return void this.close();
+    const items = this.candidates(schema, ctx, block.text);
+    const word = ctx.word.toLowerCase();
+    const ranked = items
+      .map(item => ({ item, score: rank(item.label.toLowerCase(), word) }))
+      .filter(x => x.score >= 0)
+      .sort((a, b) => a.score - b.score || a.item.label.length - b.item.label.length || a.item.label.localeCompare(b.item.label))
+      .slice(0, 60)
+      .map(x => x.item);
+    if (!ranked.length || (ranked.length === 1 && ranked[0].label === ctx.word)) return void this.close();
+    this.items = ranked;
+    this.from = ctx.from;
+    this.explicit = explicit;
+    this.selected = 0;
+    this.render();
+  }
+
+  private candidates(schema: Schema, ctx: ReturnType<typeof context>, blockText: string): Item[] {
+    const fn = (label: string, kind: string): Item => ({ label, kind, apply: label + '()', caret: label.length + 1 });
+    const plain = (label: string, kind: string, suffix = ''): Item => ({ label, kind, apply: label + suffix, caret: label.length + suffix.length });
+    if (ctx.operator) return schema.operators.map(op => plain(op, 'operator', ' '));
+    const out: Item[] = [];
+    const seen = new Set<string>();
+    const add = (item: Item) => {
+      if (seen.has(item.label)) return;
+      seen.add(item.label);
+      out.push(item);
+    };
+    const tables = ctx.tables.length ? schema.tables.filter(t => ctx.tables.includes(t.name)) : [];
+    for (const t of tables) for (const c of t.columns) add(plain(identifier(c.name), 'column'));
+    for (const m of blockText.matchAll(/\b([A-Za-z_]\w*)\s*=(?![=~])/g)) add(plain(m[1], 'column'));
+    if (ctx.aggregate) for (const a of schema.aggregates) add(fn(a, 'aggregate'));
+    for (const t of schema.tables) add(plain(t.name, 'table'));
+    for (const f of schema.functions) add(fn(f, 'function'));
+    if (!ctx.aggregate) for (const a of schema.aggregates) add(fn(a, 'aggregate'));
+    if (!tables.length) for (const t of schema.tables) for (const c of t.columns) add(plain(identifier(c.name), 'column'));
+    for (const k of keywords) if (!k.includes('-')) add(plain(k, 'keyword', ' '));
+    return out;
+  }
+
+  private render(): void {
+    if (!this.dom) {
+      this.dom = h('div', { class: 'complete', role: 'listbox', 'aria-label': 'Completions' });
+      this.dom.addEventListener('mousedown', e => {
+        const li = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null;
+        e.preventDefault();
+        if (li && this.view) {
+          this.selected = Number(li.dataset.i);
+          this.accept(this.view);
+        }
+      });
+      document.body.append(this.dom);
+    }
+    this.dom.replaceChildren(...this.items.map((item, i) =>
+      h('div', { class: i === this.selected ? 'opt sel' : 'opt', role: 'option', 'aria-selected': String(i === this.selected), 'data-i': i },
+        h('span', { class: 'kind' }, kindLetter[item.kind] ?? ''), item.label)));
+    this.position();
+    this.scrollSelected();
+  }
+
+  private position(): void {
+    if (!this.dom || !this.view) return;
+    const from = this.from;
+    // Layout may only be read in CodeMirror's measure phase.
+    this.view.requestMeasure({
+      key: this,
+      read: view => view.coordsAtPos(from),
+      write: coords => {
+        const dom = this.dom;
+        if (!dom) return;
+        if (!coords) return void this.close();
+        const height = dom.offsetHeight;
+        const below = coords.bottom + 2;
+        const top = below + height > window.innerHeight && coords.top - height - 2 > 0 ? coords.top - height - 2 : below;
+        dom.style.left = `${Math.max(0, Math.min(coords.left - 18, window.innerWidth - dom.offsetWidth))}px`;
+        dom.style.top = `${top}px`;
+      },
+    });
+  }
+
+  private scrollSelected(): void {
+    const el = this.dom?.children[this.selected] as HTMLElement | undefined;
+    el?.scrollIntoView({ block: 'nearest' });
+  }
+
+  move(by: number): boolean {
+    if (!this.dom) return false;
+    const n = this.items.length;
+    this.selected = Math.abs(by) === 1 ? (this.selected + by + n) % n : Math.max(0, Math.min(n - 1, this.selected + by));
+    this.render();
+    return true;
+  }
+
+  accept(view: EditorView): boolean {
+    if (!this.dom) return false;
+    const item = this.items[this.selected];
+    const pos = view.state.selection.main.head;
+    // Replace the whole word, including any part after the cursor.
+    let end = pos;
+    const line = view.state.doc.lineAt(pos);
+    while (end < line.to && /[\w-]/.test(view.state.sliceDoc(end, end + 1))) end++;
+    let apply = item.apply;
+    let caret = item.caret;
+    if (apply.endsWith('()') && view.state.sliceDoc(end, end + 1) === '(') {
+      apply = apply.slice(0, -2);
+      caret = apply.length + 1;
+    }
+    this.close();
+    view.dispatch({
+      changes: { from: this.from, to: end, insert: apply },
+      selection: { anchor: this.from + caret },
+      userEvent: 'input.complete',
+    });
+    return true;
+  }
+
+  close(): boolean {
+    if (!this.dom) return false;
+    this.dom.remove();
+    this.dom = null;
+    this.items = [];
+    return true;
+  }
+}
+
+/** Lower is better; -1 does not match. */
+function rank(label: string, word: string): number {
+  if (!word) return 0;
+  if (label.startsWith(word)) return 0;
+  const parts = label.split(/[_-]/);
+  if (parts.some(p => p.startsWith(word))) return 1;
+  const at = label.indexOf(word);
+  if (at >= 0) return 2;
+  // Subsequence match, such as "dc" for "dcount".
+  let j = 0;
+  for (let i = 0; i < label.length && j < word.length; i++) if (label[i] === word[j]) j++;
+  return j === word.length ? 3 : -1;
+}
+
+function identifier(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `['${name.replace(/'/g, "\\'")}']`;
+}
