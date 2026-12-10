@@ -2,8 +2,10 @@
 
 v2 rebuilds Striem to be as light as possible while keeping most of the KQL a
 CTF analyst uses, with an interface designed for fast, keyboard-driven work.
-It is developed on the `v2` branch in the separate Go module `next/`, beside
-v1, which keeps working so its output can serve as the reference.
+It was developed on the `v2` branch in the separate Go module `next/`, beside
+v1, whose output served as the reference; v1's hunt outputs are kept as
+goldens in `tools/diff/golden-v1.json`. At cutover `next/` moved to the
+repository root and v1 was removed.
 
 ## Baseline (v1, 2026-12-10)
 
@@ -142,4 +144,5 @@ Tailwind; one hand-written stylesheet.
 5. **Tier 2.**
 6. **Hardening and cutover.**
    - Docker smoke test and a load test on the 3 GB dataset.
-   - Move `next/` to the repository root and rewrite its import paths.
+   - Move `next/` to the repository root and rewrite its import paths
+     (done).

@@ -1,0 +1,12 @@
+# Only the sources the image builds from.
+*
+!cmd
+!internal
+!web
+!go.mod
+!go.sum
+web/node_modules
+web/dist
+web/e2e
+web/test-results
+**/*_test.go

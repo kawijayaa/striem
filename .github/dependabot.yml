@@ -14,10 +14,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    ignore:
-      # KSQL is a sibling checkout pinned by commit in the workflows.
-      - dependency-name: github.com/kawijayaa/ksql
   - package-ecosystem: npm
-    directory: /
+    directory: /web
     schedule:
       interval: weekly

@@ -1,14 +1,9 @@
 /data/
 /striem
-*.db
-*.db-shm
-*.db-wal
 /node_modules/
-/web/dist/
 /testdata/
 /deploy/
 /.impeccable/
 
 /test-results/
 /playwright-report/
-/.ksql/

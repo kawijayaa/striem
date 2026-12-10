@@ -1,0 +1,46 @@
+name: Check
+
+on:
+  push:
+    branches:
+      - main
+      - v2
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Node.js
+        run: apk add --no-cache nodejs npm
+      - name: Build the interface and enforce its size budgets
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          npm run budget
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Build and enforce the binary size budget
+        run: |
+          go build -trimpath -ldflags='-s -w' -o /tmp/striem ./cmd/striem
+          size=$(stat -c %s /tmp/striem)
+          echo "binary: $size bytes"
+          test "$size" -le 10485760
