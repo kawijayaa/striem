@@ -327,6 +327,7 @@ func (a *dcountAgg) add(i int) {
 		}
 		a.seen[string(a.key)] = struct{}{}
 		a.x.charge(1)
+		a.x.chargeBytes(len(a.key))
 	}
 }
 func (a *dcountAgg) result() any { return int64(len(a.seen)) }
@@ -384,6 +385,7 @@ func (a *listAgg) push(v any) {
 		a.seen[string(a.key)] = struct{}{}
 	}
 	a.x.charge(1)
+	a.x.chargeValue(v)
 	a.items = append(a.items, v)
 }
 
@@ -416,6 +418,8 @@ func (a *bagAgg) add(i int) {
 		if _, exists := a.bag[k]; !exists && len(a.bag) < a.limit {
 			a.bag[k] = v
 			a.x.charge(1)
+			a.x.chargeBytes(len(k))
+			a.x.chargeValue(v)
 		}
 	}
 }

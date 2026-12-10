@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,7 @@ func TestQueries(t *testing.T) {
 		{`print strcat("a", 1, true), iff(1 > 2, "x", "y")`, "print_0:string,print_1:string\na1true|y"},
 		{`print datetime_add("month", 1, datetime(2026-01-31))`, "print_0:datetime\n\"2026-02-28T00:00:00Z\""},
 		{`print bin(datetime(2026-08-05), 7d)`, "print_0:datetime\n\"2026-07-30T00:00:00Z\""},
+		{`print strlen(strrep("", 1000000000000)), strrep("ab", 3, "-")`, "print_0:long,print_1:string\n0|ab-ab-ab"},
 		{`print url_encode("a b/c"), url_encode_component("a b")`, "print_0:string,print_1:string\na+b%2fc|a%20b"},
 		{`print gettype(dynamic(5)), gettype(5), gettype(dynamic(5000000000))`, "print_0:string,print_1:string,print_2:string\nint|long|long"},
 		{`datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1 | count`, "Count:long\n1"},
@@ -187,6 +189,23 @@ func TestLimits(t *testing.T) {
 	}
 	if _, err := Run(ctx, fixture(), `range x from 1 to 3000 step 1 | join kind=inner (range x from 1 to 3000 step 1 | extend k = 1) on $left.x == $right.k`, Options{MaxRows: 100}); err == nil {
 		t.Error("row limit")
+	}
+	// Large computed strings count by their bytes, not as single cells.
+	for _, q := range []string{
+		`range x from 1 to 3000 step 1 | extend s = strrep(tostring(x), 250000) | summarize count()`,
+		`range x from 1 to 3000 step 1 | summarize make_list(strrep(tostring(x), 250000))`,
+		`range x from 1 to 3000 step 1 | summarize dcount(strrep(tostring(x), 250000))`,
+	} {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		before := m.TotalAlloc
+		if _, err := Run(ctx, fixture(), q, Options{MaxBytes: 64 << 20}); !errors.Is(err, ErrBudget) {
+			t.Errorf("%s: %v", q, err)
+		}
+		runtime.ReadMemStats(&m)
+		if grew := m.TotalAlloc - before; grew > 256<<20 {
+			t.Errorf("%s allocated %d MB", q, grew>>20)
+		}
 	}
 	expired, cancel := context.WithTimeout(ctx, time.Millisecond)
 	defer cancel()

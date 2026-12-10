@@ -35,6 +35,9 @@ type Options struct {
 	// MaxRows bounds intermediate row counts produced by expanding
 	// operators, such as joins and mv-expand.
 	MaxRows int
+	// MaxBytes bounds the bytes of strings and dynamic values a query
+	// computes and keeps, which cells alone do not measure.
+	MaxBytes int64
 	// ResultRows, when positive, makes Run read at most that many rows of
 	// the result into Result.Rows.
 	ResultRows int
@@ -44,6 +47,7 @@ type Options struct {
 const (
 	DefaultMaxCells = 50_000_000
 	DefaultMaxRows  = 20_000_000
+	DefaultMaxBytes = 512 << 20
 )
 
 // Result is a query's output.
@@ -93,10 +97,14 @@ type executor struct {
 	opts    Options
 	now     value.DatetimeValue
 	cells   int64
-	render  *Render
-	checks  int
-	depth   int
-	tables  map[string]*table.Table // time-range filtered catalog tables
+	bytes   int64
+	// unchecked counts bytes charged since the context was last checked,
+	// so building large values cannot outrun cancellation.
+	unchecked int64
+	render    *Render
+	checks    int
+	depth     int
+	tables    map[string]*table.Table // time-range filtered catalog tables
 }
 
 // Run parses and evaluates a query.
@@ -109,6 +117,9 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 	}
 	if opts.MaxRows <= 0 {
 		opts.MaxRows = DefaultMaxRows
+	}
+	if opts.MaxBytes <= 0 {
+		opts.MaxBytes = DefaultMaxBytes
 	}
 	script, errs := syntax.Parse(query)
 	if len(errs) > 0 {
@@ -203,6 +214,55 @@ func (x *executor) charge(cells int) {
 	if x.cells > x.opts.MaxCells {
 		panic(stopError{ErrBudget})
 	}
+}
+
+// chargeBytes accounts for computed bytes, checking the context every
+// few megabytes.
+func (x *executor) chargeBytes(n int) {
+	x.bytes += int64(n)
+	if x.bytes > x.opts.MaxBytes {
+		panic(stopError{ErrBudget})
+	}
+	x.unchecked += int64(n)
+	if x.unchecked > 8<<20 {
+		x.unchecked = 0
+		if err := x.ctx.Err(); err != nil {
+			panic(stopError{err})
+		}
+	}
+}
+
+// chargeValue accounts for a computed value's payload.
+func (x *executor) chargeValue(v any) {
+	if n := payloadSize(v, 3); n > 0 {
+		x.chargeBytes(n)
+	}
+}
+
+// payloadSize estimates the heap bytes of a value beyond its cell,
+// looking depth levels into dynamic values.
+func payloadSize(v any, depth int) int {
+	switch v := v.(type) {
+	case string:
+		return len(v)
+	case value.Bag:
+		n := 48 * len(v)
+		if depth > 0 {
+			for k, item := range v {
+				n += len(k) + payloadSize(item, depth-1)
+			}
+		}
+		return n
+	case []any:
+		n := 16 * len(v)
+		if depth > 0 {
+			for _, item := range v {
+				n += payloadSize(item, depth-1)
+			}
+		}
+		return n
+	}
+	return 0
 }
 
 func (x *executor) rowLimit(rows int) {

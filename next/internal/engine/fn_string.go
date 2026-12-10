@@ -126,11 +126,18 @@ func init() {
 		if n > 0 && int64(len(s)+len(delim))*n > MaxStringBuild {
 			return nil
 		}
-		parts := make([]string, n)
-		for k := range parts {
-			parts[k] = s
+		if n == 0 || len(s)+len(delim) == 0 {
+			return ""
 		}
-		return strings.Join(parts, delim)
+		var b strings.Builder
+		b.Grow(int(int64(len(s)+len(delim))*n) - len(delim))
+		for k := int64(0); k < n; k++ {
+			if k > 0 {
+				b.WriteString(delim)
+			}
+			b.WriteString(s)
+		}
+		return b.String()
 	})
 	register("strcmp", 2, 2, ret(value.Long), func(a []any) any { return int64(strings.Compare(str(a[0]), str(a[1]))) })
 	register("split", 2, 3, ret(value.Dynamic), func(a []any) any {

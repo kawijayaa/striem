@@ -238,9 +238,14 @@ func (x *executor) materialize(c *cexpr, rows int) table.Vector {
 	x.charge(rows)
 	out := make(table.Slice, rows)
 	f := c.eval
+	// Column references share stored values; computed values are new.
+	computed := c.vector == nil
 	for i := range out {
 		x.check()
 		out[i] = f(i)
+		if computed {
+			x.chargeValue(out[i])
+		}
 	}
 	return out
 }
