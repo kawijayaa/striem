@@ -36,9 +36,6 @@ var docKnown = map[int]string{
 	43:  "todo",    // bag-remove-keys-function.md
 	55:  "todo",    // base64-encode-fromarray-function.md
 	64:  "todo",    // bin-auto-function.md
-	74:  "todo",    // column-names-of-function.md
-	75:  "todo",    // column-names-of-function.md
-	76:  "todo",    // column-names-of-function.md
 	88:  "todo",    // day-of-week-function.md
 	90:  "todo",    // dynamic-to-json-function.md
 	94:  "todo",    // endofweek-function.md
@@ -60,8 +57,6 @@ var docKnown = map[int]string{
 	201: "todo",    // parse-ipv6-mask-function.md
 	223: "dropped", // pattern-statement.md
 	224: "dropped", // pattern-statement.md
-	234: "todo",    // project-by-names-operator.md
-	235: "todo",    // project-by-names-operator.md
 	242: "dropped", // rank-tdigest-function.md
 	243: "dropped", // reduce-operator.md
 	244: "dropped", // reduce-operator.md

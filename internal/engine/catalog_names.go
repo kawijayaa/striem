@@ -7,7 +7,7 @@ var specialNames = []string{
 	"iff", "iif", "case", "coalesce", "toscalar", "materialize", "isnull", "isnotnull", "notnull", "isempty",
 	"isnotempty", "notempty", "now", "ago", "rand", "new_guid", "column_ifexists", "pack_all", "bag_pack_columns",
 	"prev", "next", "row_number", "row_cumsum", "row_rank_dense", "row_rank_min", "row_window_session",
-	"datetime", "timespan", "dynamic",
+	"datetime", "timespan", "dynamic", "column_names_of",
 }
 
 // OperatorNames lists the tabular operators the engine runs.

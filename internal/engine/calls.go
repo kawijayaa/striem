@@ -260,6 +260,8 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 		return constant(v, t.Columns[0].Type), true, nil
 	case "materialize":
 		return nil, true, errorAt(n, "materialize() binds a table in a let statement")
+	case "column_names_of":
+		return x.columnNamesOf(n, e)
 	case "isnull", "isnotnull", "notnull":
 		if len(n.Args) != 1 {
 			return nil, true, errorAt(n, "%s() takes 1 argument", name)

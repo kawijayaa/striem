@@ -157,6 +157,7 @@ func TestQueries(t *testing.T) {
 		{`Logs | make-series n = count(), one = 1 default = -1 on TimeGenerated from datetime(2026-08-04 08:00) to datetime(2026-08-04 11:00) step 1h | project n, one`, "n:dynamic,one:dynamic\n[2,2,0]|[1,1,-1]"},
 		{`range x from 1 to 4 step 1 | summarize percentilesw(x, x, 0, 50, 100), percentilesw_array(x, 5 - x, dynamic([10, 90]))`, "percentile_x_0:long,percentile_x_50:long,percentile_x_100:long,percentile_x:dynamic\n1|3|4|[1,3]"},
 		{`Logs | take 1 | project-by-names "A*", dynamic(["User", "Nope", "Action"]), "User"`, "Action:string,User:string\nlogin|alice"},
+		{`let F = (n:long) { Logs | project User, Bytes }; print a = column_names_of(F(1)), b = column_names_of(Logs)`, "a:dynamic,b:dynamic\n[\"User\",\"Bytes\"]|[\"TimeGenerated\",\"User\",\"Action\",\"Bytes\",\"Data\"]"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

@@ -417,6 +417,22 @@ func (x *executor) projectByNames(t *table.Table, op *syntax.Operator, e *env) (
 	return out, nil
 }
 
+// columnNamesOf compiles column_names_of(T) to T's column names.
+func (x *executor) columnNamesOf(n *syntax.CallExpression, e *env) (*cexpr, bool, error) {
+	if len(n.Args) != 1 {
+		return nil, true, errorAt(n, "column_names_of() takes 1 argument")
+	}
+	t, err := x.tabularArgument(n.Args[0], e.scope)
+	if err != nil {
+		return nil, true, err
+	}
+	names := make([]any, len(t.Columns))
+	for k, c := range t.Columns {
+		names[k] = c.Name
+	}
+	return constant(names, value.Dynamic), true, nil
+}
+
 func (x *executor) project(t *table.Table, op *syntax.Operator, e *env) (*table.Table, error) {
 	items, err := x.assignments(op.Body.(syntax.ExpressionSpec).Expressions, e)
 	if err != nil {
