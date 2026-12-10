@@ -2,6 +2,7 @@ package value
 
 import (
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -30,8 +31,8 @@ func TermHash(term []byte) uint64 {
 	return h
 }
 
-// AppendTextTerms appends the hashes of the terms in text.
-func AppendTextTerms(dst []uint64, text []byte) []uint64 {
+// eachTerm calls visit with the bounds of each term in text.
+func eachTerm[T string | []byte](text T, visit func(start, end int)) {
 	start := -1
 	for i := 0; i <= len(text); i++ {
 		if i < len(text) && termByte(text[i]) {
@@ -41,10 +42,15 @@ func AppendTextTerms(dst []uint64, text []byte) []uint64 {
 			continue
 		}
 		if start >= 0 {
-			dst = append(dst, TermHash(text[start:i]))
+			visit(start, i)
 			start = -1
 		}
 	}
+}
+
+// AppendTextTerms appends the hashes of the terms in text.
+func AppendTextTerms(dst []uint64, text []byte) []uint64 {
+	eachTerm(text, func(start, end int) { dst = append(dst, TermHash(text[start:end])) })
 	return dst
 }
 
@@ -101,31 +107,11 @@ func AppendJSONTerms(dst []uint64, data []byte, scratch []byte) ([]uint64, []byt
 // case differently.
 func NeedleTerms(needle string, startBound, endBound bool) []uint64 {
 	var out []uint64
-	start := -1
-	for i := 0; i <= len(needle); i++ {
-		if i < len(needle) && termByte(needle[i]) {
-			if start < 0 {
-				start = i
-			}
-			continue
+	eachTerm(needle, func(start, end int) {
+		whole := (start > 0 || startBound) && (end < len(needle) || endBound)
+		if term := needle[start:end]; whole && !strings.ContainsFunc(term, func(r rune) bool { return r >= utf8.RuneSelf }) {
+			out = append(out, TermHash([]byte(term)))
 		}
-		if start >= 0 {
-			whole := (start > 0 || startBound) && (i < len(needle) || endBound)
-			term := needle[start:i]
-			if whole && isASCIIText(term) {
-				out = append(out, TermHash([]byte(term)))
-			}
-			start = -1
-		}
-	}
+	})
 	return out
-}
-
-func isASCIIText(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
 }

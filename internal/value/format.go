@@ -69,15 +69,20 @@ func FormatDatetime(d DatetimeValue) string {
 	t := d.Time()
 	b := make([]byte, 0, 28)
 	b = t.AppendFormat(b, "2006-01-02T15:04:05")
-	if fraction := t.Nanosecond() / 100; fraction != 0 {
-		b = append(b, '.')
-		digits := strconv.Itoa(fraction)
-		for i := len(digits); i < 7; i++ {
-			b = append(b, '0')
-		}
-		b = append(b, digits...)
-	}
+	b = appendFraction(b, uint64(t.Nanosecond()/100))
 	return string(append(b, 'Z'))
+}
+
+// appendFraction writes a nonzero fraction of a second, in ticks, as
+// .fffffff.
+func appendFraction(b []byte, ticks uint64) []byte {
+	if ticks == 0 {
+		return b
+	}
+	digits := strconv.FormatUint(ticks, 10)
+	b = append(b, '.')
+	b = append(b, "0000000"[len(digits):]...)
+	return append(b, digits...)
 }
 
 // FormatTimespan writes [-][d.]hh:mm:ss[.fffffff].
@@ -102,15 +107,7 @@ func FormatTimespan(t TimespanValue) string {
 	two(magnitude / TicksPerMinute % 60)
 	b = append(b, ':')
 	two(magnitude / TicksPerSecond % 60)
-	if fraction := magnitude % TicksPerSecond; fraction != 0 {
-		digits := strconv.FormatUint(fraction, 10)
-		b = append(b, '.')
-		for i := len(digits); i < 7; i++ {
-			b = append(b, '0')
-		}
-		b = append(b, digits...)
-	}
-	return string(b)
+	return string(appendFraction(b, magnitude%TicksPerSecond))
 }
 
 var timespanUnits = map[string]*big.Rat{
