@@ -805,7 +805,7 @@ func parseTop(op Operator, tokens []Token) (Operator, []ParseError) {
 	count, errs := parseExpressionTokens(tokens[:by])
 	ordered, orderErrs := parseOrderedList(tokens[by+1:])
 	errs = append(errs, orderErrs...)
-	spec := TopSpec{Count: count}
+	spec := TopSpec{Count: count, All: ordered.Expressions}
 	if len(ordered.Expressions) > 0 {
 		spec.By = ordered.Expressions[0]
 	}

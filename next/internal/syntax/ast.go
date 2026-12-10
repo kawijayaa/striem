@@ -179,6 +179,8 @@ type SortSpec struct{ Expressions []OrderedExpression }
 type TopSpec struct {
 	Count Expression
 	By    OrderedExpression
+	// All holds every sort key; By is the first.
+	All []OrderedExpression
 }
 type JoinSpec struct {
 	Kind       string
