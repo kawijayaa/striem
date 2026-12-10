@@ -1,7 +1,10 @@
 """Differential test: runs each query in a corpus against the v1 reference
 server and a v2 server and compares the results.
 
-Usage: python3 -I diff.py CORPUS.kql V1_URL V2_URL [--only NAME] [--show]
+Usage: python3 -I diff.py CORPUS.kql V1 V2_URL [--only NAME] [--show] [--record FILE]
+
+V1 is the reference server's URL, or a golden file of its responses that
+--record wrote, so v1 need not be running.
 
 The corpus holds queries separated by lines of the form `// name: <name>`.
 """
@@ -111,12 +114,24 @@ def corpus(path):
 def main():
     path, v1, v2 = sys.argv[1:4]
     only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else None
+    record = sys.argv[sys.argv.index('--record') + 1] if '--record' in sys.argv else None
     show = '--show' in sys.argv
+    golden = None
+    if not v1.startswith('http'):
+        with open(v1, encoding='utf-8') as f:
+            golden = json.load(f)
+    recorded = {}
     counts = {}
     for name, query in corpus(path):
         if only and only not in name:
             continue
-        a, b = run(v1, query), run(v2, query)
+        if golden is not None:
+            entry = golden.get(name)
+            a = entry['response'] if entry and entry['query'] == query else {'error': 'no golden for this query'}
+        else:
+            a = run(v1, query)
+        recorded[name] = {'query': query, 'response': a}
+        b = run(v2, query)
         status, detail = compare(query, a, b)
         counts[status] = counts.get(status, 0) + 1
         if status != 'match' and status != 'both-error':
@@ -125,6 +140,10 @@ def main():
                 print('    ' + query.replace('\n', '\n    '))
         elif show and status == 'both-error':
             print('both-err  %s: v1 %s | v2 %s' % (name, a['error'], b['error']))
+    if record:
+        with open(record, 'w', encoding='utf-8') as f:
+            json.dump(recorded, f, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            f.write('\n')
     total = sum(counts.values())
     print('\n' + ', '.join('%s %d' % kv for kv in sorted(counts.items())) + ' of %d' % total)
 
