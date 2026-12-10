@@ -1,10 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -199,6 +202,14 @@ func (s *Server) clientKey(r *http.Request) string {
 // limitClientQueries holds a query until its client has a free slot.
 func (s *Server) limitClientQueries(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Read the body before taking a slot, so a client sending it slowly
+		// holds only its own connection.
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "request must be UTF-8 JSON within "+strconv.FormatInt(maxRequestBytes>>10, 10)+" KiB", nil)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		client := s.clientKey(r)
 		if !s.queryLimiter.acquire(r.Context(), client) {
 			w.Header().Set("Retry-After", "1")
