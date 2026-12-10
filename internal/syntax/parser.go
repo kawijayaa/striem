@@ -920,7 +920,8 @@ func splitTopLevel(tokens []Token, separator string) [][]Token {
 	return result
 }
 
-func topLevelKeyword(tokens []Token, keyword string) int {
+// topLevelIndex finds the first token outside brackets that matches.
+func topLevelIndex(tokens []Token, match func(Token) bool) int {
 	depth := 0
 	for i, token := range tokens {
 		switch token.Text {
@@ -929,7 +930,7 @@ func topLevelKeyword(tokens []Token, keyword string) int {
 		case ")", "]", "}":
 			depth--
 		default:
-			if depth == 0 && lower(token) == keyword {
+			if depth == 0 && match(token) {
 				return i
 			}
 		}
@@ -937,21 +938,12 @@ func topLevelKeyword(tokens []Token, keyword string) int {
 	return -1
 }
 
+func topLevelKeyword(tokens []Token, keyword string) int {
+	return topLevelIndex(tokens, func(t Token) bool { return lower(t) == keyword })
+}
+
 func topLevelToken(tokens []Token, text string) int {
-	depth := 0
-	for i, token := range tokens {
-		switch token.Text {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			depth--
-		default:
-			if depth == 0 && token.Text == text {
-				return i
-			}
-		}
-	}
-	return -1
+	return topLevelIndex(tokens, func(t Token) bool { return t.Text == text })
 }
 
 func hasTopLevel(tokens []Token, text string) bool { return topLevelToken(tokens, text) >= 0 }
