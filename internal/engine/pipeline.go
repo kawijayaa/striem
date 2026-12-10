@@ -318,6 +318,15 @@ func (n *namer) unique(name string) string {
 	}
 }
 
+// name returns a unique name for a column, or a fresh ColumnN name for a
+// column without one.
+func (n *namer) name(name string) string {
+	if name == "" {
+		return n.column()
+	}
+	return n.unique(name)
+}
+
 // column returns a fresh ColumnN name.
 func (n *namer) column() string {
 	for {

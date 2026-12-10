@@ -446,12 +446,7 @@ func (x *executor) project(t *table.Table, op *syntax.Operator, e *env) (*table.
 		if a.names != nil {
 			return nil, errorAt(a.node, "tuple assignment needs a function that returns several values")
 		}
-		name := a.name
-		if name == "" {
-			name = names.column()
-		} else {
-			name = names.unique(name)
-		}
+		name := names.name(a.name)
 		var vector table.Vector
 		if a.expr.column >= 0 && a.expr.typ == t.Columns[a.expr.column].Type && !a.expr.isConst && a.expr.agg == nil && isPlainColumn(a.expr, t) {
 			vector = t.Vectors[a.expr.column]
@@ -624,12 +619,7 @@ func (x *executor) distinctOf(t *table.Table, items []syntax.Expression, e *env)
 	out := &table.Table{Rows: len(groups.first)}
 	names := newNamer(nil)
 	for k, a := range keys {
-		name := a.name
-		if name == "" {
-			name = names.column()
-		} else {
-			name = names.unique(name)
-		}
+		name := names.name(a.name)
 		out.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, groups.keys[k])
 	}
 	return out, nil

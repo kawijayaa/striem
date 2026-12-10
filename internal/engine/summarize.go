@@ -136,12 +136,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 	out := &table.Table{Rows: ngroups}
 	names := newNamer(nil)
 	for k, a := range by {
-		name := a.name
-		if name == "" {
-			name = names.column()
-		} else {
-			name = names.unique(name)
-		}
+		name := names.name(a.name)
 		out.Add(table.Column{Name: name, Type: outputType(a.expr.typ)}, groups.keys[k])
 	}
 	byNames := map[string]bool{}
@@ -198,11 +193,7 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 		if len(o.names) > 0 {
 			name = o.names[0]
 		}
-		if name == "" {
-			name = names.column()
-		} else {
-			name = names.unique(name)
-		}
+		name = names.name(name)
 		vector := make(table.Slice, ngroups)
 		for g := range vector {
 			vector[g] = o.expr.eval(g)
