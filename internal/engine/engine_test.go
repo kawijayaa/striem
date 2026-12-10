@@ -112,6 +112,8 @@ func TestQueries(t *testing.T) {
 		{`Logs | sort by Bytes asc | project Bytes`, "Bytes:long\nnull\n50\n100\n200"},
 		{`Logs | distinct User | count`, "Count:long\n3"},
 		{`Logs | parse Action with first " " rest | where isnotempty(rest) | project first, rest`, "first:string,rest:string\nlogin|failed"},
+		{`datatable(t:long, e:string)[1, "in", 2, "x", 3, "x", 4, "in"] | scan with_match_id=m with (step a: e == "in"; step b output=last: e == "x";) | project t, m`, "t:long,m:long\n1|0\n3|0\n4|1"},
+		{`datatable(t:long, e:string)[1, "login", 5, "logout"] | scan declare (start:long, d:long) with (step s1 output=none: e == "login" => start = t; step s2: e == "logout" => start = s1.start, d = t - s1.t;) | project start, d`, "start:long,d:long\n1|4"},
 		{`print s='a=x n=bad' | parse s with "a=" a " n=" n:long | project a, n`, "a:string,n:long\n|null"},
 		{`print s='a=x n=bad' | parse kind=relaxed s with "a=" a " n=" n:long | project a, n`, "a:string,n:long\nx|null"},
 		{`print s='id: 7, v=ab' | parse kind=regex s with "(id|key): " n:long ", (v)=" v | project n, v`, "n:long,v:string\n7|ab"},

@@ -78,11 +78,6 @@ var docKnown = map[int]string{
 	244: "dropped", // reduce-operator.md
 	248: "todo",    // reverse-function.md
 	254: "todo",    // rows-near-plugin.md
-	255: "todo",    // scan-operator.md
-	256: "todo",    // scan-operator.md
-	258: "todo",    // scan-operator.md
-	259: "todo",    // scan-operator.md
-	260: "todo",    // scan-operator.md
 	270: "dropped", // sliding-window-counts-plugin.md
 	274: "todo",    // startofweek-function.md
 	293: "todo",    // summarize-operator.md

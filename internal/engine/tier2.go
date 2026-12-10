@@ -457,9 +457,8 @@ func (x *executor) partition(t *table.Table, spec syntax.PartitionSpec, op *synt
 	return unionTables(results, false), nil
 }
 
-// scan runs a state machine over the rows in order. Each step's columns
-// hold the values assigned when a row last matched it; a row that matches
-// the first step starts a new match.
+// scan runs Kusto's scan state machine over the rows in order; see the
+// matching logic in the scan operator documentation.
 func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operator, e *env) (*table.Table, error) {
 	if len(spec.Steps) == 0 {
 		return nil, errorAt(op, "scan needs at least one step")
@@ -485,41 +484,62 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 		}
 		decls = append(decls, declared{unquoteName(d.Name), outputType(typ), def})
 	}
-	// Steps read input columns, declared columns as of the previous row
-	// (s.Name), and the step's own state.
-	n := len(spec.Steps)
-	state := make([][]any, n) // per step: declared values
-	active := make([]bool, n) // whether the step holds a partial match
-	matchIDs := make([]int64, n)
-	stateTable := &table.Table{Rows: t.Rows}
-	current := make([]any, len(decls))
-	// The evaluation table: input columns, then declared columns, then
-	// StepName.Column for each step.
-	eval := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...)}
+	// A sequence is the state of one step: for each step up to it, the row
+	// that matched it and its declared values. Conditions and assignments
+	// read the input row, the declared columns as of the sequence's latest
+	// step, and StepName.Column from the sequence; an empty sequence reads
+	// the declared defaults and null input columns.
+	type sequence struct {
+		id   int64
+		rows []int
+		decl [][]any
+		out  int // the output row of the latest match, for output=last
+	}
+	defaults := make([]any, len(decls))
 	for k, d := range decls {
-		k := k
-		eval.Columns = append(eval.Columns, table.Column{Name: d.name, Type: d.typ})
-		eval.Vectors = append(eval.Vectors, funcVector{n: t.Rows, fn: func(int) any { return current[k] }})
+		defaults[k] = d.def
+	}
+	n := len(spec.Steps)
+	state := make([]*sequence, n)
+	var ctx *sequence
+	eval := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...)}
+	add := func(name string, typ value.Type, fn func(int) any) {
+		eval.Columns = append(eval.Columns, table.Column{Name: name, Type: typ})
+		eval.Vectors = append(eval.Vectors, funcVector{n: t.Rows, fn: fn})
+	}
+	for k, d := range decls {
+		add(d.name, d.typ, func(int) any {
+			if ctx == nil {
+				return defaults[k]
+			}
+			return ctx.decl[len(ctx.decl)-1][k]
+		})
 	}
 	for s, step := range spec.Steps {
-		for k, d := range decls {
-			s, k := s, k
-			eval.Columns = append(eval.Columns, table.Column{Name: step.Name + "." + d.name, Type: d.typ})
-			eval.Vectors = append(eval.Vectors, funcVector{n: t.Rows, fn: func(int) any {
-				if state[s] == nil {
+		for c, column := range t.Columns {
+			add(step.Name+"."+column.Name, column.Type, func(int) any {
+				if ctx == nil || s >= len(ctx.rows) {
 					return nil
 				}
-				return state[s][k]
-			}})
+				return t.Vectors[c].Get(ctx.rows[s])
+			})
+		}
+		for k, d := range decls {
+			add(step.Name+"."+d.name, d.typ, func(int) any {
+				if ctx == nil || s >= len(ctx.decl) {
+					return defaults[k]
+				}
+				return ctx.decl[s][k]
+			})
 		}
 	}
-	_ = stateTable
 	se := e.with(eval)
-	conditions := make([]*cexpr, n)
-	assigns := make([][]struct {
+	type assignment struct {
 		index int
 		expr  *cexpr
-	}, n)
+	}
+	conditions := make([]*cexpr, n)
+	assigns := make([][]assignment, n)
 	for s, step := range spec.Steps {
 		c, err := x.compile(step.Condition, se)
 		if err != nil {
@@ -540,70 +560,56 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 			if err != nil {
 				return nil, err
 			}
-			assigns[s] = append(assigns[s], struct {
-				index int
-				expr  *cexpr
-			}{index, c})
+			assigns[s] = append(assigns[s], assignment{index, c})
 		}
-	}
-	defaults := func() []any {
-		out := make([]any, len(decls))
-		for k, d := range decls {
-			out[k] = d.def
-		}
-		return out
 	}
 	var rows []int32
 	var outDecl [][]any
 	var outMatch []int64
-	var outStep []string
 	nextMatch := int64(0)
+	matches := func(s, i int, seq *sequence) bool {
+		ctx = seq
+		return truthy(conditions[s].eval(i))
+	}
 	for i := 0; i < t.Rows; i++ {
 		x.check()
-		// Later steps advance first, so one row moves a match one step.
+		// Steps run from last to first, so a row advances a sequence by at
+		// most one step. Check 1 moves the previous step's sequence here;
+		// check 2 updates this step's own (the first step may start one).
 		for s := n - 1; s >= 0; s-- {
-			if s > 0 && !active[s-1] {
-				continue
-			}
-			var base []any
-			if s == 0 {
-				base = defaults()
+			var seq *sequence
+			promote := s > 0 && state[s-1] != nil && matches(s, i, state[s-1])
+			if promote {
+				prev := state[s-1]
+				seq = &sequence{id: prev.id, rows: append(append([]int(nil), prev.rows...), i), decl: append(append([][]any(nil), prev.decl...), nil), out: -1}
+				state[s-1] = nil
+			} else if (state[s] != nil || s == 0) && matches(s, i, state[s]) {
+				if seq = state[s]; seq == nil {
+					seq = &sequence{id: nextMatch, rows: []int{i}, decl: [][]any{nil}, out: -1}
+					nextMatch++
+				}
 			} else {
-				base = state[s-1]
-			}
-			copy(current, base)
-			if !truthy(conditions[s].eval(i)) {
 				continue
 			}
-			next := append([]any(nil), base...)
+			next := append([]any(nil), defaults...)
 			for _, a := range assigns[s] {
 				next[a.index] = a.expr.eval(i)
 			}
-			id := nextMatch
-			if s == 0 {
-				nextMatch++
-			} else {
-				id = matchIDs[s-1]
-			}
-			if s == n-1 {
-				// The last step completes the match; it stays active so
-				// later rows can extend it.
-				state[s], active[s], matchIDs[s] = next, true, id
-			} else {
-				state[s], active[s], matchIDs[s] = next, true, id
-			}
-			if s > 0 {
-				state[s-1], active[s-1] = nil, false
-			}
-			if spec.Steps[s].Output != "none" {
+			seq.rows[s], seq.decl[s] = i, next
+			state[s] = seq
+			switch output := spec.Steps[s].Output; {
+			case output == "none":
+			case output == "last" && !promote && seq.out >= 0:
+				rows[seq.out], outDecl[seq.out] = int32(i), next
+			default:
+				seq.out = len(rows)
 				rows = append(rows, int32(i))
 				outDecl = append(outDecl, next)
-				outMatch = append(outMatch, id)
-				outStep = append(outStep, spec.Steps[s].Name)
+				outMatch = append(outMatch, seq.id)
 			}
-			break
 		}
 	}
+	ctx = nil
 	x.rowLimit(len(rows))
 	out := table.SelectTable(t, rows)
 	out.Columns = append([]table.Column(nil), out.Columns...)
@@ -623,7 +629,6 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 		out.Columns = append(out.Columns, table.Column{Name: unquoteName(spec.MatchID), Type: value.Long})
 		out.Vectors = append(out.Vectors, values)
 	}
-	_ = outStep
 	return out, nil
 }
 
