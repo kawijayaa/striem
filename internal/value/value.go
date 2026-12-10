@@ -36,58 +36,24 @@ func (t Type) String() string {
 	return "unknown"
 }
 
-// Letter is the one-letter type code shown beside field names.
-func (t Type) Letter() string {
-	switch t {
-	case String, Guid:
-		return "s"
-	case Int, Long:
-		return "l"
-	case Real, Decimal:
-		return "r"
-	case Dynamic:
-		return "d"
-	case Datetime:
-		return "t"
-	case Timespan:
-		return "p"
-	case Bool:
-		return "b"
-	}
-	return "?"
-}
-
 // Numeric reports whether t is int, long, real or decimal.
 func (t Type) Numeric() bool { return t == Int || t == Long || t == Real || t == Decimal }
 
 // Integer reports whether t is int or long.
 func (t Type) Integer() bool { return t == Int || t == Long }
 
+// typeAliases maps KQL type names and their aliases to types.
+var typeAliases = map[string]Type{
+	"bool": Bool, "boolean": Bool, "int": Int, "int32": Int, "long": Long, "int64": Long,
+	"real": Real, "double": Real, "float": Real, "decimal": Decimal, "string": String,
+	"datetime": Datetime, "date": Datetime, "timespan": Timespan, "time": Timespan,
+	"dynamic": Dynamic, "guid": Guid, "uniqueid": Guid,
+}
+
 // ParseType resolves a KQL type name and its aliases.
 func ParseType(name string) (Type, bool) {
-	switch strings.ToLower(name) {
-	case "bool", "boolean":
-		return Bool, true
-	case "int", "int32":
-		return Int, true
-	case "long", "int64":
-		return Long, true
-	case "real", "double", "float":
-		return Real, true
-	case "decimal":
-		return Decimal, true
-	case "string":
-		return String, true
-	case "datetime", "date":
-		return Datetime, true
-	case "timespan", "time":
-		return Timespan, true
-	case "dynamic":
-		return Dynamic, true
-	case "guid", "uniqueid":
-		return Guid, true
-	}
-	return Null, false
+	t, ok := typeAliases[strings.ToLower(name)]
+	return t, ok
 }
 
 // DatetimeValue is a datetime: 100-nanosecond ticks since the Unix epoch.
@@ -113,26 +79,12 @@ const (
 // gettype() reports it.
 func TypeOf(v any) string {
 	switch v.(type) {
-	case nil:
-		return "null"
-	case bool:
-		return "bool"
-	case int64:
-		return "long"
-	case float64:
-		return "real"
-	case string:
-		return "string"
-	case DatetimeValue:
-		return "datetime"
-	case TimespanValue:
-		return "timespan"
 	case Bag:
 		return "dictionary"
 	case []any:
 		return "array"
 	}
-	return "unknown"
+	return StaticType(v).String()
 }
 
 // StaticType is the column type that holds v as a plain scalar.
