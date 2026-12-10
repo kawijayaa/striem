@@ -3,7 +3,6 @@ package engine
 import (
 	"strings"
 	"time"
-	_ "time/tzdata" // datetime_utc_to_local needs zones in a scratch image.
 
 	"github.com/kawijayaa/striem/next/internal/value"
 )
@@ -154,17 +153,19 @@ var zoneCache = newLRU[string, *time.Location](64)
 
 func zone(name string) (*time.Location, bool) {
 	if loc, ok := zoneCache.get(name); ok {
-		return loc, true
+		// Unknown names are cached as nil, so a query repeating one does
+		// not read the zone database for every row.
+		return loc, loc != nil
 	}
 	if name == "" || len(name) > 64 || strings.Contains(name, "..") {
 		return nil, false
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
-		return nil, false
+		loc = nil
 	}
 	zoneCache.put(name, loc)
-	return loc, true
+	return loc, loc != nil
 }
 
 func init() {
