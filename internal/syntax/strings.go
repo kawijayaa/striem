@@ -18,8 +18,10 @@ func DecodeString(value string) (string, error) {
 	if verbatim {
 		value = value[1:]
 	}
-	if len(value) >= 6 && ((strings.HasPrefix(value, "```") && strings.HasSuffix(value, "```")) || (strings.HasPrefix(value, "~~~") && strings.HasSuffix(value, "~~~"))) {
-		return value[3 : len(value)-3], nil
+	for _, fence := range []string{"```", "~~~"} {
+		if len(value) >= 6 && strings.HasPrefix(value, fence) && strings.HasSuffix(value, fence) {
+			return value[3 : len(value)-3], nil
+		}
 	}
 	if len(value) < 2 || (value[0] != '\'' && value[0] != '"') || value[len(value)-1] != value[0] {
 		return "", fmt.Errorf("invalid string literal")
@@ -46,30 +48,13 @@ func DecodeString(value string) (string, error) {
 		}
 		escaped := text[1]
 		text = text[2:]
+		if i := strings.IndexByte(`\'"abfnrtv`, escaped); i >= 0 {
+			result.WriteByte("\\'\"\a\b\f\n\r\t\v"[i])
+			continue
+		}
 		switch escaped {
-		case '\\', '\'', '"':
-			result.WriteByte(escaped)
-		case 'a':
-			result.WriteByte('\a')
-		case 'b':
-			result.WriteByte('\b')
-		case 'f':
-			result.WriteByte('\f')
-		case 'n':
-			result.WriteByte('\n')
-		case 'r':
-			result.WriteByte('\r')
-		case 't':
-			result.WriteByte('\t')
-		case 'v':
-			result.WriteByte('\v')
 		case 'x', 'u', 'U':
-			digits := 2
-			if escaped == 'u' {
-				digits = 4
-			} else if escaped == 'U' {
-				digits = 8
-			}
+			digits := map[byte]int{'x': 2, 'u': 4, 'U': 8}[escaped]
 			if len(text) < digits {
 				return "", fmt.Errorf("incomplete hexadecimal string escape")
 			}
