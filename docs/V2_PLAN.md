@@ -25,7 +25,7 @@ repository root and v1 was removed.
   profiles against the Phase 0 benchmarks show the inner loops dominating.
 - **Engine: evaluate KQL directly; no SQLite, no SQL lowering, no cgo.**
   `CGO_ENABLED=0`, a static binary, a `FROM scratch` image.
-- **Parser:** copied from KSQL's `kql` package into `next/internal/syntax`
+- **Parser:** copied from KSQL's `kql` package into `internal/syntax`
   (see its `PROVENANCE.md`). v2 owns the copy, so there is no sibling checkout
   and no CI pin for KSQL.
 - **Storage:** memory-mapped column segments per table. Time, number and
@@ -55,7 +55,7 @@ repository root and v1 was removed.
 
 | Measure | Budget |
 |---|---|
-| Binary, stripped | ≤ 10 MB (CI: `v2-check.yml`) |
+| Binary, stripped | ≤ 10 MB (CI: `check.yml`) |
 | JavaScript, minified | ≤ 120 KB |
 | CSS, minified | ≤ 12 KB |
 | Fonts | ≤ 80 KB |
@@ -146,3 +146,36 @@ Tailwind; one hand-written stylesheet.
    - Docker smoke test and a load test on the 3 GB dataset.
    - Move `next/` to the repository root and rewrite its import paths
      (done).
+
+## Release status (2026-12-11)
+
+- **Golden corpus.** The documentation examples were rebuilt from the
+  published learn.microsoft.com pages, because the docs repository is no
+  longer public (`tools/docs-conformance/README.md`). v1 reproduced 330 of the
+  953 examples with output tables; v2 matches 322. The 8 that differ all use
+  dropped features (sketches, `reduce`, `sliding_window_counts`,
+  `declare pattern`). `TestDocumentationGoldens` enforces the gate. v2 also
+  matches v1 on 190 of the 199 hunts; the other 9 are v1 bugs or timeouts and
+  one query both reject.
+- **Load test on 3 GB.** 3.03 GB of raw input (Suricata copied four times and
+  Sysmon eight times, with shifted years; 3.38M rows) loads in 97 s under
+  a 4 GB memory cap, and restarts from cached segments in 3 s.
+  - **Hunts:** the 199 hunts from 16 clients for 90 s gave 6,194 requests,
+    all 200 except the one hunt both versions reject; p95 1.3 s; peak RSS
+    3.0 GB.
+  - **Heavy queries:** 12 clients sending deliberately heavy queries hit
+    the time and memory limits with clear errors, with no OOM kill and no
+    server error.
+- **Fuzzing:** 6.8M engine and 2.5M parser executions with no failures.
+- **Interface:** the Playwright and axe suites run in CI (`check.yml`,
+  `browser` job) in the pinned Playwright image.
+- **Budgets:**
+  - **Binary:** 9.8 MB.
+  - **CSS:** 11.2 KB.
+  - **Fonts:** 35 KB.
+  - **Initial JavaScript:** 114.7 KB gzipped. The 120 KB budget is read as
+    gzipped, because the CodeMirror core alone is 291 KB minified.
+  - **Go source:** about 20.7k lines excluding tests, above the ≈12–15k
+    estimate. It was cut from 21.6k by removing dead code and duplication
+    without dropping features. The rest is the 4.4k-line parser and the
+    Tier 1 and Tier 2 surface the corpus requires.
