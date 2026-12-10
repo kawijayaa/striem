@@ -47,10 +47,8 @@ func register(names string, min, max int, r func([]*cexpr) value.Type, call func
 }
 
 func registerPrepared(names string, min, max int, r func([]*cexpr) value.Type, prepare func(n *syntax.CallExpression, args []*cexpr) (func(args []any) any, error)) *scalarFn {
-	f := &scalarFn{min: min, max: max, ret: r, prepare: prepare}
-	for _, name := range strings.Fields(names) {
-		scalarFns[name] = f
-	}
+	f := register(names, min, max, r, nil)
+	f.prepare = prepare
 	return f
 }
 
@@ -262,10 +260,7 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 	case "column_names_of":
 		return x.columnNamesOf(n, e)
 	case "isnull", "isnotnull", "notnull":
-		if len(n.Args) != 1 {
-			return nil, true, errorAt(n, "%s() takes 1 argument", name)
-		}
-		a, err := x.compile(n.Args[0], e)
+		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
 		}
@@ -279,10 +274,7 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 		})
 		return fold(out, a), true, nil
 	case "isempty", "isnotempty", "notempty":
-		if len(n.Args) != 1 {
-			return nil, true, errorAt(n, "%s() takes 1 argument", name)
-		}
-		a, err := x.compile(n.Args[0], e)
+		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
 		}
@@ -308,10 +300,7 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 		}
 		return constant(value.DatetimeValue(int64(x.now)+int64(offset)), value.Datetime), true, nil
 	case "ago":
-		if len(n.Args) != 1 {
-			return nil, true, errorAt(n, "ago() takes 1 argument")
-		}
-		a, err := x.compile(n.Args[0], e)
+		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
 		}
@@ -462,10 +451,7 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 	case "row_window_session":
 		return x.compileRowSession(n, e)
 	case "datetime", "date", "timespan", "time", "guid", "long", "int", "real", "double", "bool", "boolean", "string", "decimal":
-		if len(n.Args) != 1 {
-			return nil, true, errorAt(n, "%s() takes 1 argument", name)
-		}
-		a, err := x.compile(n.Args[0], e)
+		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
 		}
@@ -483,16 +469,21 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 		}
 		return constant(converted, t), true, nil
 	case "dynamic":
-		if len(n.Args) != 1 {
-			return nil, true, errorAt(n, "dynamic() takes 1 argument")
-		}
-		a, err := x.compile(n.Args[0], e)
+		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
 		}
 		return constant(a.eval(0), value.Dynamic), true, nil
 	}
 	return nil, false, nil
+}
+
+// oneArg compiles the only argument of a call to name.
+func (x *executor) oneArg(n *syntax.CallExpression, name string, e *env) (*cexpr, error) {
+	if len(n.Args) != 1 {
+		return nil, errorAt(n, "%s() takes 1 argument", name)
+	}
+	return x.compile(n.Args[0], e)
 }
 
 // unify picks a result type for values of several types.
