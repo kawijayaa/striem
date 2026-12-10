@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
+	"github.com/kawijayaa/striem/internal/catalog"
 	"github.com/kawijayaa/striem/internal/progress"
 	"gopkg.in/yaml.v3"
 )
@@ -176,13 +176,5 @@ func (m Manifest) Challenge() (progress.Challenge, error) {
 // ValidTableName reports whether name can name a dataset table: a KQL
 // identifier other than Events, which names every dataset together.
 func ValidTableName(name string) bool {
-	if name == "" || len(name) > 128 || strings.EqualFold(name, "Events") {
-		return false
-	}
-	for k, r := range name {
-		if r != '_' && !unicode.IsLetter(r) && (k == 0 || !unicode.IsDigit(r)) {
-			return false
-		}
-	}
-	return true
+	return len(name) <= 128 && !strings.EqualFold(name, catalog.AllEvents) && catalog.IsIdentifier(name)
 }

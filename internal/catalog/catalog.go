@@ -65,22 +65,25 @@ func (c *Catalog) TableNames() []string {
 // Infos lists the tables, Events first.
 func (c *Catalog) Infos() []TableInfo { return c.infos }
 
-// IsFieldName reports whether a stored key becomes a column: an
-// identifier other than the reserved TimeGenerated, Source and RawData.
-func IsFieldName(name string) bool {
-	if name == "" {
-		return false
-	}
+// IsIdentifier reports whether name is a KQL identifier: letters, digits
+// and underscores, not starting with a digit.
+func IsIdentifier(name string) bool {
 	for k, r := range name {
 		if r != '_' && !unicode.IsLetter(r) && (k == 0 || !unicode.IsDigit(r)) {
 			return false
 		}
 	}
+	return name != ""
+}
+
+// isFieldName reports whether a stored key becomes a column: an
+// identifier other than the reserved TimeGenerated, Source and RawData.
+func isFieldName(name string) bool {
 	switch strings.ToLower(name) {
 	case "timegenerated", "source", "rawdata":
 		return false
 	}
-	return true
+	return IsIdentifier(name)
 }
 
 // New builds the tables of the datasets.
@@ -136,7 +139,7 @@ func assemble(name string, datasets []Dataset) assembled {
 			}
 		}
 		for _, column := range d.Segment.Columns() {
-			if !IsFieldName(column.Meta.Name) {
+			if !isFieldName(column.Meta.Name) {
 				continue
 			}
 			key := strings.ToLower(column.Meta.Name)
@@ -356,18 +359,16 @@ func (r *RawData) Get(i int) any {
 
 // MayContainFold checks every stored key and value of row i.
 func (r *RawData) MayContainFold(i int, lowerNeedle string, terms []uint64) bool {
-	if !r.s.MayHaveTerms(i, terms) {
-		return false
-	}
+	return r.s.MayHaveTerms(i, terms) && r.anyStored(i, func(c *store.StoredColumn, raw []byte) bool {
+		return store.IndexFold([]byte(c.Meta.Name), lowerNeedle) >= 0 || store.EncodedMayContainFold(raw, lowerNeedle)
+	})
+}
+
+// anyStored reports whether match accepts any of row i's stored values,
+// other than its source, with the column holding it.
+func (r *RawData) anyStored(i int, match func(c *store.StoredColumn, raw []byte) bool) bool {
 	for _, c := range r.s.Columns() {
-		if c.Meta.Name == ingest.SourceColumn {
-			continue
-		}
-		raw := c.Raw(i)
-		if len(raw) == 0 {
-			continue
-		}
-		if store.IndexFold([]byte(c.Meta.Name), lowerNeedle) >= 0 || store.EncodedMayContainFold(raw, lowerNeedle) {
+		if raw := c.Raw(i); len(raw) > 0 && c.Meta.Name != ingest.SourceColumn && match(c, raw) {
 			return true
 		}
 	}
@@ -383,19 +384,9 @@ func (r *RawData) Covers() bool { return true }
 // MatchText applies match to each stored key and value of row i, which
 // for a needle within one token equals matching the record's JSON text.
 func (r *RawData) MatchText(i int, match func(string) bool) bool {
-	for _, c := range r.s.Columns() {
-		if c.Meta.Name == ingest.SourceColumn {
-			continue
-		}
-		raw := c.Raw(i)
-		if len(raw) == 0 {
-			continue
-		}
-		if (c.Meta.Name != store.OverflowColumn && match(c.Meta.Name)) || store.EncodedMatchText(raw, match) {
-			return true
-		}
-	}
-	return false
+	return r.anyStored(i, func(c *store.StoredColumn, raw []byte) bool {
+		return (c.Meta.Name != store.OverflowColumn && match(c.Meta.Name)) || store.EncodedMatchText(raw, match)
+	})
 }
 
 // Path reads RawData.Key... from the stored column for Key.
