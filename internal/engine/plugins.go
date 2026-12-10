@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,6 +32,8 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 		out, err = x.sequenceDetect(t, spec, op, e)
 	case "rows_near":
 		out, err = x.rowsNear(t, spec, op, e)
+	case "ipv4_lookup":
+		out, err = x.ipv4Lookup(t, spec, op, e)
 	default:
 		return nil, errorAt(op, "the %s plugin is not supported", spec.Plugin)
 	}
@@ -109,6 +113,83 @@ func (x *executor) rowsNear(t *table.Table, spec syntax.EvaluateSpec, op *syntax
 		}
 	}
 	return table.SelectTable(t, keep), nil
+}
+
+// ipv4Lookup joins each row to the lookup row whose IPv4 network holds
+// its address, the longest prefix winning; extra keys must also be equal.
+func (x *executor) ipv4Lookup(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Operator, e *env) (*table.Table, error) {
+	var keys []syntax.Expression
+	unmatched := false
+	for _, a := range spec.Args {
+		if named, ok := a.(*syntax.NamedExpression); ok && strings.EqualFold(unquoteName(named.Name), "return_unmatched") {
+			c, err := x.compile(named.Value, e.with(nil))
+			if err != nil {
+				return nil, err
+			}
+			unmatched = truthy(c.eval(0))
+		} else {
+			keys = append(keys, a)
+		}
+	}
+	if len(keys) < 3 {
+		return nil, errorAt(op, "ipv4_lookup needs a lookup table, a source column and a lookup column")
+	}
+	lookup, err := x.tabularArgument(keys[0], e.scope)
+	if err != nil {
+		return nil, err
+	}
+	// The address columns come first; extra keys name a column of both.
+	srcKeys := append([]syntax.Expression{keys[1]}, keys[3:]...)
+	dstKeys := append([]syntax.Expression{keys[2]}, keys[3:]...)
+	src, dst := make([]*cexpr, len(srcKeys)), make([]*cexpr, len(srcKeys))
+	for k := range srcKeys {
+		if src[k], err = x.compile(srcKeys[k], e); err == nil {
+			dst[k], err = x.compile(dstKeys[k], e.with(lookup))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	networks := map[netip.Prefix][]int32{}
+	for j := 0; j < lookup.Rows; j++ {
+		if p, ok := ipv4(toStr(dst[0].eval(j))); ok {
+			networks[p.Masked()] = append(networks[p.Masked()], int32(j))
+		}
+	}
+	var left, right []int32
+	for i := 0; i < t.Rows; i++ {
+		x.check()
+		match := int32(-1)
+		if p, ok := ipv4(toStr(src[0].eval(i))); ok {
+		search:
+			for bits := 32; bits >= 0; bits-- {
+				network, _ := p.Addr().Prefix(bits)
+				for _, j := range networks[network] {
+					equal := true
+					for k := 1; k < len(src) && equal; k++ {
+						equal = value.Equal(src[k].eval(i), dst[k].eval(int(j)))
+					}
+					if equal {
+						match = j
+						break search
+					}
+				}
+			}
+		}
+		if match >= 0 || unmatched {
+			left, right = append(left, int32(i)), append(right, match)
+		}
+	}
+	x.charge(len(left) * (len(t.Columns) + len(lookup.Columns)))
+	out := table.SelectTable(t, left)
+	out.Columns = slices.Clone(out.Columns)
+	for k, c := range lookup.Columns {
+		if t.Index(c.Name) < 0 {
+			out.Columns = append(out.Columns, c)
+			out.Vectors = append(out.Vectors, table.Select(lookup.Vectors[k], right))
+		}
+	}
+	return out, nil
 }
 
 func (x *executor) bagUnpack(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Operator, e *env) (*table.Table, error) {

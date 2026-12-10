@@ -49,8 +49,6 @@ var docKnown = map[int]string{
 	114: "dropped", // hll-merge-function.md
 	115: "todo",    // indexof-function.md
 	116: "todo",    // indexof-regex-function.md
-	128: "todo",    // ipv4-lookup-plugin.md
-	129: "todo",    // ipv4-lookup-plugin.md
 	131: "todo",    // ipv4-range-to-cidr-list-function.md
 	179: "dropped", // merge-tdigest-function.md
 	195: "todo",    // pack-all-function.md

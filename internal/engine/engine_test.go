@@ -160,6 +160,7 @@ func TestQueries(t *testing.T) {
 		{`let F = (n:long) { Logs | project User, Bytes }; print a = column_names_of(F(1)), b = column_names_of(Logs)`, "a:dynamic,b:dynamic\n[\"User\",\"Bytes\"]|[\"TimeGenerated\",\"User\",\"Action\",\"Bytes\",\"Data\"]"},
 		{`range x from 1 to 10 step 1 | evaluate rows_near(x == 3 or x == 5 or x == 10, 1, 0) | summarize make_list(x)`, "list_x:dynamic\n[2,3,4,5,9,10]"},
 		{`range x from 1 to 10 step 1 | evaluate rows_near(x == 9, 2) | summarize make_list(x)`, "list_x:dynamic\n[7,8,9,10]"},
+		{`let L = datatable(net:string, k:string, tag:string)["10.0.0.0/8","a","wide","10.1.0.0/16","a","narrow","10.1.0.0/16","b","other"]; datatable(ip:string, k:string)["10.1.2.3","a","10.2.0.1","a","10.1.2.3","b","11.0.0.1","a"] | evaluate ipv4_lookup(L, ip, net, k, return_unmatched=true)`, "ip:string,k:string,net:string,tag:string\n10.1.2.3|a|10.1.0.0/16|narrow\n10.2.0.1|a|10.0.0.0/8|wide\n10.1.2.3|b|10.1.0.0/16|other\n11.0.0.1|a|null|null"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {
