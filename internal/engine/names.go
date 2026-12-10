@@ -18,7 +18,6 @@ const (
 	nameOnly                              // the argument's name, when there is one argument
 	namePrefixFirst                       // prefix_first
 	nameFunctionFirst                     // function_first, when the first has a name
-	namePrefix                            // the prefix alone
 )
 
 type nameRule struct {
@@ -27,51 +26,8 @@ type nameRule struct {
 }
 
 var nameRules = map[string]nameRule{
-	"abs":                  {nameFirst, ""},
-	"acos":                 {nameFirst, ""},
-	"anyif":                {namePrefixFirst, "anyif"},
-	"asin":                 {nameFirst, ""},
-	"atan":                 {nameFirst, ""},
-	"atan2":                {nameFirst, ""},
-	"avg":                  {namePrefixFirst, "avg"},
-	"avgif":                {namePrefixFirst, "avgif"},
-	"bin":                  {nameFirst, ""},
-	"bin_at":               {nameFirst, ""},
-	"binary_all_and":       {nameFirst, ""},
-	"binary_all_or":        {nameFirst, ""},
-	"binary_all_xor":       {nameFirst, ""},
-	"binary_and":           {nameFirst, ""},
-	"binary_not":           {nameFirst, ""},
-	"binary_or":            {nameFirst, ""},
-	"binary_shift_left":    {nameFirst, ""},
-	"binary_shift_right":   {nameFirst, ""},
-	"binary_xor":           {nameFirst, ""},
-	"bitset_count_ones":    {nameFirst, ""},
 	"buildschema":          {namePrefixFirst, "schema"},
-	"ceiling":              {nameFirst, ""},
-	"column_ifexists":      {nameFirst, ""},
-	"columnifexists":       {nameFirst, ""},
-	"cos":                  {nameFirst, ""},
-	"count":                {namePrefixFirst, "count"},
-	"count_distinct":       {namePrefixFirst, "count_distinct"},
-	"count_distinctif":     {namePrefixFirst, "count_distinctif"},
-	"countif":              {namePrefixFirst, "countif"},
-	"dcount":               {namePrefixFirst, "dcount"},
-	"dcountif":             {namePrefixFirst, "dcountif"},
-	"erf":                  {nameFirst, ""},
-	"erfc":                 {nameFirst, ""},
-	"exp":                  {nameFirst, ""},
-	"exp10":                {nameFirst, ""},
-	"exp2":                 {nameFirst, ""},
-	"floor":                {nameFirst, ""},
-	"format_datetime":      {nameFirst, ""},
-	"format_timespan":      {nameFirst, ""},
-	"gamma":                {nameFirst, ""},
 	"gettype":              {namePrefixFirst, "type"},
-	"log":                  {nameFirst, ""},
-	"log10":                {nameFirst, ""},
-	"log2":                 {nameFirst, ""},
-	"loggamma":             {nameFirst, ""},
 	"make_bag":             {namePrefixFirst, "bag"},
 	"make_bag_if":          {namePrefixFirst, "bag"},
 	"make_datetime":        {nameOnly, ""},
@@ -84,53 +40,32 @@ var nameRules = map[string]nameRule{
 	"make_timespan":        {nameOnly, ""},
 	"makelist":             {namePrefixFirst, "list"},
 	"makeset":              {namePrefixFirst, "set"},
-	"max":                  {namePrefixFirst, "max"},
-	"maxif":                {namePrefixFirst, "maxif"},
-	"min":                  {namePrefixFirst, "min"},
-	"minif":                {namePrefixFirst, "minif"},
-	"parse_csv":            {nameFirst, ""},
-	"parse_json":           {nameFirst, ""},
-	"parse_xml":            {nameFirst, ""},
-	"parsejson":            {nameFirst, ""},
-	"passthrough":          {nameFirst, ""},
-	"pow":                  {nameFirst, ""},
-	"rand":                 {nameFirst, ""},
-	"repeat":               {namePrefixFirst, "repeat"},
-	"round":                {nameFirst, ""},
-	"sin":                  {nameFirst, ""},
-	"split":                {nameFirst, ""},
-	"sqrt":                 {nameFirst, ""},
-	"startofday":           {nameFirst, ""},
-	"stdev":                {namePrefixFirst, "stdev"},
-	"stdevif":              {namePrefixFirst, "stdevif"},
-	"stdevp":               {namePrefixFirst, "stdevp"},
 	"string_size":          {nameFunctionFirst, ""},
 	"strlen":               {nameFunctionFirst, ""},
-	"sum":                  {namePrefixFirst, "sum"},
-	"sumif":                {namePrefixFirst, "sumif"},
-	"take_anyif":           {nameFirst, ""},
-	"tan":                  {nameFirst, ""},
-	"tobool":               {nameFirst, ""},
-	"toboolean":            {nameFirst, ""},
-	"todatetime":           {nameFirst, ""},
-	"todecimal":            {nameFirst, ""},
-	"todouble":             {nameFirst, ""},
-	"todynamic":            {nameFirst, ""},
-	"toguid":               {nameFirst, ""},
-	"tohex":                {nameFirst, ""},
-	"toint":                {nameFirst, ""},
-	"tolong":               {nameFirst, ""},
-	"toobject":             {nameFirst, ""},
-	"toreal":               {nameFirst, ""},
-	"tostring":             {nameFirst, ""},
-	"totime":               {nameFirst, ""},
-	"totimespan":           {nameFirst, ""},
 	"treepath":             {namePrefixFirst, "tree"},
-	"variance":             {namePrefixFirst, "variance"},
-	"varianceif":           {namePrefixFirst, "varianceif"},
-	"variancep":            {namePrefixFirst, "variancep"},
-	"variancepif":          {namePrefixFirst, "variancepif"},
-	"bin_auto":             {nameFirst, ""},
+}
+
+func init() {
+	// These functions name their result after their first argument.
+	for _, name := range strings.Fields(`
+		abs acos asin atan atan2 bin bin_at bin_auto binary_all_and
+		binary_all_or binary_all_xor binary_and binary_not binary_or
+		binary_shift_left binary_shift_right binary_xor bitset_count_ones
+		ceiling column_ifexists columnifexists cos erf erfc exp exp10 exp2
+		floor format_datetime format_timespan gamma log log10 log2 loggamma
+		parse_csv parse_json parse_xml parsejson passthrough pow rand round
+		sin split sqrt startofday take_anyif tan tobool toboolean todatetime
+		todecimal todouble todynamic toguid tohex toint tolong toobject toreal
+		tostring totime totimespan`) {
+		nameRules[name] = nameRule{kind: nameFirst}
+	}
+	// These prefix it with their own name, as sum_x.
+	for _, name := range strings.Fields(`
+		anyif avg avgif count count_distinct count_distinctif countif dcount
+		dcountif max maxif min minif repeat stdev stdevif stdevp sum sumif
+		variance varianceif variancep variancepif`) {
+		nameRules[name] = nameRule{namePrefixFirst, name}
+	}
 }
 
 // conversionNames keep the first argument's bound name, so
@@ -187,8 +122,6 @@ func applyRule(rule nameRule, name, first string, args int) string {
 		if first != "" {
 			return name + "_" + first
 		}
-	case namePrefix:
-		return rule.prefix
 	}
 	return ""
 }
