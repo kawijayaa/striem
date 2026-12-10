@@ -149,44 +149,43 @@ func (w *Writer) Append(row Row) error {
 	w.maxTime = max(w.maxTime, row.Time)
 	var overflow value.Bag
 	for _, field := range row.Fields {
-		index, ok := w.byName[field.Name]
-		if !ok {
-			if len(w.columns) >= MaxColumns-1 && field.Name != OverflowColumn {
-				if overflow == nil {
-					overflow = value.Bag{}
-				}
-				decoded, _ := Decode(field.Encoded, value.Dynamic)
-				overflow[field.Name] = decoded
-				continue
+		if _, ok := w.byName[field.Name]; !ok && len(w.columns) >= MaxColumns-1 && field.Name != OverflowColumn {
+			if overflow == nil {
+				overflow = value.Bag{}
 			}
-			var err error
-			if index, err = w.addColumn(field.Name); err != nil {
-				return err
-			}
+			overflow[field.Name], _ = Decode(field.Encoded, value.Dynamic)
+			continue
 		}
-		if err := w.columns[index].write(w.rows, field.Encoded); err != nil {
-			return fmt.Errorf("column %q: %w", field.Name, err)
-		}
-		w.terms.add(index, field.Name, field.Encoded)
-	}
-	if overflow != nil {
-		index, ok := w.byName[OverflowColumn]
-		if !ok {
-			var err error
-			if index, err = w.addColumn(OverflowColumn); err != nil {
-				return err
-			}
-		}
-		w.scratch = EncodeJSONValue(w.scratch[:0], overflow)
-		if err := w.columns[index].write(w.rows, w.scratch); err != nil {
+		if err := w.put(field.Name, field.Encoded); err != nil {
 			return err
 		}
-		w.terms.add(index, OverflowColumn, w.scratch)
+	}
+	if overflow != nil {
+		w.scratch = EncodeJSONValue(w.scratch[:0], overflow)
+		if err := w.put(OverflowColumn, w.scratch); err != nil {
+			return err
+		}
 	}
 	w.rows++
 	if w.rows%TermBlockRows == 0 {
 		return w.terms.flush()
 	}
+	return nil
+}
+
+// put writes the row's value of column name, adding the column if needed.
+func (w *Writer) put(name string, encoded []byte) error {
+	index, ok := w.byName[name]
+	if !ok {
+		var err error
+		if index, err = w.addColumn(name); err != nil {
+			return err
+		}
+	}
+	if err := w.columns[index].write(w.rows, encoded); err != nil {
+		return fmt.Errorf("column %q: %w", name, err)
+	}
+	w.terms.add(index, name, encoded)
 	return nil
 }
 
