@@ -12,6 +12,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"io"
 	"math"
 	"math/bits"
@@ -126,30 +127,17 @@ func init() {
 	})
 	// typeof(long) names a type for extract() and extract_json().
 	register("typeof", 1, 1, ret(value.String), func(a []any) any { return a[0] })
-	register("hash_md5", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := hashBytes(a[0])
-		if !ok {
-			return nil
-		}
-		sum := md5.Sum(b)
-		return hex.EncodeToString(sum[:])
-	})
-	register("hash_sha1", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := hashBytes(a[0])
-		if !ok {
-			return nil
-		}
-		sum := sha1.Sum(b)
-		return hex.EncodeToString(sum[:])
-	})
-	register("hash_sha256", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := hashBytes(a[0])
-		if !ok {
-			return nil
-		}
-		sum := sha256.Sum256(b)
-		return hex.EncodeToString(sum[:])
-	})
+	for name, newHash := range map[string]func() hash.Hash{"hash_md5": md5.New, "hash_sha1": sha1.New, "hash_sha256": sha256.New} {
+		register(name, 1, 1, ret(value.String), func(a []any) any {
+			b, ok := hashBytes(a[0])
+			if !ok {
+				return nil
+			}
+			h := newHash()
+			h.Write(b)
+			return hex.EncodeToString(h.Sum(nil))
+		})
+	}
 	register("hash hash_xxhash64", 1, 2, ret(value.Long), func(a []any) any {
 		b, ok := hashBytes(a[0])
 		if !ok {
@@ -247,42 +235,38 @@ func init() {
 		out := []byte{b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6]}
 		return base64.StdEncoding.EncodeToString(append(out, b[8:]...))
 	})
-	register("gzip_compress_to_base64_string", 1, 1, ret(value.String), func(a []any) any {
-		var buf bytes.Buffer
-		w := gzip.NewWriter(&buf)
-		w.Write([]byte(str(a[0])))
-		w.Close()
-		return base64.StdEncoding.EncodeToString(buf.Bytes())
-	})
-	register("gzip_decompress_from_base64_string", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := decode(str(a[0]))
-		if !ok {
-			return nil
-		}
-		r, err := gzip.NewReader(bytes.NewReader(b))
-		return decompress(r, err)
-	})
-	register("zlib_compress_to_base64_string", 1, 1, ret(value.String), func(a []any) any {
-		var buf bytes.Buffer
-		w := zlib.NewWriter(&buf)
-		w.Write([]byte(str(a[0])))
-		w.Close()
-		return base64.StdEncoding.EncodeToString(buf.Bytes())
-	})
-	register("zlib_decompress_from_base64_string", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := decode(str(a[0]))
-		if !ok {
-			return nil
-		}
-		r, err := zlib.NewReader(bytes.NewReader(b))
-		return decompress(r, err)
-	})
-	register("url_encode", 1, 1, ret(value.String), func(a []any) any {
-		return urlEncode(str(a[0]), "+")
-	})
-	register("url_encode_component", 1, 1, ret(value.String), func(a []any) any {
-		return urlEncode(str(a[0]), "%20")
-	})
+	type codec struct {
+		writer func(io.Writer) io.WriteCloser
+		reader func(io.Reader) (io.Reader, error)
+	}
+	codecs := map[string]codec{
+		"gzip": {
+			func(w io.Writer) io.WriteCloser { return gzip.NewWriter(w) },
+			func(r io.Reader) (io.Reader, error) { return gzip.NewReader(r) },
+		},
+		"zlib": {
+			func(w io.Writer) io.WriteCloser { return zlib.NewWriter(w) },
+			func(r io.Reader) (io.Reader, error) { return zlib.NewReader(r) },
+		},
+	}
+	for name, c := range codecs {
+		register(name+"_compress_to_base64_string", 1, 1, ret(value.String), func(a []any) any {
+			var buf bytes.Buffer
+			w := c.writer(&buf)
+			w.Write([]byte(str(a[0])))
+			w.Close()
+			return base64.StdEncoding.EncodeToString(buf.Bytes())
+		})
+		register(name+"_decompress_from_base64_string", 1, 1, ret(value.String), func(a []any) any {
+			b, ok := decode(str(a[0]))
+			if !ok {
+				return nil
+			}
+			return decompress(c.reader(bytes.NewReader(b)))
+		})
+	}
+	register("url_encode", 1, 1, ret(value.String), func(a []any) any { return urlEncode(str(a[0]), "+") })
+	register("url_encode_component", 1, 1, ret(value.String), func(a []any) any { return urlEncode(str(a[0]), "%20") })
 	register("url_decode", 1, 1, ret(value.String), func(a []any) any {
 		s, err := url.QueryUnescape(str(a[0]))
 		if err != nil {
@@ -389,20 +373,14 @@ func init() {
 		}
 		return out
 	})
-	register("punycode_from_string", 1, 1, ret(value.String), func(a []any) any {
-		s, ok := punyEncode(str(a[0]))
-		if !ok {
+	for name, convert := range map[string]func(string) (string, bool){"punycode_from_string": punyEncode, "punycode_to_string": punyDecode} {
+		register(name, 1, 1, ret(value.String), func(a []any) any {
+			if s, ok := convert(str(a[0])); ok {
+				return s
+			}
 			return nil
-		}
-		return s
-	})
-	register("punycode_to_string", 1, 1, ret(value.String), func(a []any) any {
-		s, ok := punyDecode(str(a[0]))
-		if !ok {
-			return nil
-		}
-		return s
-	})
+		})
+	}
 	register("punycode_domain_from_string", 1, 1, ret(value.String), func(a []any) any {
 		labels := strings.Split(str(a[0]), ".")
 		for k, l := range labels {
