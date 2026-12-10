@@ -5,7 +5,7 @@
 
 :root{
   --bg:#fbfbfa;--bg2:#f3f3f1;--bg3:#e8e8e5;--line:#d9d9d5;
-  --fg:#1c1e21;--fg2:#555a62;--fg3:#656a72;
+  --fg:#1c1e21;--fg2:#454a51;--fg3:#5f646c;
   --accent:#2160d4;--sel:#2160d41f;--ok:#17793a;--err:#c42727;
   --k:#6b3fbf;--s:#8a4f00;--n:#08696b;
   --bar:#9a9ea5;
@@ -15,13 +15,13 @@
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#111214;--bg2:#17181b;--bg3:#202227;--line:#2b2e34;
-  --fg:#d8dade;--fg2:#a2a6ae;--fg3:#878c95;
+  --fg:#d8dade;--fg2:#b3b7be;--fg3:#8e939c;
   --accent:#6ea2ff;--sel:#6ea2ff2b;--ok:#5cc982;--err:#f27272;
   --k:#b9a8f7;--s:#dfb98d;--n:#8bcfcf;
   --bar:#5d626b;color-scheme:dark}}
 :root[data-theme=dark]{
   --bg:#111214;--bg2:#17181b;--bg3:#202227;--line:#2b2e34;
-  --fg:#d8dade;--fg2:#a2a6ae;--fg3:#878c95;
+  --fg:#d8dade;--fg2:#b3b7be;--fg3:#8e939c;
   --accent:#6ea2ff;--sel:#6ea2ff2b;--ok:#5cc982;--err:#f27272;
   --k:#b9a8f7;--s:#dfb98d;--n:#8bcfcf;
   --bar:#5d626b;color-scheme:dark}
@@ -32,7 +32,7 @@ button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer}
 :focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
 .mono,code,.cm-editor,.grid,.tree,.histogram .htip,.status{font-family:var(--mono)}
-.ok{color:var(--ok)}.err{color:var(--err)}.dim{opacity:.45}.warn{font-weight:700}
+.ok{color:var(--ok)}.err{color:var(--err)}.dim{color:var(--fg3)}.warn{font-weight:700}
 [hidden]{display:none!important}
 
 .screen{max-width:36em;margin:22vh auto 0;padding:0 1em}
@@ -86,7 +86,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .cm-fat-cursor{background:var(--accent)!important;color:var(--bg)!important}
 .cm-vim-panel{font-family:var(--mono);padding:0 4px;background:var(--bg2)}
 
-.complete{position:fixed;z-index:20;max-height:220px;min-width:220px;max-width:420px;overflow:auto;background:var(--bg2);border:1px solid var(--line);font:12px/20px var(--mono)}
+.complete{position:fixed;z-index:20;min-width:220px;max-width:420px;overflow:hidden;background:var(--bg2);border:1px solid var(--line);font:12px/20px var(--mono)}
 .complete .opt{padding:0 8px 0 4px;white-space:nowrap;cursor:pointer;overflow:hidden;text-overflow:ellipsis}
 .complete .opt.sel{background:var(--sel)}
 .complete .kind{display:inline-block;width:2ch;color:var(--fg3);text-align:center;margin-right:4px}

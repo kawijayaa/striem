@@ -53,6 +53,7 @@ export type EditorOptions = {
   onChange: (doc: string) => void;
   onCursor: (line: number, column: number) => void;
   validate: (block: Block, signal: AbortSignal) => Promise<Diagnostic | null>;
+  onDiagnostic: () => void;
 };
 
 export class Editor {
@@ -165,6 +166,7 @@ export class Editor {
       d = { ...d, from: Math.min(d.from, len), to: Math.min(d.to, len) };
     }
     this.view.dispatch({ effects: setDiagnostic.of(d) });
+    this.options.onDiagnostic();
   }
 
   diagnostic(): Diagnostic | null {
@@ -320,7 +322,7 @@ class Completer {
 
   private render(): void {
     if (!this.dom) {
-      this.dom = h('div', { class: 'complete', role: 'listbox', 'aria-label': 'Completions' });
+      this.dom = h('div', { class: 'complete', id: 'cm-complete', role: 'listbox', 'aria-label': 'Completions', tabindex: -1 });
       this.dom.addEventListener('mousedown', e => {
         const li = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null;
         e.preventDefault();
@@ -331,11 +333,18 @@ class Completer {
       });
       document.body.append(this.dom);
     }
-    this.dom.replaceChildren(...this.items.map((item, i) =>
-      h('div', { class: i === this.selected ? 'opt sel' : 'opt', role: 'option', 'aria-selected': String(i === this.selected), 'data-i': i },
+    // A window of options rather than a scrolling list: the editor keeps
+    // focus and points at the selected option.
+    const shown = 10;
+    const first = Math.max(0, Math.min(this.selected - shown + 1, this.items.length - shown));
+    const top = Math.min(first, this.selected);
+    this.dom.replaceChildren(...this.items.slice(top, top + shown).map((item, j) => ({ item, i: top + j })).map(({ item, i }) =>
+      h('div', { class: i === this.selected ? 'opt sel' : 'opt', role: 'option', 'aria-selected': String(i === this.selected), 'data-i': i, id: `cm-complete-${i}` },
         h('span', { class: 'kind' }, kindLetter[item.kind] ?? ''), item.label)));
     this.position();
-    this.scrollSelected();
+    const content = this.view?.contentDOM;
+    content?.setAttribute('aria-controls', 'cm-complete');
+    content?.setAttribute('aria-activedescendant', `cm-complete-${this.selected}`);
   }
 
   private position(): void {
@@ -358,10 +367,6 @@ class Completer {
     });
   }
 
-  private scrollSelected(): void {
-    const el = this.dom?.children[this.selected] as HTMLElement | undefined;
-    el?.scrollIntoView({ block: 'nearest' });
-  }
 
   move(by: number): boolean {
     if (!this.dom) return false;
@@ -398,6 +403,8 @@ class Completer {
     if (!this.dom) return false;
     this.dom.remove();
     this.dom = null;
+    this.view?.contentDOM.removeAttribute('aria-controls');
+    this.view?.contentDOM.removeAttribute('aria-activedescendant');
     this.items = [];
     return true;
   }

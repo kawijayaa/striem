@@ -148,17 +148,14 @@ function start(schema: Schema, initial: ChallengeState): void {
       }
       updateDiag();
     },
+    onDiagnostic: () => updateDiag(),
     validate: async (block, signal) => {
       try {
         await api.validate(block.text, signal);
-        queueMicrotask(updateDiag);
         return null;
       } catch (e) {
         if (signal.aborted) throw e;
-        if (e instanceof APIError && e.status === 400 && e.position) {
-          queueMicrotask(updateDiag);
-          return diagnosticFor(block, e);
-        }
+        if (e instanceof APIError && e.status === 400 && e.position) return diagnosticFor(block, e);
         throw e;
       }
     },
@@ -193,9 +190,15 @@ function start(schema: Schema, initial: ChallengeState): void {
     const max = Math.max(80, main.clientHeight - 120);
     const v = Math.round(Math.min(Math.max(height, 66), max));
     editorWrap.style.height = `${v}px`;
-    split.setAttribute('aria-valuenow', String(v));
     store.set('editorHeight', v);
+    describeSplit();
   }
+  function describeSplit(): void {
+    split.setAttribute('aria-valuemin', '66');
+    split.setAttribute('aria-valuemax', String(Math.max(80, main.clientHeight - 120)));
+    split.setAttribute('aria-valuenow', String(editorWrap.offsetHeight));
+  }
+  describeSplit();
 
   function renderTask(state: ChallengeState): void {
     const q = tasks.active;
