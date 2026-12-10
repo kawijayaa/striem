@@ -145,6 +145,7 @@ func TestQueries(t *testing.T) {
 		{`print datetime(2025, 6, 14, 1, 2), datetime(1970-5-12)`, "print_0:datetime,print_1:datetime\n\"2025-06-14T01:02:00Z\"|\"1970-05-12T00:00:00Z\""},
 		{`print dynamic({"a": dynamic([1, dynamic({})]), "b": dynamic(null)})`, "print_0:dynamic\n{\"a\":[1,{}],\"b\":null}"},
 		{`print extract(@"x(\d+)", 1, "x07", typeof(long)), extract_json("$.a", '{"a":"5"}', typeof(int))`, "print_0:long,print_1:int\n7|5"},
+		{`print format_ipv4("10.1.2.3/16", 24), parse_ipv6("::10.0.0.1"), ipv6_compare("::10.0.0.1", "10.0.0.1"), parse_ipv6_mask("10.0.0.255", 120)`, "print_0:string,print_1:string,print_2:long,print_3:string\n10.1.0.0|0000:0000:0000:0000:0000:ffff:0a00:0001|0|0000:0000:0000:0000:0000:ffff:0a00:0000"},
 		{`print gettype(dynamic(5)), gettype(5), gettype(dynamic(5000000000))`, "print_0:string,print_1:string,print_2:string\nint|long|long"},
 		{`datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1 | count`, "Count:long\n1"},
 		{`Logs | summarize arg_min(Bytes, *) by User | where User == "alice" | getschema | project ColumnName`, "ColumnName:string\nUser\nBytes\nTimeGenerated\nAction\nData"},

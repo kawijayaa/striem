@@ -27,13 +27,10 @@ var docKnown = map[int]string{
 	3:   "todo",    // around-function.md
 	37:  "todo",    // assert-function.md
 	64:  "todo",    // bin-auto-function.md
-	103: "todo",    // format-ipv4-function.md
-	104: "todo",    // format-ipv4-mask-function.md
 	114: "dropped", // hll-merge-function.md
 	131: "todo",    // ipv4-range-to-cidr-list-function.md
 	179: "dropped", // merge-tdigest-function.md
 	195: "todo",    // pack-all-function.md
-	201: "todo",    // parse-ipv6-mask-function.md
 	223: "dropped", // pattern-statement.md
 	224: "dropped", // pattern-statement.md
 	242: "dropped", // rank-tdigest-function.md

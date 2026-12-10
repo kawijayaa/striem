@@ -55,8 +55,13 @@ func ipv6(s string) (netip.Prefix, bool) {
 	if !ok {
 		return netip.Prefix{}, false
 	}
-	if p.Addr().Is4() {
-		p = netip.PrefixFrom(netip.AddrFrom16(p.Addr().As16()), p.Bits()+96)
+	// Kusto reads ::192.168.1.1[/24] as an IPv4 address and prefix.
+	if b := p.Addr().As16(); strings.Contains(s, ".") && !p.Addr().Is4In6() {
+		bits := 128
+		if strings.Contains(s, "/") {
+			bits = min(128, p.Bits()+96)
+		}
+		p = netip.PrefixFrom(netip.AddrFrom16(netip.AddrFrom4([4]byte(b[12:])).As16()), bits)
 	}
 	return p, true
 }
@@ -184,6 +189,7 @@ func init() {
 	format := func(withPrefix bool) func([]any) any {
 		return func(a []any) any {
 			var addr netip.Addr
+			bits := 32
 			if n, ok := a[0].(int64); ok {
 				if n < 0 || n > 0xFFFFFFFF {
 					return ""
@@ -194,15 +200,14 @@ func init() {
 				if !ok {
 					return ""
 				}
-				addr = p.Addr()
+				addr, bits = p.Addr(), p.Bits()
 			}
-			bits := 32
 			if len(a) > 1 {
 				n, ok := toLong(a[1])
 				if !ok || n < 0 || n > 32 {
 					return ""
 				}
-				bits = int(n)
+				bits = min(bits, int(n))
 			}
 			p := netip.PrefixFrom(addr, bits).Masked()
 			if withPrefix {
@@ -289,9 +294,6 @@ func init() {
 		bits, ok := toLong(a[1])
 		if !ok || bits < 0 || bits > 128 {
 			return nil
-		}
-		if p.Addr().Is4In6() || strings.Contains(str(a[0]), ".") {
-			bits += 96
 		}
 		p = netip.PrefixFrom(p.Addr(), min(int(bits), p.Bits()))
 		return expandIPv6(p.Masked().Addr())
