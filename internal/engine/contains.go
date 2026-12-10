@@ -29,84 +29,71 @@ type TextMatcher interface {
 	MatchText(i int, match func(string) bool) bool
 }
 
-// textMatcher finds a TextMatcher below selections, ranges and
-// concatenations, or returns nil.
-func textMatcher(v table.Vector) func(int, func(string) bool) bool {
+// storedRows maps the rows of v, through selections, ranges and
+// concatenations, to rows of a stored vector of type T. It returns nil if
+// some rows are stored elsewhere, unless partial is set: then those rows
+// map to ok == false, as do the null rows a selection adds.
+func storedRows[T any](v table.Vector, partial bool) func(i int) (base T, row int, ok bool) {
 	switch x := v.(type) {
-	case TextMatcher:
-		return x.MatchText
+	case T:
+		return func(i int) (T, int, bool) { return x, i, true }
 	case *table.Selection:
-		inner := textMatcher(x.Base)
-		if inner == nil {
-			return nil
-		}
-		return func(i int, m func(string) bool) bool {
-			j := x.Indexes[i]
-			return j >= 0 && inner(int(j), m)
-		}
-	case table.Range:
-		inner := textMatcher(x.Base)
-		if inner == nil {
-			return nil
-		}
-		return func(i int, m func(string) bool) bool { return inner(x.Start+i, m) }
-	case *table.Concat:
-		parts := make([]func(int, func(string) bool) bool, len(x.Parts))
-		for k, p := range x.Parts {
-			if parts[k] = textMatcher(p); parts[k] == nil {
-				if p.Len() == 0 {
-					parts[k] = func(int, func(string) bool) bool { return false }
-					continue
+		if inner := storedRows[T](x.Base, partial); inner != nil {
+			return func(i int) (T, int, bool) {
+				if j := x.Indexes[i]; j >= 0 {
+					return inner(int(j))
 				}
-				return nil
+				var none T
+				return none, 0, false
 			}
 		}
-		return func(i int, m func(string) bool) bool {
+	case table.Range:
+		if inner := storedRows[T](x.Base, partial); inner != nil {
+			return func(i int) (T, int, bool) { return inner(x.Start + i) }
+		}
+	case *table.Concat:
+		parts := make([]func(int) (T, int, bool), len(x.Parts))
+		for k, p := range x.Parts {
+			if parts[k] = storedRows[T](p, partial); parts[k] == nil {
+				if !partial && p.Len() > 0 {
+					return nil
+				}
+				parts[k] = func(int) (T, int, bool) {
+					var none T
+					return none, 0, false
+				}
+			}
+		}
+		return func(i int) (T, int, bool) {
 			part, offset := x.Locate(i)
-			return parts[part](offset, m)
+			return parts[part](offset)
 		}
 	}
 	return nil
 }
 
-// containsFilter finds a ContainsFilter below selections, ranges and
-// concatenations, or returns nil.
-func containsFilter(v table.Vector) func(i int, n *needle) bool {
-	switch x := v.(type) {
-	case ContainsFilter:
-		return func(i int, n *needle) bool { return x.MayContainFold(i, n.lower, n.terms) }
-	case *table.Selection:
-		inner := containsFilter(x.Base)
-		if inner == nil {
-			return nil
-		}
-		return func(i int, n *needle) bool {
-			j := x.Indexes[i]
-			return j >= 0 && inner(int(j), n)
-		}
-	case table.Range:
-		inner := containsFilter(x.Base)
-		if inner == nil {
-			return nil
-		}
-		return func(i int, n *needle) bool { return inner(x.Start+i, n) }
-	case *table.Concat:
-		parts := make([]func(int, *needle) bool, len(x.Parts))
-		for k, p := range x.Parts {
-			if parts[k] = containsFilter(p); parts[k] == nil {
-				if p.Len() == 0 {
-					parts[k] = func(int, *needle) bool { return false }
-					continue
-				}
-				return nil
-			}
-		}
-		return func(i int, n *needle) bool {
-			part, offset := x.Locate(i)
-			return parts[part](offset, n)
-		}
+// textMatcher reads v's rows from a TextMatcher, or returns nil.
+func textMatcher(v table.Vector) func(int, func(string) bool) bool {
+	rows := storedRows[TextMatcher](v, false)
+	if rows == nil {
+		return nil
 	}
-	return nil
+	return func(i int, match func(string) bool) bool {
+		base, j, ok := rows(i)
+		return ok && base.MatchText(j, match)
+	}
+}
+
+// containsFilter reads v's rows from a ContainsFilter, or returns nil.
+func containsFilter(v table.Vector) func(i int, n *needle) bool {
+	rows := storedRows[ContainsFilter](v, false)
+	if rows == nil {
+		return nil
+	}
+	return func(i int, n *needle) bool {
+		base, j, ok := rows(i)
+		return ok && base.MayContainFold(j, n.lower, n.terms)
+	}
 }
 
 // prefilter wraps a string predicate on c, which must imply that c's text
@@ -255,44 +242,18 @@ type JSONTexter interface {
 	JSONText(i int, b []byte) ([]byte, bool)
 }
 
-type jsonTextFn func(i int, b []byte) ([]byte, bool)
-
-// jsonTexter finds a JSONTexter below selections, ranges and
-// concatenations, or returns nil.
-func jsonTexter(v table.Vector) jsonTextFn {
-	switch x := v.(type) {
-	case JSONTexter:
-		return x.JSONText
-	case *table.Selection:
-		inner := jsonTexter(x.Base)
-		if inner == nil {
-			return nil
-		}
-		return func(i int, b []byte) ([]byte, bool) {
-			j := x.Indexes[i]
-			if j < 0 {
-				return b, false
-			}
-			return inner(int(j), b)
-		}
-	case table.Range:
-		inner := jsonTexter(x.Base)
-		if inner == nil {
-			return nil
-		}
-		return func(i int, b []byte) ([]byte, bool) { return inner(x.Start+i, b) }
-	case *table.Concat:
-		parts := make([]jsonTextFn, len(x.Parts))
-		for k, p := range x.Parts {
-			if parts[k] = jsonTexter(p); parts[k] == nil {
-				// Rows of other parts take the decoding path.
-				parts[k] = func(_ int, b []byte) ([]byte, bool) { return b, false }
-			}
-		}
-		return func(i int, b []byte) ([]byte, bool) {
-			part, offset := x.Locate(i)
-			return parts[part](offset, b)
-		}
+// jsonTexter reads v's rows from a JSONTexter, or returns nil. Rows of
+// other vectors report false and take the decoding path.
+func jsonTexter(v table.Vector) func(i int, b []byte) ([]byte, bool) {
+	rows := storedRows[JSONTexter](v, true)
+	if rows == nil {
+		return nil
 	}
-	return nil
+	return func(i int, b []byte) ([]byte, bool) {
+		base, j, ok := rows(i)
+		if !ok {
+			return b, false
+		}
+		return base.JSONText(j, b)
+	}
 }
