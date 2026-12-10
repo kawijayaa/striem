@@ -16,21 +16,72 @@ func (e ParseError) Error() string {
 	return fmt.Sprintf("%s: %s at %s", e.Code, e.Message, e.Span)
 }
 
-var queryOperators = map[string]struct{}{
-	"as": {}, "assert-schema": {}, "consume": {}, "count": {}, "distinct": {},
-	"evaluate": {}, "extend": {}, "facet": {}, "filter": {}, "find": {},
-	"fork": {}, "getschema": {}, "graph-mark-components": {}, "graph-match": {},
-	"graph-shortest-paths": {}, "graph-to-table": {}, "graph-where-edges": {},
-	"graph-where-nodes": {}, "invoke": {}, "join": {}, "limit": {}, "lookup": {},
-	"macro-expand": {}, "make-graph": {}, "make-series": {}, "mv-apply": {},
-	"mv-expand": {}, "mvapply": {}, "mvexpand": {}, "order": {}, "parse": {},
-	"parse-kv": {}, "parse-where": {}, "partition": {}, "project": {},
-	"project-away": {}, "project-by-names": {}, "project-keep": {},
-	"project-rename": {}, "project-reorder": {}, "reduce": {}, "render": {},
-	"sample": {}, "sample-distinct": {}, "scan": {}, "search": {}, "serialize": {},
-	"sort": {}, "summarize": {}, "take": {}, "top": {}, "top-hitters": {},
-	"top-nested": {}, "union": {}, "where": {}, "__executeandcache": {},
-	"__partitionby": {},
+// fail returns a single parse error.
+func fail(code, message string, span Span) []ParseError {
+	return []ParseError{{Code: code, Message: message, Span: span}}
+}
+
+// diagnostics collects the errors of several sub-parses in order.
+type diagnostics []ParseError
+
+func (d *diagnostics) add(code, message string, span Span) {
+	*d = append(*d, ParseError{Code: code, Message: message, Span: span})
+}
+
+// fail returns the collected errors followed by one final error, so the
+// first error a parse meets stays first.
+func (d diagnostics) fail(code, message string, span Span) []ParseError {
+	return append(d, ParseError{Code: code, Message: message, Span: span})
+}
+
+func (d *diagnostics) expr(tokens []Token) Expression {
+	expr, errs := parseExpressionTokens(tokens)
+	*d = append(*d, errs...)
+	return expr
+}
+
+func (d *diagnostics) list(tokens []Token) []Expression {
+	exprs, errs := parseExpressionList(tokens)
+	*d = append(*d, errs...)
+	return exprs
+}
+
+func (d *diagnostics) pipeline(tokens []Token) *Pipeline {
+	pipeline, errs := parsePipeline(tokens)
+	*d = append(*d, errs...)
+	return pipeline
+}
+
+// operatorParser parses the tokens after an operator keyword into its body.
+type operatorParser func(op Operator, tokens []Token) (OperatorBody, []ParseError)
+
+// queryOperators holds every pipe operator keyword. Its parser is looked up
+// by canonical kind; a nil parser keeps the body as RawSpec.
+var queryOperators map[string]operatorParser
+
+var operatorAliases = map[string]string{"filter": "where", "limit": "take", "mvexpand": "mv-expand", "mvapply": "mv-apply"}
+
+func init() {
+	queryOperators = map[string]operatorParser{
+		"where": parseSingleExpression, "take": parseSingleExpression, "sample": parseSingleExpression,
+		"project": parseExpressionOperator, "project-by-names": parseExpressionOperator,
+		"project-rename": parseExpressionOperator, "extend": parseExpressionOperator,
+		"distinct": parseExpressionOperator, "serialize": parseExpressionOperator,
+		"project-away": parseColumnSelection, "project-keep": parseColumnSelection,
+		"project-reorder": parseColumnSelection,
+		"as":              parseAs, "evaluate": parseEvaluate, "invoke": parseInvoke, "join": parseJoin,
+		"lookup": parseJoin, "make-series": parseMakeSeries, "mv-apply": parseMvApply, "mv-expand": parseMvExpand,
+		"parse": parseParseOperator, "parse-kv": parseParseKV, "parse-where": parseParseOperator,
+		"partition": parsePartition, "render": parseRender, "sample-distinct": parseSampleDistinct,
+		"scan": parseScan, "search": parseSearchOperator, "sort": parseSort, "summarize": parseSummarize,
+		"top": parseTop, "top-hitters": parseTopHitters, "top-nested": parseTopNested, "union": parseUnion,
+		// Aliases and operators whose body stays raw.
+		"filter": nil, "limit": nil, "mvapply": nil, "mvexpand": nil, "order": nil,
+		"assert-schema": nil, "consume": nil, "count": nil, "facet": nil, "find": nil, "fork": nil,
+		"getschema": nil, "graph-mark-components": nil, "graph-match": nil, "graph-shortest-paths": nil,
+		"graph-to-table": nil, "graph-where-edges": nil, "graph-where-nodes": nil, "macro-expand": nil,
+		"make-graph": nil, "reduce": nil, "__executeandcache": nil, "__partitionby": nil,
+	}
 }
 
 var sourceKeywords = map[string]string{
@@ -95,7 +146,7 @@ func parseStatement(tokens []Token) (Statement, []ParseError) {
 func parseSet(tokens []Token) (Statement, []ParseError) {
 	statement := &SetStatement{Span: tokensSpan(tokens)}
 	if len(tokens) < 2 || tokens[1].Kind != IdentifierToken {
-		return statement, []ParseError{{Code: "KQLP0103", Message: "set requires an option name", Span: statement.Span}}
+		return statement, fail("KQLP0103", "set requires an option name", statement.Span)
 	}
 	statement.Name = tokens[1].Text
 	switch {
@@ -106,7 +157,7 @@ func parseSet(tokens []Token) (Statement, []ParseError) {
 		statement.Value = value
 		return statement, errs
 	default:
-		return statement, []ParseError{{Code: "KQLP0103", Message: "set requires Option = Value", Span: statement.Span}}
+		return statement, fail("KQLP0103", "set requires Option = Value", statement.Span)
 	}
 	return statement, nil
 }
@@ -115,11 +166,11 @@ func parseLet(tokens []Token) (Statement, []ParseError) {
 	statement := &LetStatement{Span: tokensSpan(tokens)}
 	equal := topLevelToken(tokens, "=")
 	if equal < 2 {
-		return statement, []ParseError{{Code: "KQLP0101", Message: "expected 'let name = expression'", Span: statement.Span}}
+		return statement, fail("KQLP0101", "expected 'let name = expression'", statement.Span)
 	}
 	name, valid := declarationName(tokens[1:equal])
 	if !valid {
-		return statement, []ParseError{{Code: "KQLP0101", Message: "let requires an identifier declaration", Span: tokensSpan(tokens[1:equal])}}
+		return statement, fail("KQLP0101", "let requires an identifier declaration", tokensSpan(tokens[1:equal]))
 	}
 	statement.Name = name
 	if tokens[1].Text == "[" {
@@ -127,7 +178,7 @@ func parseLet(tokens []Token) (Statement, []ParseError) {
 	}
 	value := trimParentheses(tokens[equal+1:])
 	if len(value) == 0 {
-		return statement, []ParseError{{Code: "KQLP0102", Message: "let requires a value", Span: tokens[equal].Span}}
+		return statement, fail("KQLP0102", "let requires a value", tokens[equal].Span)
 	}
 	// let V = view () { ... } declares a parameterless view function.
 	view := false
@@ -138,37 +189,32 @@ func parseLet(tokens []Token) (Statement, []ParseError) {
 		close := matchingClose(value, 0)
 		if close >= 0 && close+1 < len(value) && value[close+1].Text == "{" {
 			function, errs := parseFunctionDefinition(value, close)
-			if function != nil {
-				function.View = view
-			}
+			function.View = view
 			statement.Function = function
 			return statement, errs
 		}
 	}
-	if hasTopLevel(value, "|") || beginsTabularSource(value) {
-		pipeline, errs := parsePipeline(value)
-		statement.Pipeline = pipeline
-		return statement, errs
+	var d diagnostics
+	if isTabular(value) {
+		statement.Pipeline = d.pipeline(value)
+	} else {
+		statement.Value = d.expr(value)
 	}
-	expr, errs := parseExpressionTokens(value)
-	statement.Value = expr
-	return statement, errs
+	return statement, d
 }
 
 func parsePipeline(tokens []Token) (*Pipeline, []ParseError) {
 	pipeline := &Pipeline{Span: tokensSpan(tokens)}
-	var errs []ParseError
-	tokens, errs = flattenPipelineParentheses(tokens)
+	tokens, errs := flattenPipelineParentheses(tokens)
 	if len(errs) > 0 {
 		return pipeline, errs
 	}
 	parts := splitTopLevel(tokens, "|")
-	if len(parts) == 0 || len(parts[0]) == 0 {
-		return pipeline, []ParseError{{Code: "KQLP0201", Message: "missing pipeline source", Span: pipeline.Span}}
+	if len(parts[0]) == 0 {
+		return pipeline, fail("KQLP0201", "missing pipeline source", pipeline.Span)
 	}
 
-	source, errs := parseSource(parts[0])
-	pipeline.Source = source
+	pipeline.Source, errs = parseSource(parts[0])
 	for _, part := range parts[1:] {
 		if len(part) == 0 {
 			errs = append(errs, ParseError{Code: "KQLP0202", Message: "missing query operator after pipe", Span: pipeline.Span})
@@ -201,11 +247,11 @@ func flattenPipelineParentheses(tokens []Token) ([]Token, []ParseError) {
 			stack = append(stack, i)
 		case ")", "]", "}":
 			if len(stack) == 0 {
-				return tokens, []ParseError{{Code: "KQLP0203", Message: "unexpected closing delimiter", Span: token.Span}}
+				return tokens, fail("KQLP0203", "unexpected closing delimiter", token.Span)
 			}
 			open := stack[len(stack)-1]
-			if (tokens[open].Text == "(" && token.Text != ")") || (tokens[open].Text == "[" && token.Text != "]") || (tokens[open].Text == "{" && token.Text != "}") {
-				return tokens, []ParseError{{Code: "KQLP0203", Message: "mismatched closing delimiter", Span: token.Span}}
+			if closers[tokens[open].Text] != token.Text {
+				return tokens, fail("KQLP0203", "mismatched closing delimiter", token.Span)
 			}
 			stack = stack[:len(stack)-1]
 			if open < prefix {
@@ -219,7 +265,7 @@ func flattenPipelineParentheses(tokens []Token) ([]Token, []ParseError) {
 		}
 	}
 	if len(stack) > 0 {
-		return tokens, []ParseError{{Code: "KQLP0203", Message: "unterminated parenthesized pipeline", Span: tokens[stack[0]].Span}}
+		return tokens, fail("KQLP0203", "unterminated parenthesized pipeline", tokens[stack[0]].Span)
 	}
 	flat := make([]Token, 0, len(tokens)-2*prefix)
 	for i := prefix; i < len(tokens); i++ {
@@ -232,38 +278,37 @@ func flattenPipelineParentheses(tokens []Token) ([]Token, []ParseError) {
 
 func parseSource(tokens []Token) (Source, []ParseError) {
 	source := Source{Kind: "expression", Span: tokensSpan(tokens)}
-	if tokens[0].Text == "." {
+	keyword := lower(tokens[0])
+	kind, isKeyword := sourceKeywords[keyword]
+	switch {
+	case tokens[0].Text == ".":
 		return parseManagement(source, tokens)
-	}
-	if lower(tokens[0]) == "find" && len(tokens) > 1 {
+	case keyword == "find" && len(tokens) > 1:
 		spec, errs := parseFindSpec(tokens[1:], source.Span)
 		source.Kind, source.Find = "find", &spec
 		return source, errs
-	}
-	if lower(tokens[0]) == "search" {
+	case keyword == "search":
 		spec, errs := parseSearchSpec(tokens[1:], source.Span)
 		source.Kind, source.Search = "search", &spec
 		return source, errs
-	}
-	if lower(tokens[0]) == "union" {
-		op, errs := parseUnion(Operator{Kind: "union", Span: source.Span}, tokens[1:])
-		spec := op.Body.(UnionSpec)
-		source.Kind, source.Union = "union", &spec
+	case keyword == "union":
+		spec, errs := parseUnion(Operator{Kind: "union", Span: source.Span}, tokens[1:])
+		union := spec.(UnionSpec)
+		source.Kind, source.Union = "union", &union
 		return source, errs
-	}
-	if kind, ok := sourceKeywords[lower(tokens[0])]; ok {
+	case kind == "print":
 		source.Kind = kind
-		if kind == "print" {
-			items, errs := parseExpressionList(tokens[1:])
-			source.Items = items
-			return source, errs
-		}
-		if kind == "range" {
-			return parseRangeSource(source, tokens[1:])
-		}
-		if kind == "datatable" {
-			return parseDatatableSource(source, tokens[1:])
-		}
+		items, errs := parseExpressionList(tokens[1:])
+		source.Items = items
+		return source, errs
+	case kind == "range":
+		source.Kind = kind
+		return parseRangeSource(source, tokens[1:])
+	case kind == "datatable":
+		source.Kind = kind
+		return parseDatatableSource(source, tokens[1:])
+	case isKeyword:
+		source.Kind = kind
 		return source, nil
 	}
 	expr, errs := parseExpressionTokens(tokens)
@@ -278,44 +323,39 @@ func parseSource(tokens []Token) (Source, []ParseError) {
 func parseRangeSource(source Source, tokens []Token) (Source, []ParseError) {
 	fromAt, toAt, stepAt := topLevelKeyword(tokens, "from"), topLevelKeyword(tokens, "to"), topLevelKeyword(tokens, "step")
 	if fromAt != 1 || toAt <= fromAt+1 || stepAt <= toAt+1 || stepAt == len(tokens)-1 {
-		return source, []ParseError{{Code: "KQLP0210", Message: "expected 'range name from expression to expression step expression'", Span: source.Span}}
+		return source, fail("KQLP0210", "expected 'range name from expression to expression step expression'", source.Span)
 	}
+	var d diagnostics
 	source.Name = tokens[0].Text
-	var errs []ParseError
-	source.From, errs = parseExpressionTokens(tokens[fromAt+1 : toAt])
-	var expressionErrs []ParseError
-	source.To, expressionErrs = parseExpressionTokens(tokens[toAt+1 : stepAt])
-	errs = append(errs, expressionErrs...)
-	source.Step, expressionErrs = parseExpressionTokens(tokens[stepAt+1:])
-	errs = append(errs, expressionErrs...)
-	return source, errs
+	source.From = d.expr(tokens[fromAt+1 : toAt])
+	source.To = d.expr(tokens[toAt+1 : stepAt])
+	source.Step = d.expr(tokens[stepAt+1:])
+	return source, d
 }
 
 func parseDatatableSource(source Source, tokens []Token) (Source, []ParseError) {
 	if len(tokens) < 4 || tokens[0].Text != "(" {
-		return source, []ParseError{{Code: "KQLP0211", Message: "datatable requires a parenthesized schema", Span: source.Span}}
+		return source, fail("KQLP0211", "datatable requires a parenthesized schema", source.Span)
 	}
 	closeSchema := matchingClose(tokens, 0)
 	if closeSchema < 0 || closeSchema+1 >= len(tokens) || tokens[closeSchema+1].Text != "[" {
-		return source, []ParseError{{Code: "KQLP0212", Message: "datatable requires a bracketed value list", Span: source.Span}}
+		return source, fail("KQLP0212", "datatable requires a bracketed value list", source.Span)
 	}
 	for _, definition := range splitTopLevel(tokens[1:closeSchema], ",") {
-		if len(definition) == 0 {
-			return source, []ParseError{{Code: "KQLP0213", Message: "expected datatable column name:type", Span: tokens[closeSchema].Span}}
+		column, problem := columnDefinition(definition)
+		if problem != "" {
+			span := tokensSpan(definition)
+			if len(definition) == 0 {
+				span = tokens[closeSchema].Span
+			}
+			return source, fail("KQLP0213", "datatable column requires "+problem, span)
 		}
-		colon := topLevelToken(definition, ":")
-		if colon < 1 || colon+2 != len(definition) || definition[colon+1].Kind != IdentifierToken {
-			return source, []ParseError{{Code: "KQLP0213", Message: "expected datatable column name:type", Span: tokensSpan(definition)}}
-		}
-		name, valid := declarationName(definition[:colon])
-		if !valid {
-			return source, []ParseError{{Code: "KQLP0213", Message: "datatable column requires an identifier declaration", Span: tokensSpan(definition)}}
-		}
-		source.Columns = append(source.Columns, ColumnDefinition{Name: name, Type: lower(definition[colon+1])})
+		column.Type = strings.ToLower(column.Type)
+		source.Columns = append(source.Columns, column)
 	}
 	closeValues := matchingClose(tokens, closeSchema+1)
 	if closeValues < 0 {
-		return source, []ParseError{{Code: "KQLP0214", Message: "unterminated datatable value list", Span: source.Span}}
+		return source, fail("KQLP0214", "unterminated datatable value list", source.Span)
 	}
 	values, errs := parseExpressionList(tokens[closeSchema+2 : closeValues])
 	if len(source.Columns) == 0 || len(values)%len(source.Columns) != 0 {
@@ -329,12 +369,27 @@ func parseDatatableSource(source Source, tokens []Token) (Source, []ParseError) 
 	return source, errs
 }
 
+// columnDefinition parses Name:type, where Name is an identifier or a
+// bracketed string name. On failure it names what the column requires.
+func columnDefinition(tokens []Token) (ColumnDefinition, string) {
+	colon := topLevelToken(tokens, ":")
+	if colon < 1 || colon+2 != len(tokens) || tokens[colon+1].Kind != IdentifierToken {
+		return ColumnDefinition{}, "Name:type"
+	}
+	name, valid := declarationName(tokens[:colon])
+	if !valid {
+		return ColumnDefinition{}, "an identifier"
+	}
+	return ColumnDefinition{Name: name, Type: tokens[colon+1].Text}, ""
+}
+
+var closers = map[string]string{"(": ")", "[": "]", "{": "}"}
+
 func matchingClose(tokens []Token, open int) int {
 	if open >= len(tokens) {
 		return -1
 	}
-	pairs := map[string]string{"(": ")", "[": "]", "{": "}"}
-	close, ok := pairs[tokens[open].Text]
+	close, ok := closers[tokens[open].Text]
 	if !ok {
 		return -1
 	}
@@ -353,134 +408,86 @@ func matchingClose(tokens []Token, open int) int {
 }
 
 func parseOperator(tokens []Token) (Operator, []ParseError) {
-	kind := lower(tokens[0])
-	if kind == "order" && len(tokens) > 1 && lower(tokens[1]) == "by" {
+	keyword := lower(tokens[0])
+	kind := keyword
+	if alias, ok := operatorAliases[kind]; ok {
+		kind = alias
+	} else if kind == "order" && len(tokens) > 1 && lower(tokens[1]) == "by" {
 		kind = "sort"
 		tokens = append([]Token{tokens[0]}, tokens[2:]...)
-	} else if kind == "filter" {
-		kind = "where"
-	} else if kind == "limit" {
-		kind = "take"
-	} else if kind == "mvexpand" {
-		kind = "mv-expand"
-	} else if kind == "mvapply" {
-		kind = "mv-apply"
 	}
 	op := Operator{Kind: kind, Raw: tokens, Span: tokensSpan(tokens)}
-	if _, ok := queryOperators[lower(tokens[0])]; !ok {
+	if _, ok := queryOperators[keyword]; !ok {
 		op.Body = RawSpec{Tokens: tokens[1:]}
-		return op, []ParseError{{Code: "KQLP0301", Message: "unknown query operator " + tokens[0].Text, Span: tokens[0].Span}}
+		return op, fail("KQLP0301", "unknown query operator "+tokens[0].Text, tokens[0].Span)
 	}
-
 	body := tokens[1:]
-	if kind == "partition" {
-		return parsePartition(op, body)
-	}
-	if kind == "scan" {
-		return parseScan(op, body)
-	}
-	if kind == "top-hitters" {
-		return parseTopHitters(op, stripQueryHints(body))
-	}
-	if kind == "top-nested" {
-		return parseTopNested(op, stripQueryHints(body))
-	}
-	if kind != "as" {
+	// as hint.materialized is semantic, partition reads its own strategy
+	// hint, and scan accepts none.
+	if kind != "as" && kind != "partition" && kind != "scan" {
 		body = stripQueryHints(body)
 	}
-	if kind == "sort" && len(body) > 0 && lower(body[0]) == "by" {
-		body = body[1:]
-	}
-	switch kind {
-	case "where", "take", "sample":
-		expr, errs := parseExpressionTokens(body)
-		op.Body = ExpressionSpec{Expressions: []Expression{expr}}
-		return op, errs
-	case "search":
-		if len(body) == 0 {
-			op.Body = RawSpec{Tokens: body}
-			return op, nil
-		}
-		spec, errs := parseSearchSpec(body, op.Span)
-		if spec.HasTables && len(errs) == 0 {
-			errs = append(errs, ParseError{Code: "KQLP0356", Message: "search in (...) cannot follow a tabular input", Span: op.Span})
-		}
-		op.Body = spec
-		return op, errs
-	case "project-away", "project-keep", "project-reorder":
-		return parseColumnSelection(op, body)
-	case "project", "project-by-names", "project-rename", "extend", "distinct", "serialize":
-		exprs, errs := parseExpressionList(body)
-		op.Body = ExpressionSpec{Expressions: exprs}
-		return op, errs
-	case "summarize":
-		return parseSummarize(op, body)
-	case "sort":
-		spec, errs := parseOrderedList(body)
-		op.Body = spec
-		return op, errs
-	case "top":
-		return parseTop(op, body)
-	case "join", "lookup":
-		return parseJoin(op, body)
-	case "union":
-		return parseUnion(op, body)
-	case "mv-expand":
-		return parseMvExpand(op, body)
-	case "mv-apply":
-		return parseMvApply(op, body)
-	case "as":
-		return parseAs(op, body)
-	case "parse", "parse-where":
-		return parseParseOperator(op, body)
-	case "parse-kv":
-		return parseParseKV(op, body)
-	case "render":
-		return parseRender(op, body)
-	case "evaluate":
-		return parseEvaluate(op, body)
-	case "make-series":
-		return parseMakeSeries(op, body)
-	case "sample-distinct":
-		return parseSampleDistinct(op, body)
-	case "invoke":
-		if len(body) == 0 {
-			return op, []ParseError{{Code: "KQLP0121", Message: "invoke requires a function call", Span: op.Span}}
-		}
-		expression, errors := parseExpressionTokens(body)
-		op.Body = ExpressionSpec{Expressions: []Expression{expression}}
-		return op, errors
-	case "count":
-		op.Body = RawSpec{Tokens: body}
-		return op, nil
-	default:
+	parse := queryOperators[kind]
+	if parse == nil {
 		op.Body = RawSpec{Tokens: body}
 		return op, nil
 	}
-}
-
-func parseMvExpand(op Operator, tokens []Token) (Operator, []ParseError) {
-	spec, errs := parseMvExpansions(tokens, true)
-	spec.Legacy = len(op.Raw) > 0 && lower(op.Raw[0]) == "mvexpand"
-	if spec.Legacy && spec.Limit == nil {
-		spec.Limit = &LiteralExpression{Text: "128", Kind: NumberToken, Span: op.Span}
-	}
-	op.Body = spec
+	var errs []ParseError
+	op.Body, errs = parse(op, body)
 	return op, errs
 }
 
-func parseMvApply(op Operator, tokens []Token) (Operator, []ParseError) {
-	on := topLevelKeyword(tokens, "on")
-	if on < 0 || on == len(tokens)-1 {
-		op.Body = MvApplySpec{}
-		return op, []ParseError{{Code: "KQLP0330", Message: "mv-apply requires an on (...) subquery", Span: op.Span}}
+func parseSingleExpression(_ Operator, tokens []Token) (OperatorBody, []ParseError) {
+	expr, errs := parseExpressionTokens(tokens)
+	return ExpressionSpec{Expressions: []Expression{expr}}, errs
+}
+
+func parseExpressionOperator(_ Operator, tokens []Token) (OperatorBody, []ParseError) {
+	exprs, errs := parseExpressionList(tokens)
+	return ExpressionSpec{Expressions: exprs}, errs
+}
+
+func parseInvoke(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	if len(tokens) == 0 {
+		return nil, fail("KQLP0121", "invoke requires a function call", op.Span)
 	}
-	inner := trimParentheses(tokens[on+1:])
-	if len(inner) == len(tokens[on+1:]) || len(inner) == 0 {
-		op.Body = MvApplySpec{}
-		return op, []ParseError{{Code: "KQLP0330", Message: "mv-apply requires an on (...) subquery", Span: op.Span}}
+	return parseSingleExpression(op, tokens)
+}
+
+func parseSearchOperator(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	if len(tokens) == 0 {
+		return RawSpec{Tokens: tokens}, nil
 	}
-	expand, errs := parseMvExpansions(tokens[:on], false)
+	spec, errs := parseSearchSpec(tokens, op.Span)
+	if spec.HasTables && len(errs) == 0 {
+		errs = fail("KQLP0356", "search in (...) cannot follow a tabular input", op.Span)
+	}
+	return spec, errs
+}
+
+func parseSort(_ Operator, tokens []Token) (OperatorBody, []ParseError) {
+	if len(tokens) > 0 && lower(tokens[0]) == "by" {
+		tokens = tokens[1:]
+	}
+	return parseOrderedList(tokens)
+}
+
+func parseMvExpand(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	spec, errs := parseMvExpansions(tokens, true)
+	spec.Legacy = lower(op.Raw[0]) == "mvexpand"
+	if spec.Legacy && spec.Limit == nil {
+		spec.Limit = &LiteralExpression{Text: "128", Kind: NumberToken, Span: op.Span}
+	}
+	return spec, errs
+}
+
+func parseMvApply(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	expansions, subquery, _ := cutKeyword(tokens, "on")
+	inner := trimParentheses(subquery)
+	if len(inner) == len(subquery) || len(inner) == 0 {
+		return MvApplySpec{}, fail("KQLP0330", "mv-apply requires an on (...) subquery", op.Span)
+	}
+	expand, errs := parseMvExpansions(expansions, false)
 	spec := MvApplySpec{ItemIndex: expand.ItemIndex, Items: expand.Items, Limit: expand.Limit}
 	for _, part := range splitTopLevel(inner, "|") {
 		if len(part) == 0 {
@@ -493,53 +500,37 @@ func parseMvApply(op Operator, tokens []Token) (Operator, []ParseError) {
 	if len(spec.Operators) == 0 {
 		errs = append(errs, ParseError{Code: "KQLP0331", Message: "mv-apply subquery must contain an operator", Span: op.Span})
 	}
-	op.Body = spec
-	return op, errs
+	return spec, errs
 }
 
-func parseMvExpansions(tokens []Token, allowKind bool) (MvExpandSpec, []ParseError) {
+func parseMvExpansions(tokens []Token, allowKind bool) (MvExpandSpec, diagnostics) {
 	spec := MvExpandSpec{Kind: "bag"}
-	var errs []ParseError
-	position := 0
-	for position+2 < len(tokens) && tokens[position+1].Text == "=" {
-		name, value := lower(tokens[position]), lower(tokens[position+2])
-		recognized := true
-		switch name {
-		case "with_itemindex":
-			if tokens[position+2].Kind != IdentifierToken {
-				errs = append(errs, ParseError{Code: "KQLP0332", Message: "with_itemindex requires a column name", Span: tokens[position+2].Span})
-			} else {
-				spec.ItemIndex = tokens[position+2].Text
-			}
-		case "kind", "bagexpansion":
-			if !allowKind {
-				recognized = false
-			} else if value != "bag" && value != "array" {
-				errs = append(errs, ParseError{Code: "KQLP0332", Message: "unsupported multi-value expansion parameter", Span: tokens[position].Span})
-			} else {
-				spec.Kind = value
-			}
-		default:
-			recognized = false
-		}
-		if !recognized {
+	var d diagnostics
+	span := tokensSpan(tokens)
+	for len(tokens) > 2 && tokens[1].Text == "=" {
+		name, value := lower(tokens[0]), lower(tokens[2])
+		if name == "with_itemindex" && tokens[2].Kind != IdentifierToken {
+			d.add("KQLP0332", "with_itemindex requires a column name", tokens[2].Span)
+		} else if name == "with_itemindex" {
+			spec.ItemIndex = tokens[2].Text
+		} else if !allowKind || name != "kind" && name != "bagexpansion" {
 			break
-		}
-		position += 3
-	}
-	if position >= len(tokens) {
-		errs = append(errs, ParseError{Code: "KQLP0333", Message: "multi-value expansion requires an expression", Span: tokensSpan(tokens)})
-		return spec, errs
-	}
-	tokens = tokens[position:]
-	if limit := topLevelKeyword(tokens, "limit"); limit >= 0 {
-		if limit == len(tokens)-1 {
-			errs = append(errs, ParseError{Code: "KQLP0334", Message: "limit requires a row count", Span: tokens[limit].Span})
+		} else if value != "bag" && value != "array" {
+			d.add("KQLP0332", "unsupported multi-value expansion parameter", tokens[0].Span)
 		} else {
-			var limitErrs []ParseError
-			spec.Limit, limitErrs = parseExpressionTokens(tokens[limit+1:])
-			errs = append(errs, limitErrs...)
+			spec.Kind = value
 		}
+		tokens = tokens[3:]
+	}
+	if len(tokens) == 0 {
+		d.add("KQLP0333", "multi-value expansion requires an expression", span)
+		return spec, d
+	}
+	if limit := topLevelKeyword(tokens, "limit"); limit == len(tokens)-1 {
+		d.add("KQLP0334", "limit requires a row count", tokens[limit].Span)
+		tokens = tokens[:limit]
+	} else if limit >= 0 {
+		spec.Limit = d.expr(tokens[limit+1:])
 		tokens = tokens[:limit]
 	}
 	for _, part := range splitTopLevel(tokens, ",") {
@@ -547,196 +538,154 @@ func parseMvExpansions(tokens []Token, allowKind bool) (MvExpandSpec, []ParseErr
 			continue
 		}
 		item := MvExpansion{Span: tokensSpan(part)}
-		expressionTokens := part
-		if to := topLevelKeyword(part, "to"); to >= 0 {
-			expressionTokens = part[:to]
-			typeTokens := part[to+1:]
-			if len(typeTokens) != 4 || lower(typeTokens[0]) != "typeof" || typeTokens[1].Text != "(" || typeTokens[3].Text != ")" {
-				errs = append(errs, ParseError{Code: "KQLP0335", Message: "expected to typeof(type)", Span: tokensSpan(part[to:])})
-			} else {
-				item.Type = lower(typeTokens[2])
-			}
+		expressionTokens, typeTokens, hasType := cutKeyword(part, "to")
+		if hasType && (len(typeTokens) != 4 || lower(typeTokens[0]) != "typeof" || typeTokens[1].Text != "(" || typeTokens[3].Text != ")") {
+			d.add("KQLP0335", "expected to typeof(type)", tokensSpan(part[len(expressionTokens):]))
+		} else if hasType {
+			item.Type = lower(typeTokens[2])
 		}
 		if equal := topLevelToken(expressionTokens, "="); equal >= 0 {
 			if equal != 1 || expressionTokens[0].Kind != IdentifierToken {
-				errs = append(errs, ParseError{Code: "KQLP0336", Message: "expected name = array expression", Span: tokensSpan(expressionTokens)})
+				d.add("KQLP0336", "expected name = array expression", tokensSpan(expressionTokens))
 				continue
 			}
 			item.Name = expressionTokens[0].Text
 			expressionTokens = expressionTokens[2:]
 		}
-		expression, expressionErrs := parseExpressionTokens(expressionTokens)
-		item.Expression = expression
-		errs = append(errs, expressionErrs...)
-		if item.Name == "" {
-			if name, ok := expression.(*NameExpression); ok {
-				item.Name = name.Name
-			}
+		item.Expression = d.expr(expressionTokens)
+		if name, ok := item.Expression.(*NameExpression); ok && item.Name == "" {
+			item.Name = name.Name
 		}
 		spec.Items = append(spec.Items, item)
 	}
 	if len(spec.Items) == 0 {
-		errs = append(errs, ParseError{Code: "KQLP0333", Message: "multi-value expansion requires an expression", Span: tokensSpan(tokens)})
+		d.add("KQLP0333", "multi-value expansion requires an expression", tokensSpan(tokens))
 	}
-	return spec, errs
+	return spec, d
 }
 
-func parseAs(op Operator, tokens []Token) (Operator, []ParseError) {
+func parseAs(op Operator, tokens []Token) (OperatorBody, []ParseError) {
 	spec := AsSpec{}
-	position := 0
 	if len(tokens) >= 5 && lower(tokens[0]) == "hint" && tokens[1].Text == "." && lower(tokens[2]) == "materialized" && tokens[3].Text == "=" {
 		value := lower(tokens[4])
 		if value != "true" && value != "false" {
-			op.Body = spec
-			return op, []ParseError{{Code: "KQLP0337", Message: "hint.materialized must be true or false", Span: tokens[4].Span}}
+			return spec, fail("KQLP0337", "hint.materialized must be true or false", tokens[4].Span)
 		}
 		materialized := value == "true"
 		spec.Materialized = &materialized
-		position = 5
+		tokens = tokens[5:]
 	}
 	// The alias is an identifier or a bracket-quoted name, as in
 	// as ['Count of events'].
-	name, ok := "", position < len(tokens)
-	if ok {
-		name, ok = declarationName(tokens[position:])
-	}
+	name, ok := declarationName(tokens)
 	if !ok {
-		op.Body = spec
-		return op, []ParseError{{Code: "KQLP0338", Message: "as requires one alias name", Span: op.Span}}
+		return spec, fail("KQLP0338", "as requires one alias name", op.Span)
 	}
-	if tokens[position].Text == "[" {
+	if tokens[0].Text == "[" {
 		name, _ = DecodeString(name)
 	}
 	spec.Name = name
-	op.Body = spec
-	return op, nil
+	return spec, nil
 }
 
-func parseSampleDistinct(op Operator, tokens []Token) (Operator, []ParseError) {
-	of := topLevelKeyword(tokens, "of")
-	if of <= 0 || of == len(tokens)-1 {
-		op.Body = SampleDistinctSpec{}
-		return op, []ParseError{{Code: "KQLP0339", Message: "expected sample-distinct count of column", Span: op.Span}}
+func parseSampleDistinct(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	count, column, _ := cutKeyword(tokens, "of")
+	if len(count) == 0 || len(column) == 0 {
+		return SampleDistinctSpec{}, fail("KQLP0339", "expected sample-distinct count of column", op.Span)
 	}
-	count, errs := parseExpressionTokens(tokens[:of])
-	column, columnErrs := parseExpressionTokens(tokens[of+1:])
-	if _, ok := column.(*NameExpression); !ok {
-		columnErrs = append(columnErrs, ParseError{Code: "KQLP0340", Message: "sample-distinct requires a column name", Span: tokensSpan(tokens[of+1:])})
+	var d diagnostics
+	spec := SampleDistinctSpec{Count: d.expr(count), Column: d.expr(column)}
+	if _, ok := spec.Column.(*NameExpression); !ok {
+		d.add("KQLP0340", "sample-distinct requires a column name", tokensSpan(column))
 	}
-	op.Body = SampleDistinctSpec{Count: count, Column: column}
-	return op, append(errs, columnErrs...)
+	return spec, d
 }
 
-func parseJoin(op Operator, tokens []Token) (Operator, []ParseError) {
-	spec := JoinSpec{Kind: "inner"}
-	if op.Kind == "join" {
-		spec.Kind = "innerunique"
-	} else {
+func parseJoin(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	spec := JoinSpec{Kind: "innerunique"}
+	if op.Kind == "lookup" {
 		spec.Kind = "leftouter"
 	}
-	position := 0
-	for position+2 < len(tokens) && tokens[position].Kind == IdentifierToken && tokens[position+1].Text == "=" {
-		name, value := lower(tokens[position]), lower(tokens[position+2])
-		if name == "kind" {
-			spec.Kind = value
+	for len(tokens) > 2 && tokens[0].Kind == IdentifierToken && tokens[1].Text == "=" {
+		if lower(tokens[0]) == "kind" {
+			spec.Kind = lower(tokens[2])
 		}
-		position += 3
+		tokens = tokens[3:]
 	}
-	conditionAt := topLevelKeyword(tokens[position:], "on")
-	conditionKeyword := "on"
-	whereAt := topLevelKeyword(tokens[position:], "where")
-	if conditionAt < 0 || whereAt >= 0 && whereAt < conditionAt {
+	conditionAt := topLevelKeyword(tokens, "on")
+	if whereAt := topLevelKeyword(tokens, "where"); conditionAt < 0 || whereAt >= 0 && whereAt < conditionAt {
 		conditionAt = whereAt
-		conditionKeyword = "where"
 	}
 	if conditionAt < 0 {
-		op.Body = spec
-		return op, []ParseError{{Code: "KQLP0310", Message: "join requires an on condition", Span: op.Span}}
+		return spec, fail("KQLP0310", "join requires an on condition", op.Span)
 	}
-	conditionAt += position
-	rightTokens := trimParentheses(tokens[position:conditionAt])
+	rightTokens := trimParentheses(tokens[:conditionAt])
 	if len(rightTokens) == 0 {
-		op.Body = spec
-		return op, []ParseError{{Code: "KQLP0311", Message: "join requires a right input", Span: op.Span}}
+		return spec, fail("KQLP0311", "join requires a right input", op.Span)
 	}
-	right, errs := parsePipeline(rightTokens)
-	spec.Right = right
+	var d diagnostics
+	spec.Right = d.pipeline(rightTokens)
 	conditionTokens := tokens[conditionAt+1:]
-	if len(conditionTokens) == 0 {
-		op.Body = spec
-		return op, append(errs, ParseError{Code: "KQLP0310", Message: "join requires a condition expression", Span: tokens[conditionAt].Span})
-	}
-	if conditionKeyword == "where" {
-		var conditionErrors []ParseError
-		spec.Condition, conditionErrors = parseExpressionTokens(conditionTokens)
-		errs = append(errs, conditionErrors...)
-	} else {
-		spec.Conditions, errs = appendExpressions(spec.Conditions, conditionTokens, errs)
-		if len(spec.Conditions) == 0 && len(errs) == 0 {
-			errs = append(errs, ParseError{Code: "KQLP0310", Message: "join requires a condition expression", Span: tokensSpan(conditionTokens)})
+	switch {
+	case len(conditionTokens) == 0:
+		d.add("KQLP0310", "join requires a condition expression", tokens[conditionAt].Span)
+	case lower(tokens[conditionAt]) == "where":
+		spec.Condition = d.expr(conditionTokens)
+	default:
+		spec.Conditions = d.list(conditionTokens)
+		if len(spec.Conditions) == 0 && len(d) == 0 {
+			d.add("KQLP0310", "join requires a condition expression", tokensSpan(conditionTokens))
 		}
 	}
-	op.Body = spec
-	return op, errs
+	return spec, d
 }
 
-func parseUnion(op Operator, tokens []Token) (Operator, []ParseError) {
+func parseUnion(op Operator, tokens []Token) (OperatorBody, []ParseError) {
 	spec := UnionSpec{Kind: "outer"}
-	var errs []ParseError
-	position := 0
-	for position+2 < len(tokens) && tokens[position].Kind == IdentifierToken && tokens[position+1].Text == "=" {
-		if lower(tokens[position]) == "kind" {
-			spec.Kind = lower(tokens[position+2])
-		} else if (lower(tokens[position]) == "withsource" || lower(tokens[position]) == "with_source") && tokens[position+2].Kind == IdentifierToken {
-			spec.WithSource = tokens[position+2].Text
-		} else if lower(tokens[position]) == "isfuzzy" && (lower(tokens[position+2]) == "true" || lower(tokens[position+2]) == "false") {
-			spec.IsFuzzy = lower(tokens[position+2]) == "true"
-		} else {
-			errs = append(errs, ParseError{Code: "KQLP0320", Message: "unsupported union parameter " + tokens[position].Text, Span: tokens[position].Span})
+	var d diagnostics
+	for len(tokens) > 2 && tokens[0].Kind == IdentifierToken && tokens[1].Text == "=" {
+		name, value := lower(tokens[0]), lower(tokens[2])
+		switch {
+		case name == "kind":
+			spec.Kind = value
+		case (name == "withsource" || name == "with_source") && tokens[2].Kind == IdentifierToken:
+			spec.WithSource = tokens[2].Text
+		case name == "isfuzzy" && (value == "true" || value == "false"):
+			spec.IsFuzzy = value == "true"
+		default:
+			d.add("KQLP0320", "unsupported union parameter "+tokens[0].Text, tokens[0].Span)
 		}
-		position += 3
+		tokens = tokens[3:]
 	}
-	for _, inputTokens := range splitTopLevel(tokens[position:], ",") {
+	for _, inputTokens := range splitTopLevel(tokens, ",") {
 		inputTokens = trimParentheses(inputTokens)
+		span := tokensSpan(inputTokens)
 		if len(inputTokens) == 0 {
-			errs = append(errs, ParseError{Code: "KQLP0321", Message: "union requires a table expression", Span: op.Span})
-			continue
+			d.add("KQLP0321", "union requires a table expression", op.Span)
+		} else if pattern, ok := contiguousPattern(inputTokens, false); ok {
+			spec.Inputs = append(spec.Inputs, &Pipeline{Source: Source{Kind: "table", Name: pattern, Span: span}, Span: span})
+		} else {
+			spec.Inputs = append(spec.Inputs, d.pipeline(inputTokens))
 		}
-		if pattern, ok := tablePattern(inputTokens); ok {
-			spec.Inputs = append(spec.Inputs, &Pipeline{Source: Source{Kind: "table", Name: pattern, Span: tokensSpan(inputTokens)}, Span: tokensSpan(inputTokens)})
-			continue
-		}
-		input, inputErrs := parsePipeline(inputTokens)
-		spec.Inputs = append(spec.Inputs, input)
-		errs = append(errs, inputErrs...)
 	}
-	op.Body = spec
-	return op, errs
+	return spec, d
 }
 
-// tablePattern joins a union operand written as adjacent name and *
-// tokens, such as View* or *_Logs, into a table pattern.
-func tablePattern(tokens []Token) (string, bool) {
+// contiguousPattern joins adjacent identifier and * tokens (and numbers, if
+// allowed), such as View* or *_Logs, into a name pattern. It reports whether
+// the tokens form a pattern with a wildcard.
+func contiguousPattern(tokens []Token, numbers bool) (string, bool) {
 	var pattern strings.Builder
-	wildcard := false
 	for i, token := range tokens {
 		if i > 0 && tokens[i-1].Span.Offset+tokens[i-1].Span.Length != token.Span.Offset {
 			return "", false
 		}
-		switch {
-		case token.Text == "*":
-			wildcard = true
-		case token.Kind != IdentifierToken:
+		if token.Kind != IdentifierToken && token.Text != "*" && (!numbers || token.Kind != NumberToken) {
 			return "", false
 		}
 		pattern.WriteString(token.Text)
 	}
-	return pattern.String(), wildcard
-}
-
-func appendExpressions(destination []Expression, tokens []Token, errs []ParseError) ([]Expression, []ParseError) {
-	expressions, expressionErrs := parseExpressionList(tokens)
-	return append(destination, expressions...), append(errs, expressionErrs...)
+	return pattern.String(), strings.Contains(pattern.String(), "*")
 }
 
 // Strip all balanced outer parentheses in one pass. Recording the first close
@@ -778,40 +727,30 @@ func trimParentheses(tokens []Token) []Token {
 	return tokens[layers : len(tokens)-layers]
 }
 
-func parseSummarize(op Operator, tokens []Token) (Operator, []ParseError) {
-	by := topLevelKeyword(tokens, "by")
-	aggregateTokens := tokens
-	var byTokens []Token
-	if by >= 0 {
-		aggregateTokens, byTokens = tokens[:by], tokens[by+1:]
-	}
-	aggregates, errs := parseExpressionList(aggregateTokens)
-	groups, groupErrs := parseExpressionList(byTokens)
-	errs = append(errs, groupErrs...)
-	op.Body = SummarizeSpec{Aggregates: aggregates, By: groups}
-	return op, errs
+func parseSummarize(_ Operator, tokens []Token) (OperatorBody, []ParseError) {
+	aggregates, by, _ := cutKeyword(tokens, "by")
+	var d diagnostics
+	return SummarizeSpec{Aggregates: d.list(aggregates), By: d.list(by)}, d
 }
 
-func parseTop(op Operator, tokens []Token) (Operator, []ParseError) {
-	by := topLevelKeyword(tokens, "by")
-	if by <= 0 || by == len(tokens)-1 {
-		op.Body = RawSpec{Tokens: tokens}
-		return op, []ParseError{{Code: "KQLP0302", Message: "expected 'top count by expression'", Span: op.Span}}
+func parseTop(op Operator, tokens []Token) (OperatorBody, []ParseError) {
+	count, by, _ := cutKeyword(tokens, "by")
+	if len(count) == 0 || len(by) == 0 {
+		return RawSpec{Tokens: tokens}, fail("KQLP0302", "expected 'top count by expression'", op.Span)
 	}
-	count, errs := parseExpressionTokens(tokens[:by])
-	ordered, orderErrs := parseOrderedList(tokens[by+1:])
-	errs = append(errs, orderErrs...)
-	spec := TopSpec{Count: count, All: ordered.Expressions}
-	if len(ordered.Expressions) > 0 {
-		spec.By = ordered.Expressions[0]
+	var d diagnostics
+	spec := TopSpec{Count: d.expr(count)}
+	ordered, errs := parseOrderedList(by)
+	spec.All, d = ordered.Expressions, append(d, errs...)
+	if len(spec.All) > 0 {
+		spec.By = spec.All[0]
 	}
-	op.Body = spec
-	return op, errs
+	return spec, d
 }
 
 func parseOrderedList(tokens []Token) (SortSpec, []ParseError) {
 	var spec SortSpec
-	var errs []ParseError
+	var d diagnostics
 	for _, part := range splitTopLevel(tokens, ",") {
 		ordered := OrderedExpression{Direction: "desc", Nulls: "last"}
 		end := len(part)
@@ -821,73 +760,72 @@ func parseOrderedList(tokens []Token) (SortSpec, []ParseError) {
 			explicitNulls = true
 			end -= 2
 		}
-		if end > 0 && (lower(part[end-1]) == "asc" || lower(part[end-1]) == "desc" || lower(part[end-1]) == "granny-asc" || lower(part[end-1]) == "granny-desc") {
-			ordered.Direction = lower(part[end-1])
-			end--
-			if !explicitNulls && (ordered.Direction == "asc" || ordered.Direction == "granny-asc") {
-				ordered.Nulls = "first"
+		if end > 0 {
+			switch direction := lower(part[end-1]); direction {
+			case "asc", "granny-asc":
+				if !explicitNulls {
+					ordered.Nulls = "first"
+				}
+				fallthrough
+			case "desc", "granny-desc":
+				ordered.Direction = direction
+				end--
 			}
 		}
-		expr, exprErrs := parseExpressionTokens(part[:end])
-		errs = append(errs, exprErrs...)
-		ordered.Expression = expr
+		ordered.Expression = d.expr(part[:end])
 		spec.Expressions = append(spec.Expressions, ordered)
 	}
-	return spec, errs
+	return spec, d
 }
 
 func parseExpressionList(tokens []Token) ([]Expression, []ParseError) {
-	if len(tokens) == 0 {
-		return nil, nil
-	}
 	var expressions []Expression
-	var errs []ParseError
+	var d diagnostics
 	for _, part := range splitTopLevel(tokens, ",") {
 		if len(part) == 0 {
 			continue
 		}
-		if equal := topLevelToken(part, "="); equal > 0 {
-			if part[0].Text == "(" && matchingClose(part, 0) == equal-1 {
-				names := []string{}
-				valid := true
-				for _, nameTokens := range splitTopLevel(part[1:equal-1], ",") {
-					name, ok := declarationName(nameTokens)
-					if !ok {
-						valid = false
-						break
-					}
-					names = append(names, name)
-				}
-				if !valid || len(names) == 0 || equal+1 == len(part) {
-					errs = append(errs, ParseError{Code: "KQLP0401", Message: "tuple assignment requires names and a value", Span: tokensSpan(part)})
-					continue
-				}
-				value, valueErrs := parseExpressionTokens(part[equal+1:])
-				expressions = append(expressions, &CompoundNamedExpression{Names: names, Value: value, Span: tokensSpan(part)})
-				errs = append(errs, valueErrs...)
-				continue
-			}
-			if name, valid := declarationName(part[:equal]); valid {
-				if equal+1 == len(part) {
-					errs = append(errs, ParseError{Code: "KQLP0401", Message: "named expression requires a value", Span: part[equal].Span})
-					continue
-				}
-				value, valueErrs := parseExpressionTokens(part[equal+1:])
-				expressions = append(expressions, &NamedExpression{Name: name, Value: value, Span: tokensSpan(part)})
-				errs = append(errs, valueErrs...)
-				continue
-			}
+		equal := topLevelToken(part, "=")
+		if equal <= 0 {
+			expressions = append(expressions, d.expr(part))
+			continue
 		}
-		expr, exprErrs := parseExpressionTokens(part)
-		expressions = append(expressions, expr)
-		errs = append(errs, exprErrs...)
+		if part[0].Text == "(" && matchingClose(part, 0) == equal-1 {
+			var names []string
+			for _, nameTokens := range splitTopLevel(part[1:equal-1], ",") {
+				name, ok := declarationName(nameTokens)
+				if !ok {
+					names = nil
+					break
+				}
+				names = append(names, name)
+			}
+			if len(names) == 0 || equal+1 == len(part) {
+				d.add("KQLP0401", "tuple assignment requires names and a value", tokensSpan(part))
+				continue
+			}
+			value := d.expr(part[equal+1:])
+			expressions = append(expressions, &CompoundNamedExpression{Names: names, Value: value, Span: tokensSpan(part)})
+		} else if name, valid := declarationName(part[:equal]); !valid {
+			expressions = append(expressions, d.expr(part))
+		} else if equal+1 == len(part) {
+			d.add("KQLP0401", "named expression requires a value", part[equal].Span)
+		} else {
+			value := d.expr(part[equal+1:])
+			expressions = append(expressions, &NamedExpression{Name: name, Value: value, Span: tokensSpan(part)})
+		}
 	}
-	return expressions, errs
+	return expressions, d
 }
 
-func beginsTabularSource(tokens []Token) bool {
+// isTabular reports whether tokens form a tabular expression rather than a
+// scalar one.
+func isTabular(tokens []Token) bool {
 	if len(tokens) == 0 {
 		return false
+	}
+	if hasTopLevel(tokens, "|") {
+		return true
 	}
 	kind, ok := sourceKeywords[lower(tokens[0])]
 	// range(start, stop, step) is the scalar array function; the tabular
@@ -920,8 +858,16 @@ func splitTopLevel(tokens []Token, separator string) [][]Token {
 	return result
 }
 
+// splitList is splitTopLevel, except that no tokens make an empty list.
+func splitList(tokens []Token, separator string) [][]Token {
+	if len(tokens) == 0 {
+		return nil
+	}
+	return splitTopLevel(tokens, separator)
+}
+
 // topLevelIndex finds the first token outside brackets that matches.
-func topLevelIndex(tokens []Token, match func(Token) bool) int {
+func topLevelIndex(tokens []Token, match func(i int) bool) int {
 	depth := 0
 	for i, token := range tokens {
 		switch token.Text {
@@ -930,7 +876,7 @@ func topLevelIndex(tokens []Token, match func(Token) bool) int {
 		case ")", "]", "}":
 			depth--
 		default:
-			if depth == 0 && match(token) {
+			if depth == 0 && match(i) {
 				return i
 			}
 		}
@@ -939,14 +885,23 @@ func topLevelIndex(tokens []Token, match func(Token) bool) int {
 }
 
 func topLevelKeyword(tokens []Token, keyword string) int {
-	return topLevelIndex(tokens, func(t Token) bool { return lower(t) == keyword })
+	return topLevelIndex(tokens, func(i int) bool { return lower(tokens[i]) == keyword })
 }
 
 func topLevelToken(tokens []Token, text string) int {
-	return topLevelIndex(tokens, func(t Token) bool { return t.Text == text })
+	return topLevelIndex(tokens, func(i int) bool { return tokens[i].Text == text })
 }
 
 func hasTopLevel(tokens []Token, text string) bool { return topLevelToken(tokens, text) >= 0 }
+
+// cutKeyword splits tokens around the first top-level keyword, like
+// strings.Cut. If the keyword is missing, before holds all tokens.
+func cutKeyword(tokens []Token, keyword string) (before, after []Token, found bool) {
+	if i := topLevelKeyword(tokens, keyword); i >= 0 {
+		return tokens[:i], tokens[i+1:], true
+	}
+	return tokens, nil, false
+}
 
 func tokensSpan(tokens []Token) Span {
 	if len(tokens) == 0 {
