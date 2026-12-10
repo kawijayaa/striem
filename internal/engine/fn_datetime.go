@@ -8,28 +8,14 @@ import (
 	"github.com/kawijayaa/striem/internal/value"
 )
 
+// dt reads a datetime, or a string that parses as one.
 func dt(v any) (time.Time, bool) {
+	if s, ok := v.(string); ok {
+		d, ok := value.ParseDatetime(s)
+		return d.Time(), ok
+	}
 	d, ok := v.(value.DatetimeValue)
-	if !ok {
-		if s, isString := v.(string); isString {
-			if d, ok = value.ParseDatetime(s); !ok {
-				return time.Time{}, false
-			}
-		} else {
-			return time.Time{}, false
-		}
-	}
-	return d.Time(), true
-}
-
-func dtFn(f func(time.Time) any) func([]any) any {
-	return func(a []any) any {
-		t, ok := dt(a[0])
-		if !ok {
-			return nil
-		}
-		return f(t)
-	}
+	return d.Time(), ok
 }
 
 func offsetArg(a []any) int {
@@ -43,103 +29,81 @@ func offsetArg(a []any) int {
 	return int(n)
 }
 
+func startOfDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
 func startOfWeek(t time.Time) time.Time {
-	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	day := startOfDay(t)
 	return day.AddDate(0, 0, -int(day.Weekday()))
 }
 
-func datePart(part string, t time.Time) (any, bool) {
-	switch strings.ToLower(part) {
-	case "year":
-		return int64(t.Year()), true
-	case "quarter":
-		return int64((int(t.Month())-1)/3 + 1), true
-	case "month":
-		return int64(t.Month()), true
-	case "week_of_year", "weekofyear", "week":
-		_, w := t.ISOWeek()
-		return int64(w), true
-	case "day":
-		return int64(t.Day()), true
-	case "dayofyear":
-		return int64(t.YearDay()), true
-	case "hour":
-		return int64(t.Hour()), true
-	case "minute":
-		return int64(t.Minute()), true
-	case "second":
-		return int64(t.Second()), true
-	case "millisecond":
-		return int64(t.Nanosecond() / 1e6), true
-	case "microsecond":
-		return int64(t.Nanosecond() / 1e3), true
-	case "nanosecond":
-		return int64(t.Nanosecond()), true
-	}
-	return nil, false
+// datePart is a unit of datetime_part, datetime_add and datetime_diff.
+// The units only datetime_part knows have no add and diff.
+type datePart struct {
+	get func(t time.Time) int
+	add func(t time.Time, n int64) time.Time
+	// diff counts the unit's boundaries between b and a.
+	diff func(a, b time.Time) int64
 }
 
-func addPart(part string, n int64, t time.Time) (time.Time, bool) {
-	if n > 1e7 || n < -1e7 {
-		return time.Time{}, false
-	}
-	switch strings.ToLower(part) {
-	case "year":
-		return addMonths(t, n*12), true
-	case "quarter":
-		return addMonths(t, n*3), true
-	case "month":
-		return addMonths(t, n), true
-	case "week":
-		return t.AddDate(0, 0, int(n)*7), true
-	case "day":
-		return t.AddDate(0, 0, int(n)), true
-	case "hour":
-		return t.Add(time.Duration(n) * time.Hour), true
-	case "minute":
-		return t.Add(time.Duration(n) * time.Minute), true
-	case "second":
-		return t.Add(time.Duration(n) * time.Second), true
-	case "millisecond":
-		return t.Add(time.Duration(n) * time.Millisecond), true
-	case "microsecond":
-		return t.Add(time.Duration(n) * time.Microsecond), true
-	case "nanosecond":
-		return t.Add(time.Duration(n)), true
-	}
-	return time.Time{}, false
+func months(t time.Time) int { return t.Year()*12 + int(t.Month()) - 1 }
+
+func isoWeek(t time.Time) int {
+	_, w := t.ISOWeek()
+	return w
 }
 
-// diffPart counts the part boundaries between b and a, as datetime_diff
-// does.
-func diffPart(part string, a, b time.Time) (int64, bool) {
-	switch strings.ToLower(part) {
-	case "year":
-		return int64(a.Year() - b.Year()), true
-	case "quarter":
-		return int64((a.Year()*12+int(a.Month())-1)/3 - (b.Year()*12+int(b.Month())-1)/3), true
-	case "month":
-		return int64((a.Year()*12 + int(a.Month())) - (b.Year()*12 + int(b.Month()))), true
-	case "week":
-		return int64(startOfWeek(a).Sub(startOfWeek(b)).Hours() / 24 / 7), true
-	case "day":
-		da := time.Date(a.Year(), a.Month(), a.Day(), 0, 0, 0, 0, time.UTC)
-		db := time.Date(b.Year(), b.Month(), b.Day(), 0, 0, 0, 0, time.UTC)
-		return int64(da.Sub(db).Hours() / 24), true
-	case "hour":
-		return floorDiv(a.Unix(), 3600) - floorDiv(b.Unix(), 3600), true
-	case "minute":
-		return floorDiv(a.Unix(), 60) - floorDiv(b.Unix(), 60), true
-	case "second":
-		return a.Unix() - b.Unix(), true
-	case "millisecond":
-		return floorDiv(a.UnixNano(), 1e6) - floorDiv(b.UnixNano(), 1e6), true
-	case "microsecond":
-		return floorDiv(a.UnixNano(), 1e3) - floorDiv(b.UnixNano(), 1e3), true
-	case "nanosecond":
-		return a.UnixNano() - b.UnixNano(), true
+var dateParts = map[string]datePart{
+	"year": {
+		get:  time.Time.Year,
+		add:  func(t time.Time, n int64) time.Time { return addMonths(t, n*12) },
+		diff: func(a, b time.Time) int64 { return int64(a.Year() - b.Year()) },
+	},
+	"quarter": {
+		get:  func(t time.Time) int { return (int(t.Month())-1)/3 + 1 },
+		add:  func(t time.Time, n int64) time.Time { return addMonths(t, n*3) },
+		diff: func(a, b time.Time) int64 { return int64(months(a)/3 - months(b)/3) },
+	},
+	"month": {
+		get:  func(t time.Time) int { return int(t.Month()) },
+		add:  addMonths,
+		diff: func(a, b time.Time) int64 { return int64(months(a) - months(b)) },
+	},
+	"week": {
+		get:  isoWeek,
+		add:  func(t time.Time, n int64) time.Time { return t.AddDate(0, 0, int(n)*7) },
+		diff: func(a, b time.Time) int64 { return int64(startOfWeek(a).Sub(startOfWeek(b)).Hours() / 24 / 7) },
+	},
+	"day": {
+		get:  time.Time.Day,
+		add:  func(t time.Time, n int64) time.Time { return t.AddDate(0, 0, int(n)) },
+		diff: func(a, b time.Time) int64 { return int64(startOfDay(a).Sub(startOfDay(b)).Hours() / 24) },
+	},
+	"week_of_year": {get: isoWeek},
+	"weekofyear":   {get: isoWeek},
+	"dayofyear":    {get: time.Time.YearDay},
+	"hour":         clockPart(time.Hour, time.Time.Hour),
+	"minute":       clockPart(time.Minute, time.Time.Minute),
+	"second":       clockPart(time.Second, time.Time.Second),
+	"millisecond":  clockPart(time.Millisecond, func(t time.Time) int { return t.Nanosecond() / 1e6 }),
+	"microsecond":  clockPart(time.Microsecond, func(t time.Time) int { return t.Nanosecond() / 1e3 }),
+	"nanosecond":   clockPart(time.Nanosecond, time.Time.Nanosecond),
+}
+
+// clockPart is a unit of fixed length.
+func clockPart(unit time.Duration, get func(time.Time) int) datePart {
+	return datePart{
+		get: get,
+		add: func(t time.Time, n int64) time.Time { return t.Add(time.Duration(n) * unit) },
+		diff: func(a, b time.Time) int64 {
+			if unit >= time.Second {
+				s := int64(unit / time.Second)
+				return floorDiv(a.Unix(), s) - floorDiv(b.Unix(), s)
+			}
+			return floorDiv(a.UnixNano(), int64(unit)) - floorDiv(b.UnixNano(), int64(unit))
+		},
 	}
-	return 0, false
 }
 
 func floorDiv(a, b int64) int64 {
@@ -173,9 +137,7 @@ func init() {
 	// startof<unit>(t, n) is the start of the unit n units after t's;
 	// endof<unit> is the last tick before the next one starts.
 	starts := map[string]func(t time.Time, n int) time.Time{
-		"day": func(t time.Time, n int) time.Time {
-			return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, n)
-		},
+		"day":  func(t time.Time, n int) time.Time { return startOfDay(t).AddDate(0, 0, n) },
 		"week": func(t time.Time, n int) time.Time { return startOfWeek(t).AddDate(0, 0, 7*n) },
 		"month": func(t time.Time, n int) time.Time {
 			return time.Date(t.Year(), t.Month()+time.Month(n), 1, 0, 0, 0, 0, time.UTC)
@@ -183,64 +145,48 @@ func init() {
 		"year": func(t time.Time, n int) time.Time { return time.Date(t.Year()+n, 1, 1, 0, 0, 0, 0, time.UTC) },
 	}
 	for unit, start := range starts {
-		register("startof"+unit, 1, 2, ret(value.Datetime), func(a []any) any {
-			t, ok := dt(a[0])
-			if !ok {
-				return nil
-			}
+		register("startof"+unit, 1, 2, ret(value.Datetime), typedRest(dt, func(t time.Time, a []any) any {
 			return value.FromTime(start(t, offsetArg(a)))
-		})
-		register("endof"+unit, 1, 2, ret(value.Datetime), func(a []any) any {
-			t, ok := dt(a[0])
-			if !ok {
-				return nil
-			}
+		}))
+		register("endof"+unit, 1, 2, ret(value.Datetime), typedRest(dt, func(t time.Time, a []any) any {
 			return value.FromTime(start(t, offsetArg(a)+1)) - 1
-		})
+		}))
 	}
-	register("getyear", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Year()) }))
-	register("getmonth monthofyear", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Month()) }))
-	register("dayofmonth", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Day()) }))
-	register("dayofyear", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.YearDay()) }))
-	register("hourofday", 1, 1, ret(value.Long), dtFn(func(t time.Time) any { return int64(t.Hour()) }))
-	register("dayofweek", 1, 1, ret(value.Timespan), dtFn(func(t time.Time) any {
+	getters := map[string]string{
+		"getyear": "year", "getmonth monthofyear": "month", "dayofmonth": "day", "dayofyear": "dayofyear",
+		"hourofday": "hour", "week_of_year weekofyear": "week",
+	}
+	for names, part := range getters {
+		get := dateParts[part].get
+		register(names, 1, 1, ret(value.Long), typed1(dt, func(t time.Time) any { return int64(get(t)) }))
+	}
+	register("dayofweek", 1, 1, ret(value.Timespan), typed1(dt, func(t time.Time) any {
 		return value.TimespanValue(int64(t.Weekday()) * value.TicksPerDay)
-	}))
-	register("week_of_year weekofyear", 1, 1, ret(value.Long), dtFn(func(t time.Time) any {
-		_, w := t.ISOWeek()
-		return int64(w)
 	}))
 	register("datetime_part datepart", 2, 2, ret(value.Long), func(a []any) any {
 		t, ok := dt(a[1])
-		if !ok {
-			return nil
+		if part := dateParts[strings.ToLower(str(a[0]))]; ok && part.get != nil {
+			return int64(part.get(t))
 		}
-		v, _ := datePart(str(a[0]), t)
-		return v
+		return nil
 	})
 	register("datetime_add", 3, 3, ret(value.Datetime), func(a []any) any {
 		n, ok1 := toLong(a[1])
 		t, ok2 := dt(a[2])
-		if !ok1 || !ok2 {
+		part := dateParts[strings.ToLower(str(a[0]))]
+		if !ok1 || !ok2 || part.add == nil || n > 1e7 || n < -1e7 {
 			return nil
 		}
-		r, ok := addPart(str(a[0]), n, t)
-		if !ok {
-			return nil
-		}
-		return value.FromTime(r)
+		return value.FromTime(part.add(t, n))
 	})
 	register("datetime_diff", 3, 3, ret(value.Long), func(a []any) any {
 		t1, ok1 := dt(a[1])
 		t2, ok2 := dt(a[2])
-		if !ok1 || !ok2 {
+		part := dateParts[strings.ToLower(str(a[0]))]
+		if !ok1 || !ok2 || part.diff == nil {
 			return nil
 		}
-		n, ok := diffPart(str(a[0]), t1, t2)
-		if !ok {
-			return nil
-		}
-		return n
+		return part.diff(t1, t2)
 	})
 	register("make_datetime", 1, 7, ret(value.Datetime), func(a []any) any {
 		parts := [7]int64{0, 1, 1, 0, 0, 0, 0}
@@ -267,16 +213,11 @@ func init() {
 		return value.DatetimeValue(int64(value.FromTime(t)) + int64(seconds*value.TicksPerSecond))
 	})
 	register("make_timespan", 1, 5, ret(value.Timespan), func(a []any) any {
-		var units []int64
+		// Two to four arguments start with hours, or with days.
+		units := []int64{value.TicksPerDay, value.TicksPerHour, value.TicksPerMinute, value.TicksPerSecond, 1}
 		switch len(a) {
-		case 2:
-			units = []int64{value.TicksPerHour, value.TicksPerMinute}
-		case 3:
-			units = []int64{value.TicksPerHour, value.TicksPerMinute, value.TicksPerSecond}
-		case 4:
-			units = []int64{value.TicksPerDay, value.TicksPerHour, value.TicksPerMinute, value.TicksPerSecond}
-		default:
-			units = []int64{value.TicksPerDay, value.TicksPerHour, value.TicksPerMinute, value.TicksPerSecond, 1}
+		case 2, 3:
+			units = units[1:]
 		}
 		total := int64(0)
 		for k, v := range a {
@@ -289,41 +230,31 @@ func init() {
 		return value.TimespanValue(total)
 	})
 	unix := func(scale float64) func([]any) any {
-		return func(a []any) any {
-			f, ok := toReal(a[0])
-			if !ok {
-				return nil
-			}
+		return typed1(toReal, func(f float64) any {
 			ticks := f * scale
 			if ticks > 2.5e18 || ticks < -6.2e17 {
 				return nil
 			}
 			return value.DatetimeValue(int64(ticks))
-		}
+		})
 	}
 	register("unixtime_seconds_todatetime", 1, 1, ret(value.Datetime), unix(value.TicksPerSecond))
 	register("unixtime_milliseconds_todatetime", 1, 1, ret(value.Datetime), unix(value.TicksPerMillisecond))
 	register("unixtime_microseconds_todatetime", 1, 1, ret(value.Datetime), unix(value.TicksPerMicrosecond))
 	register("unixtime_nanoseconds_todatetime", 1, 1, ret(value.Datetime), unix(0.01))
-	register("datetime_utc_to_local", 2, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		loc, okZone := zone(str(a[1]))
-		if !ok || !okZone {
-			return nil
-		}
-		local := t.In(loc)
-		_, offset := local.Zone()
-		return value.FromTime(t.Add(time.Duration(offset) * time.Second))
-	})
-	register("datetime_local_to_utc", 2, 2, ret(value.Datetime), func(a []any) any {
-		t, ok := dt(a[0])
-		loc, okZone := zone(str(a[1]))
-		if !ok || !okZone {
-			return nil
-		}
-		local := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
-		return value.FromTime(local.UTC())
-	})
+	// zoned converts a datetime with the time zone its second argument
+	// names.
+	zoned := func(convert func(t time.Time, loc *time.Location) time.Time) func([]any) any {
+		zoneArg := func(v any) (*time.Location, bool) { return zone(str(v)) }
+		return typed2(dt, zoneArg, func(t time.Time, loc *time.Location) any { return value.FromTime(convert(t, loc)) })
+	}
+	register("datetime_utc_to_local", 2, 2, ret(value.Datetime), zoned(func(t time.Time, loc *time.Location) time.Time {
+		_, offset := t.In(loc).Zone()
+		return t.Add(time.Duration(offset) * time.Second)
+	}))
+	register("datetime_local_to_utc", 2, 2, ret(value.Datetime), zoned(func(t time.Time, loc *time.Location) time.Time {
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc).UTC()
+	}))
 	register("format_datetime", 2, 2, ret(value.String), func(a []any) any {
 		t, ok := dt(a[0])
 		if !ok {
@@ -340,71 +271,73 @@ func init() {
 	})
 }
 
-// formatDatetime implements format_datetime's .NET-style specifiers.
-func formatDatetime(t time.Time, format string) string {
+// formatRuns writes format with each run of n copies of a specifier
+// letter c replaced by spec(c, n), which reports false for other letters.
+// The runs of f and F write the first n digits of the 7-digit fraction,
+// F without trailing zeros.
+func formatRuns(format string, fraction int, spec func(c byte, n int) (string, bool)) string {
 	var b strings.Builder
 	for i := 0; i < len(format); {
-		c := format[i]
-		n := 1
+		c, n := format[i], 1
 		for i+n < len(format) && format[i+n] == c {
 			n++
 		}
-		switch c {
-		case 'y':
-			switch {
-			case n >= 4:
-				b.WriteString(pad(t.Year(), 4))
-			case n == 1:
-				b.WriteString(strconv.Itoa(t.Year() % 100))
-			default:
-				b.WriteString(pad(t.Year()%100, 2))
-			}
-		case 'M':
-			writeNumber(&b, int(t.Month()), n)
-		case 'd':
-			writeNumber(&b, t.Day(), n)
-		case 'H':
-			writeNumber(&b, t.Hour(), n)
-		case 'h':
-			hour := t.Hour() % 12
-			if hour == 0 {
-				hour = 12
-			}
-			writeNumber(&b, hour, n)
-		case 'm':
-			writeNumber(&b, t.Minute(), n)
-		case 's':
-			writeNumber(&b, t.Second(), n)
-		case 'f', 'F':
-			digits := pad(t.Nanosecond()/100, 7)
-			if n > 7 {
-				n = 7
-			}
-			part := digits[:n]
+		s, ok := spec(c, n)
+		switch {
+		case ok:
+		case c == 'f' || c == 'F':
+			s = pad(fraction, 7)[:min(n, 7)]
 			if c == 'F' {
-				part = strings.TrimRight(part, "0")
-			}
-			b.WriteString(part)
-		case 't':
-			if t.Hour() < 12 {
-				b.WriteString("AM"[:min(n, 2)])
-			} else {
-				b.WriteString("PM"[:min(n, 2)])
+				s = strings.TrimRight(s, "0")
 			}
 		default:
-			b.WriteString(format[i : i+n])
+			s = format[i : i+n]
 		}
+		b.WriteString(s)
 		i += n
 	}
 	return b.String()
 }
 
-func writeNumber(b *strings.Builder, v, n int) {
-	if n >= 2 {
-		b.WriteString(pad(v, 2))
-	} else {
-		b.WriteString(strconv.Itoa(v))
-	}
+// formatDatetime implements format_datetime's .NET-style specifiers.
+func formatDatetime(t time.Time, format string) string {
+	return formatRuns(format, t.Nanosecond()/100, func(c byte, n int) (string, bool) {
+		var v int
+		switch c {
+		case 'y':
+			switch {
+			case n >= 4:
+				return pad(t.Year(), 4), true
+			case n == 1:
+				return strconv.Itoa(t.Year() % 100), true
+			}
+			return pad(t.Year()%100, 2), true
+		case 't':
+			if t.Hour() < 12 {
+				return "AM"[:min(n, 2)], true
+			}
+			return "PM"[:min(n, 2)], true
+		case 'M':
+			v = int(t.Month())
+		case 'd':
+			v = t.Day()
+		case 'H':
+			v = t.Hour()
+		case 'h':
+			// 12-hour clock: 0 and 12 are 12.
+			v = (t.Hour()+11)%12 + 1
+		case 'm':
+			v = t.Minute()
+		case 's':
+			v = t.Second()
+		default:
+			return "", false
+		}
+		if n >= 2 {
+			return pad(v, 2), true
+		}
+		return strconv.Itoa(v), true
+	})
 }
 
 func pad(v, width int) string {
@@ -416,44 +349,26 @@ func pad(v, width int) string {
 }
 
 func formatTimespan(span value.TimespanValue, format string) string {
-	ticks := int64(span)
-	negative := ticks < 0
-	if negative {
-		ticks = -ticks
+	ticks, sign := int64(span), ""
+	if ticks < 0 {
+		ticks, sign = -ticks, "-"
 	}
-	parts := map[byte]int64{
-		'd': ticks / value.TicksPerDay,
-		'h': ticks / value.TicksPerHour % 24,
-		'H': ticks / value.TicksPerHour % 24,
-		'm': ticks / value.TicksPerMinute % 60,
-		's': ticks / value.TicksPerSecond % 60,
-	}
-	var b strings.Builder
-	if negative {
-		b.WriteByte('-')
-	}
-	for i := 0; i < len(format); {
-		c := format[i]
-		n := 1
-		for i+n < len(format) && format[i+n] == c {
-			n++
-		}
+	return sign + formatRuns(format, int(ticks%value.TicksPerSecond), func(c byte, n int) (string, bool) {
+		var v int64
 		switch c {
-		case 'd', 'h', 'H', 'm', 's':
-			b.WriteString(pad(int(parts[c]), n))
-		case 'f', 'F':
-			digits := pad(int(ticks%value.TicksPerSecond), 7)
-			part := digits[:min(n, 7)]
-			if c == 'F' {
-				part = strings.TrimRight(part, "0")
-			}
-			b.WriteString(part)
+		case 'd':
+			v = ticks / value.TicksPerDay
+		case 'h', 'H':
+			v = ticks / value.TicksPerHour % 24
+		case 'm':
+			v = ticks / value.TicksPerMinute % 60
+		case 's':
+			v = ticks / value.TicksPerSecond % 60
 		default:
-			b.WriteString(format[i : i+n])
+			return "", false
 		}
-		i += n
-	}
-	return b.String()
+		return pad(int(v), n), true
+	})
 }
 
 // addMonths adds months as .NET does, clamping the day to the last day of
