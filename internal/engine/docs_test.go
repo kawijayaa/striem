@@ -34,9 +34,6 @@ var docKnown = map[int]string{
 	99:  "todo",    // extract-json-function.md
 	103: "todo",    // format-ipv4-function.md
 	104: "todo",    // format-ipv4-mask-function.md
-	111: "todo",    // hash-md5-function.md
-	112: "todo",    // hash-sha1-function.md
-	113: "todo",    // hash-sha256-function.md
 	114: "dropped", // hll-merge-function.md
 	131: "todo",    // ipv4-range-to-cidr-list-function.md
 	179: "dropped", // merge-tdigest-function.md
@@ -47,7 +44,6 @@ var docKnown = map[int]string{
 	242: "dropped", // rank-tdigest-function.md
 	243: "dropped", // reduce-operator.md
 	244: "dropped", // reduce-operator.md
-	248: "todo",    // reverse-function.md
 	270: "dropped", // sliding-window-counts-plugin.md
 	274: "todo",    // startofweek-function.md
 	296: "todo",    // todatetime-function.md

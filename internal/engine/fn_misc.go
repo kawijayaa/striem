@@ -90,7 +90,7 @@ func hashBytes(v any) ([]byte, bool) {
 	case nil:
 		return nil, false
 	}
-	return []byte(value.ToString(v)), true
+	return []byte(fullText(v)), true
 }
 
 // MaxDecompressed bounds what the decompression functions produce, so a

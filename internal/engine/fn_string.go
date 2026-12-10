@@ -23,6 +23,15 @@ func str(v any) string {
 	return toStr(v)
 }
 
+// fullText is the text of v with a datetime in its full 7-digit fraction
+// form, which reverse() and the hash functions use.
+func fullText(v any) string {
+	if d, ok := v.(value.DatetimeValue); ok {
+		return d.Time().Format("2006-01-02T15:04:05.0000000Z")
+	}
+	return str(v)
+}
+
 func runes(s string) []rune { return []rune(s) }
 
 // constRegex compiles a constant regular expression argument once.
@@ -55,7 +64,7 @@ func init() {
 	register("toupper", 1, 1, ret(value.String), func(a []any) any { return strings.ToUpper(str(a[0])) })
 	register("tostring", 1, 1, ret(value.String), func(a []any) any { return str(a[0]) })
 	register("reverse", 1, 1, ret(value.String), func(a []any) any {
-		r := runes(str(a[0]))
+		r := runes(fullText(a[0]))
 		for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
 			r[i], r[j] = r[j], r[i]
 		}
