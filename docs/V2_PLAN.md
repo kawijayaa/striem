@@ -36,6 +36,16 @@ v1, which keeps working so its output can serve as the reference.
   replaces the SQLite interrupt loop, the heap limit and the authorizer.
 - **Progress:** answers, solves and cooldowns in one JSON file, written
   atomically under a mutex.
+- **Data size:** up to about 3 GB of raw input per deployment, which is why
+  the columns are memory-mapped rather than held in memory.
+- **Design:** v2 drops the requirement that the interface feel familiar to
+  Microsoft Sentinel users. It keeps the KQL-first workflow and the usual
+  run shortcuts. `PRODUCT.md` and `DESIGN.md` are rewritten in Phase 4.
+- **Dropped from v1:** the native Kusto proxy and console, the
+  query-parameters API with `declare query_parameters`, and the mobile layout.
+  v2 is desktop only. Vim mode stays, loaded on demand.
+- **No progress migration:** v2 is deployed between events, so there is no
+  v1 export tool.
 - **Unchanged:** manifest YAML format, access key, CSRF checks, the fair
   per-client limiter, escalating answer cooldown and flag unlock.
 
@@ -64,15 +74,19 @@ v1, which keeps working so its output can serve as the reference.
     `arg_max`/`arg_min`, `make_list`/`make_set`, `*if` variants), and the
     string, datetime, dynamic, regex, base64, URL, hash and IPv4/IPv6
     functions.
-- **Tier 2, if time allows:** `scan`, `sequence_detect`, `partition`, `pivot`,
-  `narrow`, `parse_command_line`, `parse_path`, `parse_user_agent`, punycode.
+- **Tier 2, required, after Tier 1:** `scan`, `sequence_detect`, `partition`,
+  `pivot`, `narrow`, `parse_command_line`, `parse_path`, `parse_user_agent`
+  (through uap-go, which fits the binary budget), punycode.
 - **Dropped:** hll/tdigest sketches (exact counts are cheap), `reduce`,
   `sliding_window_counts`, `declare pattern`, most `set` options, management
-  commands other than `.show tables`, the native Kusto proxy and the
-  query-parameters API.
+  commands other than `.show tables`, and `declare query_parameters`.
 
-**Release gate:** every Tier 1 item in the golden corpus matches exactly, and
-at least 85% of the whole corpus matches.
+**Golden corpus:** v1's output for the 330 passing documentation examples,
+the e2e queries, and about 100 realistic hunts written against the bundled
+sample datasets (UAL, Sysmon, Suricata, EVTX).
+
+**Release gate:** every Tier 1 and Tier 2 item in the corpus matches exactly,
+and at least 85% of the whole corpus matches.
 
 ## Interface
 
@@ -104,8 +118,8 @@ nanosecond-padded timestamps.
 - Square corners and 1 px rules; no cards, shadows or gradients.
 - One neutral ramp plus one accent, used for focus and selection only. Red and
   green for errors and solves only. At most 4 syntax colors.
-- A light variant from the same CSS variables, following
-  `prefers-color-scheme`.
+- Dark and light themes from the same CSS variables, following
+  `prefers-color-scheme`, both checked for contrast.
 - Type: a self-hosted, subset custom Iosevka build. Iosevka Term for the query
   and the data, Iosevka Aile for the interface.
 
@@ -115,8 +129,8 @@ Tailwind; one hand-written stylesheet.
 
 ## Phases
 
-0. **Baseline.** Golden outputs from v1 for the 330 passing documentation
-   examples, the e2e queries and a set of real CTF hunts. Benchmarks on the
+0. **Baseline.** Write the ~100 hunts; record golden outputs from v1 for the
+   whole corpus. Benchmarks on the
    3 GB dataset. A usage-weighted list of KQL features.
 1. **Storage and ingest.** JSON, NDJSON, CSV, EVTX and gzip into segments;
    type inference; field discovery; term index; cached by content hash.
@@ -128,13 +142,4 @@ Tailwind; one hand-written stylesheet.
 5. **Tier 2.**
 6. **Hardening and cutover.**
    - Docker smoke test and a load test on the 3 GB dataset.
-   - `striem export-progress` in v1, imported by v2.
    - Move `next/` to the repository root and rewrite its import paths.
-
-## Open questions
-
-1. Drop the requirement in `PRODUCT.md` and `DESIGN.md` that the interface
-   feel familiar to Microsoft Sentinel users, keeping only the KQL-first
-   workflow?
-2. Largest dataset per deployment. Is 3 GB the ceiling?
-3. Drop the native Kusto proxy, the query-parameters API and the mobile layout?
