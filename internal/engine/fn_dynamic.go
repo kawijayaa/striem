@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"math"
 	"regexp"
 	"sort"
@@ -18,6 +19,33 @@ const MaxArrayBuild = 1 << 20
 func array(v any) ([]any, bool) {
 	a, ok := v.([]any)
 	return a, ok
+}
+
+// arrays reads values that must all be arrays.
+func arrays(values []any) ([][]any, bool) {
+	out := make([][]any, len(values))
+	for k, v := range values {
+		x, ok := array(v)
+		if !ok {
+			return nil, false
+		}
+		out[k] = x
+	}
+	return out, true
+}
+
+func bagOf(v any) (value.Bag, bool) {
+	b, ok := v.(value.Bag)
+	return b, ok
+}
+
+// hashKeys gives the set of an array's values, by their hash keys.
+func hashKeys(x []any) map[string]bool {
+	keys := make(map[string]bool, len(x))
+	for _, v := range x {
+		keys[string(value.HashKey(nil, v))] = true
+	}
+	return keys
 }
 
 func parseJSONValue(v any) any {
@@ -54,12 +82,7 @@ func init() {
 			return value.TypeOf(a[0])
 		}, nil
 	})
-	register("array_length arraylength", 1, 1, ret(value.Long), func(a []any) any {
-		if x, ok := array(a[0]); ok {
-			return int64(len(x))
-		}
-		return nil
-	})
+	register("array_length arraylength", 1, 1, ret(value.Long), typed1(array, func(x []any) any { return int64(len(x)) }))
 	register("array_concat", 1, 64, ret(value.Dynamic), func(a []any) any {
 		out := []any{}
 		for _, v := range a {
@@ -74,11 +97,10 @@ func init() {
 		}
 		return out
 	})
-	register("array_slice", 3, 3, ret(value.Dynamic), func(a []any) any {
-		x, ok := array(a[0])
+	register("array_slice", 3, 3, ret(value.Dynamic), typedRest(array, func(x []any, a []any) any {
 		start, ok1 := toLong(a[1])
 		end, ok2 := toLong(a[2])
-		if !ok || !ok1 || !ok2 {
+		if !ok1 || !ok2 {
 			return nil
 		}
 		n := int64(len(x))
@@ -94,12 +116,8 @@ func init() {
 			return []any{}
 		}
 		return append([]any{}, x[start:end+1]...)
-	})
-	register("array_index_of", 2, 5, ret(value.Long), func(a []any) any {
-		x, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	}))
+	register("array_index_of", 2, 5, ret(value.Long), typedRest(array, func(x []any, a []any) any {
 		return nthIndex(a[2:], len(x), true, func(from, to int) (int, int) {
 			for k := from; k < to; k++ {
 				if x[k] != nil && a[1] != nil && value.Equal(x[k], a[1]) {
@@ -108,18 +126,14 @@ func init() {
 			}
 			return -1, 0
 		})
-	})
-	register("array_reverse", 1, 1, ret(value.Dynamic), func(a []any) any {
-		x, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	}))
+	register("array_reverse", 1, 1, ret(value.Dynamic), typed1(array, func(x []any) any {
 		out := make([]any, len(x))
 		for k, v := range x {
 			out[len(x)-1-k] = v
 		}
 		return out
-	})
+	}))
 	// The sorts reorder further arrays like the first; nulls_last is an
 	// optional last Boolean.
 	sorter := func(desc bool) func([]any) any {
@@ -128,10 +142,11 @@ func init() {
 			if b, ok := a[len(a)-1].(bool); ok && len(a) > 1 {
 				nullsLast, a = b, a[:len(a)-1]
 			}
-			x, ok := array(a[0])
+			lists, ok := arrays(a)
 			if !ok {
 				return nil
 			}
+			x := lists[0]
 			order := make([]int, len(x))
 			for k := range order {
 				order[k] = k
@@ -141,15 +156,11 @@ func init() {
 				if p == nil || q == nil {
 					return p != q && (p == nil) != nullsLast
 				}
-				if desc {
-					return value.Compare(p, q) > 0
-				}
-				return value.Compare(p, q) < 0
+				return better(value.Compare(p, q), desc)
 			})
-			out := make([]any, len(a))
-			for k, v := range a {
-				y, ok := array(v)
-				if !ok || len(y) != len(x) {
+			out := make([]any, len(lists))
+			for k, y := range lists {
+				if len(y) != len(x) {
 					return nil
 				}
 				sorted := make([]any, len(y))
@@ -166,11 +177,7 @@ func init() {
 	}
 	register("array_sort_asc", 1, -1, ret(value.Dynamic), sorter(false))
 	register("array_sort_desc", 1, -1, ret(value.Dynamic), sorter(true))
-	register("array_sum", 1, 1, ret(value.Real), func(a []any) any {
-		x, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	register("array_sum", 1, 1, ret(value.Real), typed1(array, func(x []any) any {
 		sum := 0.0
 		for _, v := range x {
 			f, ok := toReal(v)
@@ -180,12 +187,8 @@ func init() {
 			sum += f
 		}
 		return sum
-	})
-	register("array_iff array_iif", 3, 3, ret(value.Dynamic), func(a []any) any {
-		conditions, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	}))
+	register("array_iff array_iif", 3, 3, ret(value.Dynamic), typedRest(array, func(conditions []any, a []any) any {
 		pick := func(v any, k int) any {
 			if x, ok := array(v); ok {
 				if k < len(x) {
@@ -204,26 +207,11 @@ func init() {
 			}
 		}
 		return out
-	})
-	rotate := func(left bool) func([]any) any {
-		return func(a []any) any {
-			x, ok := array(a[0])
-			n, ok2 := toLong(a[1])
-			if !ok || !ok2 {
-				return nil
-			}
-			if len(x) == 0 {
-				return []any{}
-			}
-			if !left {
-				n = -n
-			}
-			shift := int(((n % int64(len(x))) + int64(len(x))) % int64(len(x)))
-			return append(append([]any{}, x[shift:]...), x[:shift]...)
-		}
-	}
-	register("array_rotate_left", 2, 2, ret(value.Dynamic), rotate(true))
-	register("array_rotate_right", 2, 2, ret(value.Dynamic), rotate(false))
+	}))
+	register("array_rotate_left", 2, 2, ret(value.Dynamic), typed2(array, toLong, rotate))
+	register("array_rotate_right", 2, 2, ret(value.Dynamic), typed2(array, toLong, func(x []any, n int64) any {
+		return rotate(x, -n)
+	}))
 	shift := func(left bool) func([]any) any {
 		return func(a []any) any {
 			x, ok := array(a[0])
@@ -252,11 +240,7 @@ func init() {
 	}
 	register("array_shift_left", 2, 3, ret(value.Dynamic), shift(true))
 	register("array_shift_right", 2, 3, ret(value.Dynamic), shift(false))
-	register("array_split", 2, 2, ret(value.Dynamic), func(a []any) any {
-		x, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	register("array_split", 2, 2, ret(value.Dynamic), typedRest(array, func(x []any, a []any) any {
 		var indexes []int64
 		if list, ok := array(a[1]); ok {
 			for _, v := range list {
@@ -277,23 +261,15 @@ func init() {
 			start = i
 		}
 		return append(out, append([]any{}, x[start:]...))
-	})
-	register("bag_keys", 1, 1, ret(value.Dynamic), func(a []any) any {
-		bag, ok := a[0].(value.Bag)
-		if !ok {
-			return nil
-		}
+	}))
+	register("bag_keys", 1, 1, ret(value.Dynamic), typed1(bagOf, func(bag value.Bag) any {
 		out := []any{}
 		for _, k := range bag.Keys() {
 			out = append(out, k)
 		}
 		return out
-	})
-	register("bag_has_key", 2, 2, ret(value.Bool), func(a []any) any {
-		bag, ok := a[0].(value.Bag)
-		if !ok {
-			return nil
-		}
+	}))
+	register("bag_has_key", 2, 2, ret(value.Bool), typedRest(bagOf, func(bag value.Bag, a []any) any {
 		key := str(a[1])
 		if _, found := bag[key]; found {
 			return true
@@ -304,14 +280,11 @@ func init() {
 			return found
 		}
 		return false
-	})
+	}))
 	register("bag_merge", 1, 64, ret(value.Dynamic), func(a []any) any {
 		out := value.Bag{}
 		for _, v := range a {
-			bag, ok := v.(value.Bag)
-			if !ok {
-				continue
-			}
+			bag, _ := bagOf(v)
 			for k, item := range bag {
 				if _, exists := out[k]; !exists {
 					out[k] = item
@@ -320,12 +293,7 @@ func init() {
 		}
 		return out
 	})
-	register("bag_remove_keys", 2, 2, ret(value.Dynamic), func(a []any) any {
-		bag, ok := a[0].(value.Bag)
-		keys, ok2 := array(a[1])
-		if !ok || !ok2 {
-			return nil
-		}
+	register("bag_remove_keys", 2, 2, ret(value.Dynamic), typed2(bagOf, array, func(bag value.Bag, keys []any) any {
 		for _, k := range keys {
 			path := []string{str(k)}
 			if strings.HasPrefix(path[0], "$") {
@@ -339,39 +307,27 @@ func init() {
 			}
 		}
 		return bag
-	})
-	register("bag_set_key", 3, 3, ret(value.Dynamic), func(a []any) any {
-		bag, ok := a[0].(value.Bag)
-		if !ok {
-			return nil
-		}
-		out := value.Bag{}
-		for k, v := range bag {
-			out[k] = v
+	}))
+	register("bag_set_key", 3, 3, ret(value.Dynamic), typedRest(bagOf, func(bag value.Bag, a []any) any {
+		out := maps.Clone(bag)
+		if out == nil {
+			out = value.Bag{}
 		}
 		out[str(a[1])] = a[2]
 		return out
-	})
-	register("bag_zip", 2, 2, ret(value.Dynamic), func(a []any) any {
-		keys, ok1 := array(a[0])
-		values, ok2 := array(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
+	}))
+	register("bag_zip", 2, 2, ret(value.Dynamic), typed2(array, array, func(keys, values []any) any {
 		out := value.Bag{}
 		for k, key := range keys {
-			s, ok := key.(string)
-			if !ok {
-				continue
-			}
-			if k < len(values) {
-				out[s] = values[k]
-			} else {
+			if s, ok := key.(string); ok {
 				out[s] = nil
+				if k < len(values) {
+					out[s] = values[k]
+				}
 			}
 		}
 		return out
-	})
+	}))
 	register("pack bag_pack pack_dictionary", 0, 128, ret(value.Dynamic), func(a []any) any {
 		if len(a)%2 != 0 {
 			return nil
@@ -383,61 +339,45 @@ func init() {
 		return out
 	})
 	register("pack_array", 0, 256, ret(value.Dynamic), func(a []any) any { return append([]any{}, a...) })
-	register("set_has_element", 2, 2, ret(value.Bool), func(a []any) any {
-		x, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	register("set_has_element", 2, 2, ret(value.Bool), typedRest(array, func(x []any, a []any) any {
 		for _, v := range x {
 			if v != nil && a[1] != nil && value.Equal(v, a[1]) {
 				return true
 			}
 		}
 		return false
-	})
+	}))
+	// set_union keeps the distinct values of every array; set_intersect
+	// and set_difference those of the first that are in all or none of the
+	// others.
 	setOp := func(op string) func([]any) any {
 		return func(a []any) any {
-			var sets [][]any
-			for _, v := range a {
-				x, ok := array(v)
-				if !ok {
-					return nil
-				}
-				sets = append(sets, x)
+			sets, ok := arrays(a)
+			if !ok {
+				return nil
 			}
-			key := func(v any) string { return string(value.HashKey(nil, v)) }
-			out := []any{}
-			seen := map[string]bool{}
-			switch op {
-			case "union":
-				for _, s := range sets {
-					for _, v := range s {
-						if k := key(v); !seen[k] {
-							seen[k] = true
-							out = append(out, v)
-						}
-					}
-				}
-			case "intersect", "difference":
-				others := make([]map[string]bool, len(sets)-1)
-				for k, s := range sets[1:] {
-					others[k] = map[string]bool{}
-					for _, v := range s {
-						others[k][key(v)] = true
-					}
-				}
-				for _, v := range sets[0] {
-					k := key(v)
-					if seen[k] {
-						continue
-					}
+			candidates, others := sets[:1], make([]map[string]bool, len(sets)-1)
+			if op == "union" {
+				candidates, others = sets, nil
+			}
+			for k := range others {
+				others[k] = hashKeys(sets[k+1])
+			}
+			out, seen := []any{}, map[string]bool{}
+			for _, s := range candidates {
+				for _, v := range s {
+					k := string(value.HashKey(nil, v))
 					in := 0
 					for _, o := range others {
 						if o[k] {
 							in++
 						}
 					}
-					if (op == "intersect" && in == len(others)) || (op == "difference" && in == 0) {
+					keep := in == len(others)
+					if op == "difference" {
+						keep = in == 0
+					}
+					if keep && !seen[k] {
 						seen[k] = true
 						out = append(out, v)
 					}
@@ -449,71 +389,36 @@ func init() {
 	register("set_union", 2, 64, ret(value.Dynamic), setOp("union"))
 	register("set_intersect", 2, 64, ret(value.Dynamic), setOp("intersect"))
 	register("set_difference", 2, 64, ret(value.Dynamic), setOp("difference"))
-	register("set_equals", 2, 2, ret(value.Bool), func(a []any) any {
-		x, ok1 := array(a[0])
-		y, ok2 := array(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
-		sx, sy := map[string]bool{}, map[string]bool{}
-		for _, v := range x {
-			sx[string(value.HashKey(nil, v))] = true
-		}
-		for _, v := range y {
-			sy[string(value.HashKey(nil, v))] = true
-		}
-		if len(sx) != len(sy) {
-			return false
-		}
-		for k := range sx {
-			if !sy[k] {
-				return false
-			}
-		}
-		return true
-	})
-	register("jaccard_index", 2, 2, ret(value.Real), func(a []any) any {
-		x, ok1 := array(a[0])
-		y, ok2 := array(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
-		sx, sy := map[string]bool{}, map[string]bool{}
-		for _, v := range x {
-			sx[string(value.HashKey(nil, v))] = true
-		}
-		for _, v := range y {
-			sy[string(value.HashKey(nil, v))] = true
-		}
-		union := len(sx)
+	register("set_equals", 2, 2, ret(value.Bool), typed2(array, array, func(x, y []any) any {
+		return maps.Equal(hashKeys(x), hashKeys(y))
+	}))
+	register("jaccard_index", 2, 2, ret(value.Real), typed2(array, array, func(x, y []any) any {
+		sx, sy := hashKeys(x), hashKeys(y)
 		inter := 0
 		for k := range sy {
 			if sx[k] {
 				inter++
-			} else {
-				union++
 			}
 		}
+		union := len(sx) + len(sy) - inter
 		if union == 0 {
 			return nil
 		}
 		return float64(inter) / float64(union)
-	})
+	}))
 	register("zip", 2, 64, ret(value.Dynamic), func(a []any) any {
-		var arrays [][]any
+		lists, ok := arrays(a)
+		if !ok {
+			return nil
+		}
 		longest := 0
-		for _, v := range a {
-			x, ok := array(v)
-			if !ok {
-				return nil
-			}
-			arrays = append(arrays, x)
+		for _, x := range lists {
 			longest = max(longest, len(x))
 		}
 		out := make([]any, longest)
 		for k := range out {
-			row := make([]any, len(arrays))
-			for j, x := range arrays {
+			row := make([]any, len(lists))
+			for j, x := range lists {
 				if k < len(x) {
 					row[j] = x[k]
 				}
@@ -599,28 +504,43 @@ func init() {
 	})
 	register("extract_json extractjson", 2, 3, func(args []*cexpr) value.Type {
 		if len(args) == 3 {
-			if t, ok := args[2].eval(0).(string); ok {
-				if typ, ok := value.ParseType(t); ok {
-					return outputType(typ)
-				}
+			if t, ok := typeName(args[2].eval(0)); ok {
+				return t
 			}
 		}
 		return value.String
 	}, func(a []any) any {
-		doc := parseJSONValue(a[1])
-		v, found := jsonPath(doc, str(a[0]))
+		v, found := jsonPath(parseJSONValue(a[1]), str(a[0]))
 		if !found {
 			return nil
 		}
 		if len(a) == 3 {
-			if t, ok := a[2].(string); ok {
-				if typ, ok := value.ParseType(t); ok {
-					return value.Convert(v, outputType(typ))
-				}
+			if t, ok := typeName(a[2]); ok {
+				return value.Convert(v, t)
 			}
 		}
 		return value.ToString(v)
 	})
+}
+
+// typeName reads a type argument, such as typeof(long), as the type of
+// the values it makes.
+func typeName(v any) (value.Type, bool) {
+	s, ok := v.(string)
+	if !ok {
+		return value.Dynamic, false
+	}
+	t, ok := value.ParseType(s)
+	return outputType(t), ok
+}
+
+// rotate rotates x left by n.
+func rotate(x []any, n int64) any {
+	if len(x) == 0 {
+		return []any{}
+	}
+	shift := int(((n % int64(len(x))) + int64(len(x))) % int64(len(x)))
+	return append(append([]any{}, x[shift:]...), x[:shift]...)
 }
 
 var jsonPathStep = regexp.MustCompile(`\.([^.\[]+)|\['([^']*)'\]|\["([^"]*)"\]`)
