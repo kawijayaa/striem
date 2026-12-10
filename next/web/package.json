@@ -5,7 +5,8 @@
   "scripts": {
     "build": "tsc --noEmit && vite build && node scripts/compress.mjs",
     "check": "tsc --noEmit",
-    "budget": "node scripts/budget.mjs"
+    "budget": "node scripts/budget.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.4",
@@ -16,6 +17,8 @@
     "@replit/codemirror-vim": "^6.3.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.10.0",
+    "@playwright/test": "1.63.0",
     "typescript": "^7.0.2",
     "vite": "^8.1.5"
   }

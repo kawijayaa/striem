@@ -1,0 +1,132 @@
+import { expect, test, type Page } from '@playwright/test';
+
+async function open(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page.locator('.top .name')).toHaveText('Browser test');
+  await expect(page.locator('.status .smsg')).toHaveText(/^3 rows ·/);
+}
+
+async function setQuery(page: Page, text: string): Promise<void> {
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await page.locator('.cm-content').pressSequentially(text, { delay: 5 });
+  await page.keyboard.press('Escape');
+}
+
+test('runs the starting query and shows the rail', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.rail .ritem', { hasText: 'Telemetry' })).toContainText('3');
+  await expect(page.locator('.ghead .hname').first()).toHaveText('TimeGenerated');
+  await expect(page.locator('.grow')).toHaveCount(3);
+  await expect(page.locator('.histogram')).toBeVisible();
+  // Datetimes drop the nanosecond padding and dim trailing zeros.
+  await expect(page.locator('.grow[data-r="0"] .gcell[data-c="0"]')).toHaveText('2024-01-01 00:00:00.000');
+});
+
+test('renders data as text, never as markup', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry | where host == "gamma" | project details');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row ·/);
+  await expect(page.locator('.gcell').first()).toContainText('<img src=x');
+  expect(await page.evaluate(() => (window as unknown as { injected?: number }).injected)).toBeUndefined();
+  await expect(page.locator('.results img')).toHaveCount(0);
+});
+
+test('completes names and underlines errors', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry\n| where ho');
+  await page.locator('.cm-content').press('o');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('.complete .opt').first()).toContainText('host');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.cm-content')).toContainText('| where host');
+  await page.keyboard.type(' == ');
+  await expect(page.locator('.cm-diag')).toHaveCount(1, { timeout: 5000 });
+  await expect(page.locator('.status .sdiag')).not.toBeEmpty();
+  await page.keyboard.type('"beta"');
+  await expect(page.locator('.cm-diag')).toHaveCount(0, { timeout: 5000 });
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row ·/);
+});
+
+test('runs the block under the cursor', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry | count\n\nTelemetry | take 1');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.ghead .hname')).toHaveText(['Count']);
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Shift+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row ·/);
+});
+
+test('sorts, inspects and refines from a row', async ({ page }) => {
+  await open(page);
+  await page.locator('.hcell', { hasText: 'score' }).click();
+  await expect(page.locator('.grow[data-r="0"]')).toContainText('beta');
+  await page.locator('.grow[data-r="0"] .gcell').first().click();
+  await expect(page.locator('.inspector')).toBeVisible();
+  await page.locator('.node .ikey').getByText('host', { exact: true }).click();
+  await page.keyboard.press('-');
+  await expect(page.locator('.cm-content')).toContainText('| where host != "beta"');
+  await expect(page.locator('.status .smsg')).toHaveText(/^2 rows ·/);
+  await page.locator('.grow[data-r="0"] .gcell').first().click();
+  await page.locator('.node', { has: page.locator('.ikey').getByText('details', { exact: true }) }).locator('.twisty').click();
+  await page.locator('.node .ikey').getByText('action', { exact: true }).click();
+  await page.keyboard.press('p');
+  await expect(page.locator('.cm-content')).toContainText('| extend details_action = details.action');
+  await expect(page.locator('.ghead .hname').last()).toHaveText('details_action');
+});
+
+test('palette opens tables and switches the theme', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('.palette')).toBeVisible();
+  await page.keyboard.type('theme');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', /dark|light/);
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('Telemetry');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.cm-content')).toContainText('Telemetry| take 100');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.palette')).toBeHidden();
+});
+
+test('histogram drag sets the time range', async ({ page }) => {
+  await open(page);
+  const box = (await page.locator('.histogram').boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('.top .range')).not.toHaveText('All time');
+  await expect(page.locator('.status .smsg')).toContainText('range');
+  await page.locator('.top .range').click();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.top .range')).toHaveText('All time');
+});
+
+test('answers tasks and reveals the flag', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.top .task')).toContainText('0/2');
+  await page.locator('.results .grid').focus();
+  await page.keyboard.press('t');
+  const answer = page.getByRole('textbox', { name: /Answer to/ });
+  await answer.fill('wrong');
+  await answer.press('Enter');
+  await expect(page.locator('.tstatus')).toContainText('Not correct');
+  await expect(page.locator('.tsubmit')).toBeDisabled();
+  await expect(page.locator('.tsubmit')).toBeEnabled({ timeout: 5000 });
+  await page.getByRole('textbox', { name: /Answer to/ }).fill('ALPHA');
+  await page.getByRole('textbox', { name: /Answer to/ }).press('Enter');
+  await expect(page.locator('.tsolved')).toContainText('Solved');
+  await page.locator('.tsolved button').click();
+  await page.getByRole('textbox', { name: /Answer to/ }).fill('alice');
+  await page.getByRole('textbox', { name: /Answer to/ }).press('Enter');
+  await expect(page.locator('.flag')).toHaveText('flag{v2_browser}');
+  await expect(page.locator('.top .task')).toContainText('2/2');
+});
