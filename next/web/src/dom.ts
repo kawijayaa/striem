@@ -35,7 +35,23 @@ export async function copyText(text: string): Promise<boolean> {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    return false;
+    // The Clipboard API needs a secure context; CTF deployments are often
+    // served over plain HTTP, where only the legacy command works.
+    const area = h('textarea', { 'aria-hidden': 'true', readonly: true });
+    area.value = text;
+    area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+    const focused = document.activeElement as HTMLElement | null;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    focused?.focus();
+    return ok;
   }
 }
 
