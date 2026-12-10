@@ -2,8 +2,9 @@ package value
 
 import (
 	"errors"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -364,14 +365,7 @@ func AppendJSON(b []byte, v any) []byte {
 }
 
 // Keys returns the bag's keys in sorted order.
-func (b Bag) Keys() []string {
-	keys := make([]string, 0, len(b))
-	for k := range b {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
+func (b Bag) Keys() []string { return slices.Sorted(maps.Keys(b)) }
 
 // JSON renders v as JSON text.
 func JSON(v any) string { return string(AppendJSON(nil, v)) }

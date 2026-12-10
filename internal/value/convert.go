@@ -1,6 +1,7 @@
 package value
 
 import (
+	"cmp"
 	"math"
 	"strconv"
 	"strings"
@@ -217,22 +218,22 @@ func rank(v any) int {
 }
 
 // Compare orders two values; nulls sort first. Numbers compare across
-// int64 and float64.
+// int64 and float64, and NaN sorts before every number.
 func Compare(a, b any) int {
 	switch x := a.(type) {
 	case int64:
 		switch y := b.(type) {
 		case int64:
-			return cmp3(x, y)
+			return cmp.Compare(x, y)
 		case float64:
-			return cmpFloat(float64(x), y)
+			return cmp.Compare(float64(x), y)
 		}
 	case float64:
 		switch y := b.(type) {
 		case float64:
-			return cmpFloat(x, y)
+			return cmp.Compare(x, y)
 		case int64:
-			return cmpFloat(x, float64(y))
+			return cmp.Compare(x, float64(y))
 		}
 	case string:
 		if y, ok := b.(string); ok {
@@ -240,20 +241,20 @@ func Compare(a, b any) int {
 		}
 	case DatetimeValue:
 		if y, ok := b.(DatetimeValue); ok {
-			return cmp3(x, y)
+			return cmp.Compare(x, y)
 		}
 	case TimespanValue:
 		if y, ok := b.(TimespanValue); ok {
-			return cmp3(x, y)
+			return cmp.Compare(x, y)
 		}
 	case bool:
 		if y, ok := b.(bool); ok {
-			return cmp3(b2i(x), b2i(y))
+			return cmp.Compare(b2i(x), b2i(y))
 		}
 	}
 	ra, rb := rank(a), rank(b)
 	if ra != rb {
-		return cmp3(ra, rb)
+		return cmp.Compare(ra, rb)
 	}
 	if ra >= 6 {
 		return strings.Compare(JSON(a), JSON(b))
@@ -266,36 +267,6 @@ func b2i(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-func cmp3[T int | int64 | DatetimeValue | TimespanValue](a, b T) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
-}
-
-func cmpFloat(a, b float64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	case a == b:
-		return 0
-	}
-	// NaN sorts before every number.
-	an, bn := math.IsNaN(a), math.IsNaN(b)
-	switch {
-	case an && bn:
-		return 0
-	case an:
-		return -1
-	}
-	return 1
 }
 
 // Equal reports whether two non-null values are equal, comparing numbers
