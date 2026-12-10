@@ -18,10 +18,12 @@ type scalarFn struct {
 	call     func(args []any) any
 	// prepare builds the call from the compiled arguments, so constant
 	// arguments such as regular expressions are processed once.
-	prepare func(n *syntax.CallExpression, args []*cexpr) (func(args []any) any, error)
+	prepare prepareFn
 	// volatile functions are not folded into constants.
 	volatile bool
 }
+
+type prepareFn = func(n *syntax.CallExpression, args []*cexpr) (func(args []any) any, error)
 
 var scalarFns = map[string]*scalarFn{}
 
@@ -46,7 +48,7 @@ func register(names string, min, max int, r func([]*cexpr) value.Type, call func
 	return f
 }
 
-func registerPrepared(names string, min, max int, r func([]*cexpr) value.Type, prepare func(n *syntax.CallExpression, args []*cexpr) (func(args []any) any, error)) *scalarFn {
+func registerPrepared(names string, min, max int, r func([]*cexpr) value.Type, prepare prepareFn) *scalarFn {
 	f := register(names, min, max, r, nil)
 	f.prepare = prepare
 	return f
