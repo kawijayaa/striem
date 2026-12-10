@@ -1,0 +1,398 @@
+// name: ual-count
+UAL | count
+// name: ual-operations
+UAL | summarize count() by Operations | sort by count_ desc, Operations asc
+// name: ual-failed-ip
+UAL | where Operations == "UserLoginFailed" | summarize Failures = count() by IP = tostring(AuditData.ClientIP) | top 5 by Failures desc
+// name: ual-users
+UAL | distinct UserIds | sort by UserIds asc
+// name: ual-take-project
+UAL | project TimeGenerated, UserIds, Operations | sort by TimeGenerated asc | take 10
+// name: ual-auditdata-paths
+UAL | extend ip = tostring(AuditData.ClientIP), wl = tostring(AuditData.Workload) | summarize n = count() by wl, ip | sort by n desc, wl asc, ip asc
+// name: ual-time-bin
+UAL | summarize count() by bin(TimeGenerated, 1h) | sort by TimeGenerated asc
+// name: ual-first-last
+UAL | summarize first = min(TimeGenerated), last = max(TimeGenerated) by UserIds | sort by UserIds asc
+// name: ual-arg-max
+UAL | summarize arg_max(TimeGenerated, Operations, AuditData) by UserIds | sort by UserIds asc
+// name: ual-dcount
+UAL | summarize dcount(Operations), dcount(UserIds)
+// name: ual-make-set
+UAL | summarize ops = make_set(Operations) by UserIds | extend n = array_length(ops) | project UserIds, n | sort by UserIds asc
+// name: ual-countif
+UAL | summarize failed = countif(Operations == "UserLoginFailed"), ok = countif(Operations == "UserLoggedIn") by UserIds | sort by UserIds asc
+// name: ual-has
+UAL | where AuditData has "198.51.100.77" | count
+// name: ual-contains
+UAL | where UserIds contains "casey" | summarize count() by Operations | sort by Operations asc
+// name: ual-startswith
+UAL | where Operations startswith "User" | distinct Operations | sort by Operations asc
+// name: ual-in
+UAL | where Operations in ("UserLoginFailed", "UserLoggedIn") | count
+// name: ual-not-in
+UAL | where Operations !in ("UserLoginFailed", "UserLoggedIn") | summarize count() by Operations | sort by Operations asc
+// name: ual-in-ci
+UAL | where Operations in~ ("userloginfailed") | count
+// name: ual-regex
+UAL | where UserIds matches regex @"^[a-c]" | distinct UserIds | sort by UserIds asc
+// name: ual-extract
+UAL | extend domain = extract(@"@(.+)$", 1, UserIds) | summarize count() by domain | sort by domain asc
+// name: ual-parse
+UAL | parse UserIds with user "@" domain | project user, domain | distinct user, domain | sort by user asc
+// name: ual-split
+UAL | extend parts = split(UserIds, "@") | project u = tostring(parts[0]) | distinct u | sort by u asc
+// name: ual-strcat
+UAL | take 3 | project s = strcat(Operations, ":", UserIds) | sort by s asc
+// name: ual-iff-case
+UAL | extend kind = case(Operations == "UserLoginFailed", "fail", Operations == "UserLoggedIn", "ok", "other") | summarize count() by kind | sort by kind asc
+// name: ual-iff
+UAL | summarize n = count() by failed = iff(Operations == "UserLoginFailed", true, false) | sort by failed asc
+// name: ual-bag-keys
+UAL | take 1 | project k = bag_keys(AuditData)
+// name: ual-mv-expand
+UAL | take 2 | project Id = tostring(AuditData.Id), k = bag_keys(AuditData) | mv-expand k to typeof(string) | summarize count() by Id
+// name: ual-join-self
+UAL | where Operations == "UserLoginFailed" | summarize fails = count() by UserIds | join kind=inner (UAL | where Operations == "UserLoggedIn" | summarize logins = count() by UserIds) on UserIds | project UserIds, fails, logins | sort by UserIds asc
+// name: ual-leftouter
+UAL | summarize n = count() by UserIds | join kind=leftouter (UAL | where Operations == "UserLoginFailed" | summarize f = count() by UserIds) on UserIds | project UserIds, n, f | sort by UserIds asc
+// name: ual-leftanti
+UAL | distinct UserIds | join kind=leftanti (UAL | where Operations == "UserLoginFailed" | distinct UserIds) on UserIds | sort by UserIds asc
+// name: ual-leftsemi
+UAL | distinct UserIds | join kind=leftsemi (UAL | where Operations == "UserLoginFailed" | distinct UserIds) on UserIds | sort by UserIds asc
+// name: ual-let
+let failed = UAL | where Operations == "UserLoginFailed"; failed | summarize count() by UserIds | sort by UserIds asc
+// name: ual-let-scalar
+let threshold = 3; UAL | summarize n = count() by UserIds | where n > threshold | sort by UserIds asc
+// name: ual-toscalar
+let top_user = toscalar(UAL | summarize count() by UserIds | top 1 by count_ desc | project UserIds); UAL | where UserIds == top_user | count
+// name: ual-materialize
+let m = materialize(UAL | summarize n = count() by Operations); m | join (m | where n > 1) on Operations | project Operations, n | sort by Operations asc
+// name: ual-datetime-parts
+UAL | take 5 | project h = hourofday(TimeGenerated), d = dayofweek(TimeGenerated), y = getyear(TimeGenerated), m = getmonth(TimeGenerated), sod = startofday(TimeGenerated) | sort by h asc
+// name: ual-format-datetime
+UAL | sort by TimeGenerated asc | take 3 | project f = format_datetime(TimeGenerated, "yyyy-MM-dd HH:mm:ss")
+// name: ual-datetime-diff
+UAL | summarize mn = min(TimeGenerated), mx = max(TimeGenerated) | project minutes = datetime_diff("minute", mx, mn), span = mx - mn
+// name: ual-between
+UAL | where TimeGenerated between (datetime(2026-08-04 08:00) .. datetime(2026-08-04 09:00)) | count
+// name: ual-ago
+UAL | where TimeGenerated > ago(36500d) | count
+// name: ual-extend-sequence
+UAL | extend a = 1 | extend b = a + 1 | project a, b | take 1
+// name: ual-project-away
+UAL | project-away RawData, AuditData | take 1 | getschema | project ColumnName
+// name: ual-project-rename
+UAL | project-rename Ops = Operations | summarize count() by Ops | sort by Ops asc
+// name: ual-project-reorder
+UAL | project-reorder Operations, UserIds | take 1 | getschema | project ColumnName | take 3
+// name: ual-top
+UAL | top 3 by TimeGenerated desc | project TimeGenerated, Operations
+// name: ual-distinct-multi
+UAL | distinct Operations, RecordType | sort by Operations asc, RecordType asc
+// name: ual-percentile
+UAL | summarize percentile(toint(ResultIndex), 50), percentiles(toint(ResultIndex), 10, 90)
+// name: ual-avg-sum
+UAL | summarize avg(toint(ResultIndex)), sum(toint(ResultIndex)), stdev(toint(ResultIndex))
+// name: ual-make-list
+UAL | sort by TimeGenerated asc | summarize ops = make_list(Operations, 3) by UserIds | sort by UserIds asc
+// name: ual-search
+search "casey.morgan" | count
+// name: ual-search-table
+search in (UAL) "UserLoggedIn" | count
+// name: ual-union
+union UAL, (UAL | take 1) | count
+// name: ual-union-withsource
+union withsource=T UAL, Sysmon | summarize count() by T | sort by T asc
+// name: ual-parse-json
+UAL | take 1 | extend j = parse_json(tostring(AuditData)) | project t = tostring(j.Operation)
+// name: ual-todynamic-tostring
+UAL | take 1 | project s = tostring(AuditData.ErrorNumber), l = tolong(AuditData.ErrorNumber), t = gettype(AuditData.ErrorNumber)
+// name: ual-row-number
+UAL | sort by TimeGenerated asc | extend rn = row_number() | project rn, Operations | take 5
+// name: ual-prev
+UAL | sort by TimeGenerated asc | extend gap = TimeGenerated - prev(TimeGenerated) | project gap | take 5
+// name: ual-summarize-by-multiple-bin
+UAL | summarize count() by bin(TimeGenerated, 1d), Operations | sort by TimeGenerated asc, Operations asc
+// name: ual-hash
+UAL | take 3 | project h = hash_sha256(UserIds), m = hash_md5(UserIds) | sort by h asc
+// name: ual-base64
+UAL | take 1 | project e = base64_encode_tostring(UserIds), d = base64_decode_tostring(base64_encode_tostring(UserIds))
+// name: ual-count-op
+UAL | where Operations == "UserLoggedIn" | count
+// name: ual-isnotempty
+UAL | where isnotempty(AuditData.LogonError) | count
+// name: ual-isempty
+UAL | where isempty(tostring(AuditData.LogonError)) | count
+// name: ual-mv-apply
+UAL | take 3 | extend arr = pack_array(1, 2, 3) | mv-apply arr to typeof(long) on (summarize s = sum(arr)) | project s
+// name: ual-bag-unpack
+UAL | take 2 | project AuditData | evaluate bag_unpack(AuditData) | getschema | project ColumnName | sort by ColumnName asc
+// name: ual-lookup
+UAL | summarize n = count() by Operations | lookup (datatable(Operations:string, Kind:string)["UserLoginFailed", "bad", "UserLoggedIn", "good"]) on Operations | sort by Operations asc
+// name: sysmon-event-ids
+Sysmon | summarize count() by EventID = toint(Event.System.EventID) | sort by EventID asc
+// name: sysmon-images
+Sysmon | where Event.System.EventID == 1 | summarize count() by Image = tostring(Event.EventData.Image) | top 10 by count_ desc, Image asc
+// name: sysmon-cmdline-powershell
+Sysmon | where Event.System.EventID == 1 and Event.EventData.CommandLine has "powershell" | count
+// name: sysmon-network
+Sysmon | where Event.System.EventID == 3 | summarize count() by DestinationIp = tostring(Event.EventData.DestinationIp) | top 10 by count_ desc, DestinationIp asc
+// name: sysmon-dns
+Sysmon | where Event.System.EventID == 22 | summarize count() by q = tostring(Event.EventData.QueryName) | top 10 by count_ desc, q asc
+// name: sysmon-parent-child
+Sysmon | where Event.System.EventID == 1 | extend p = tostring(Event.EventData.ParentImage), c = tostring(Event.EventData.Image) | summarize count() by p, c | top 15 by count_ desc, p asc, c asc
+// name: sysmon-users
+Sysmon | where Event.System.EventID == 1 | distinct u = tostring(Event.EventData.User) | sort by u asc
+// name: sysmon-hashes
+Sysmon | where Event.System.EventID == 1 | extend h = extract(@"SHA256=([0-9A-F]+)", 1, tostring(Event.EventData.Hashes)) | where isnotempty(h) | summarize dcount(h)
+// name: sysmon-computer
+Sysmon | summarize count() by c = tostring(Event.System.Computer)
+// name: sysmon-time-range
+Sysmon | summarize min(TimeGenerated), max(TimeGenerated)
+// name: sysmon-per-hour
+Sysmon | summarize count() by bin(TimeGenerated, 1h) | sort by TimeGenerated asc
+// name: sysmon-file-create
+Sysmon | where Event.System.EventID == 11 | extend f = tostring(Event.EventData.TargetFilename) | where f endswith ".exe" | summarize count() by f | top 10 by count_ desc, f asc
+// name: sysmon-registry
+Sysmon | where toint(Event.System.EventID) in (12, 13, 14) | summarize count() by t = tostring(Event.EventData.EventType) | sort by t asc
+// name: sysmon-parse-path
+Sysmon | where Event.System.EventID == 1 | extend fn = tostring(parse_path(tostring(Event.EventData.Image)).Filename) | summarize count() by fn | top 10 by count_ desc, fn asc
+// name: sysmon-cmd-length
+Sysmon | where Event.System.EventID == 1 | extend l = strlen(tostring(Event.EventData.CommandLine)) | summarize max(l), avg(l)
+// name: sysmon-guid
+Sysmon | where Event.System.EventID == 1 | summarize dcount(tostring(Event.EventData.ProcessGuid))
+// name: sysmon-tolower
+Sysmon | where Event.System.EventID == 1 | where tolower(tostring(Event.EventData.Image)) has "cmd.exe" | count
+// name: sysmon-has-any
+Sysmon | where Event.EventData.CommandLine has_any ("whoami", "net", "ipconfig") | count
+// name: sysmon-rawdata
+Sysmon | where RawData has "mimikatz" | count
+// name: sysmon-project-path-name
+Sysmon | take 1 | project Event.System.EventID, Event.System.Computer
+// name: sysmon-ports
+Sysmon | where Event.System.EventID == 3 | summarize count() by p = toint(Event.EventData.DestinationPort) | top 10 by count_ desc, p asc
+// name: sysmon-ipv4-private
+Sysmon | where Event.System.EventID == 3 | extend ip = tostring(Event.EventData.DestinationIp) | summarize count() by priv = ipv4_is_private(ip) | sort by priv asc
+// name: suricata-count
+Suricata | count
+// name: suricata-event-types
+Suricata | summarize count() by event_type | sort by count_ desc, event_type asc
+// name: suricata-signatures
+Suricata | where event_type == "alert" | summarize count() by sig = tostring(alert.signature) | top 10 by count_ desc, sig asc
+// name: suricata-top-talkers
+Suricata | summarize count() by src_ip | top 10 by count_ desc, src_ip asc
+// name: suricata-dest-ports
+Suricata | where event_type == "flow" | summarize count() by dest_port | top 10 by count_ desc, dest_port asc
+// name: suricata-http-hosts
+Suricata | where event_type == "http" | summarize count() by h = tostring(http.hostname) | top 10 by count_ desc, h asc
+// name: suricata-user-agents
+Suricata | where event_type == "http" | summarize count() by ua = tostring(http.http_user_agent) | top 10 by count_ desc, ua asc
+// name: suricata-dns
+Suricata | where event_type == "dns" | count
+// name: suricata-tls-sni
+Suricata | where event_type == "tls" | summarize count() by sni = tostring(tls.sni) | top 10 by count_ desc, sni asc
+// name: suricata-bytes
+Suricata | where event_type == "flow" | summarize b = sum(tolong(flow.bytes_toserver) + tolong(flow.bytes_toclient)) by src_ip | top 5 by b desc, src_ip asc
+// name: suricata-severity
+Suricata | where event_type == "alert" | summarize count() by s = toint(alert.severity) | sort by s asc
+// name: suricata-proto
+Suricata | summarize count() by proto | sort by proto asc
+// name: suricata-ip-filter
+Suricata | where src_ip == "10.192.0.83" | summarize count() by event_type | sort by event_type asc
+// name: suricata-ipv4-range
+Suricata | where ipv4_is_in_range(src_ip, "10.0.0.0/8") | count
+// name: suricata-dcount-dest
+Suricata | summarize d = dcount(dest_ip) by src_ip | top 5 by d desc, src_ip asc
+// name: suricata-hourly
+Suricata | summarize count() by bin(TimeGenerated, 1h) | sort by TimeGenerated asc | take 10
+// name: suricata-http-urls
+Suricata | where event_type == "http" and tostring(http.url) contains ".php" | summarize count() by u = tostring(http.url) | top 10 by count_ desc, u asc
+// name: suricata-status
+Suricata | where event_type == "http" | summarize count() by st = toint(http.status) | sort by st asc
+// name: suricata-methods
+Suricata | where event_type == "http" | summarize count() by m = tostring(http.http_method) | sort by m asc
+// name: suricata-flow-id-join
+Suricata | where event_type == "alert" | take 100 | project flow_id, sig = tostring(alert.signature) | join kind=inner (Suricata | where event_type == "flow" | project flow_id, bytes = tolong(flow.bytes_toserver)) on flow_id | summarize sum(bytes) by sig | sort by sig asc
+// name: suricata-has-term
+Suricata | where RawData has "heartbeat" | count
+// name: suricata-alert-first-seen
+Suricata | where event_type == "alert" | summarize first = min(TimeGenerated) by sig = tostring(alert.signature) | top 5 by first asc, sig asc
+// name: suricata-ports-in
+Suricata | where dest_port in (80, 443, 8080) | summarize count() by dest_port | sort by dest_port asc
+// name: suricata-src-dest-pairs
+Suricata | where event_type == "alert" | summarize count() by src_ip, dest_ip | top 10 by count_ desc, src_ip asc, dest_ip asc
+// name: suricata-files
+Suricata | where event_type == "fileinfo" | count
+// name: suricata-smtp
+Suricata | where isnotempty(smtp) | count
+// name: suricata-email
+Suricata | where isnotempty(email) | summarize count() by f = tostring(email.from) | top 5 by count_ desc, f asc
+// name: events-by-source
+Events | summarize count() by Source | sort by Source asc
+// name: events-by-type
+Events | summarize count() by $table = Source | sort by $table asc
+// name: events-time-buckets
+Events | summarize count() by bin(TimeGenerated, 365d) | sort by TimeGenerated asc
+// name: events-search-ip
+search "198.51.100.77" | summarize count() by $table | sort by $table asc
+// name: print-basic
+print x = 1, y = "a", z = 1.5, b = true
+// name: print-datetime
+print d = datetime(2026-01-02 03:04:05.123), t = 1h + 30m, s = tostring(2d)
+// name: print-arith
+print a = 7 / 2, b = 7.0 / 2, c = 7 % 3, d = -7 / 2, e = 1 / 0.0
+// name: print-string-fns
+print a = toupper("abc"), b = substring("hello", 1, 3), c = indexof("hello", "l"), d = replace_string("aaa", "a", "b"), e = trim(" ", "  x  "), f = reverse("abc")
+// name: print-split
+print s = split("a,b,c", ","), n = array_length(split("a,b,c", ","))
+// name: print-extract-all
+print r = extract_all(@"(\d+)", "a1b22c333")
+// name: print-dynamic
+print d = dynamic({"a": [1, 2, {"b": 3}]}) | project v = d.a[2].b, l = array_length(d.a)
+// name: print-bag-pack
+print p = bag_pack("x", 1, "y", "two")
+// name: print-parse-url
+print u = parse_url("https://user:pw@example.com:8080/path/a?x=1&y=2#frag")
+// name: print-url-decode
+print u = url_decode("a%20b%2Fc"), e = url_encode("a b/c")
+// name: print-ipv4
+print a = parse_ipv4("10.1.2.3"), b = ipv4_is_private("192.168.1.1"), c = ipv4_compare("10.0.0.1", "10.0.0.2"), d = format_ipv4(167772161)
+// name: print-ipv6
+print a = ipv6_compare("::1", "0:0:0:0:0:0:0:1"), b = ipv6_is_match("fe80::1", "fe80::/10")
+// name: print-hashes
+print a = hash_sha1("abc"), b = hash_md5("abc"), c = hash_sha256("abc"), d = hash("abc"), e = hash_xxhash64("abc")
+// name: print-datetime-fns
+print a = startofweek(datetime(2026-08-05)), b = endofmonth(datetime(2026-02-10)), c = datetime_add("month", 1, datetime(2026-01-31)), d = dayofyear(datetime(2026-03-01))
+// name: print-timespan-fns
+print a = totimespan("1.02:03:04"), b = 90m / 1h, c = format_timespan(26h, "d.hh:mm"), d = 1d * 2
+// name: print-unixtime
+print a = unixtime_seconds_todatetime(1700000000), b = unixtime_milliseconds_todatetime(1700000000123)
+// name: print-bin
+print a = bin(17, 5), b = bin(datetime(2026-08-04 08:17), 15m), c = bin(-3, 2), d = floor(2.7, 1)
+// name: print-math
+print a = round(2.567, 2), b = abs(-3), c = sqrt(16), d = pow(2, 10), e = log10(1000), f = exp(0)
+// name: print-tostring-real
+print a = tostring(1.0), b = tostring(0.1), c = tostring(1e20), d = tostring(123456789.123)
+// name: print-coalesce
+print a = coalesce("", "x"), b = coalesce(int(null), 5), c = isnull(int(null))
+// name: print-gettype
+print a = gettype(1), b = gettype(1.0), c = gettype("x"), d = gettype(dynamic([])), e = gettype(now()), f = gettype(1h)
+// name: print-strcat-delim
+print s = strcat_delim("-", "a", 1, true)
+// name: print-countof
+print a = countof("abcabc", "bc"), b = countof("abc123", @"\d", "regex")
+// name: print-array-fns
+print a = array_concat(dynamic([1]), dynamic([2, 3])), b = array_slice(dynamic([1, 2, 3, 4]), 1, 2), c = array_index_of(dynamic(["a", "b"]), "b"), d = array_sort_asc(dynamic([3, 1, 2]))
+// name: print-set-fns
+print a = set_union(dynamic([1, 2]), dynamic([2, 3])), b = set_intersect(dynamic([1, 2]), dynamic([2, 3])), c = set_difference(dynamic([1, 2]), dynamic([2]))
+// name: print-zip
+print z = zip(dynamic([1, 2]), dynamic(["a", "b"]))
+// name: print-tohex
+print a = tohex(255), b = tohex(-1), c = binary_and(12, 10), d = binary_shift_left(1, 4)
+// name: print-parse-command-line
+print c = parse_command_line(@'cmd.exe /c "echo hi"', "windows")
+// name: print-user-agent
+print u = parse_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", "browser")
+// name: print-punycode
+print a = punycode_to_string("Acadmie-franaise-npb1a"), b = punycode_from_string("académie-française")
+// name: print-gzip
+print g = gzip_decompress_from_base64_string(gzip_compress_to_base64_string("hello"))
+// name: print-version
+print v = parse_version("1.2.3.4")
+// name: range-basic
+range x from 1 to 5 step 1 | extend y = x * x
+// name: range-datetime
+range t from datetime(2026-01-01) to datetime(2026-01-03) step 1d
+// name: datatable-basic
+datatable(a:int, b:string)[1, "x", 2, "y", 3, "z"] | where a > 1
+// name: datatable-summarize
+datatable(k:string, v:long)["a", 1, "b", 2, "a", 3] | summarize sum(v), count(), make_list(v) by k | sort by k asc
+// name: datatable-join-kinds
+let l = datatable(k:int, a:string)[1, "a", 2, "b", 3, "c"]; let r = datatable(k:int, b:string)[2, "x", 3, "y", 3, "z", 4, "w"]; l | join kind=fullouter r on k | sort by k asc, k1 asc, b asc
+// name: datatable-join-rightanti
+let l = datatable(k:int)[1, 2]; let r = datatable(k:int)[2, 3]; l | join kind=rightanti r on k
+// name: datatable-join-innerunique
+let l = datatable(k:int, a:string)[1, "a", 1, "b"]; let r = datatable(k:int, b:string)[1, "x", 1, "y"]; l | join r on k | sort by b asc
+// name: datatable-mv-expand
+datatable(a:dynamic)[dynamic([1, 2]), dynamic([3])] | mv-expand a | extend t = gettype(a)
+// name: datatable-mv-expand-bag
+datatable(a:dynamic)[dynamic({"x": 1, "y": 2})] | mv-expand a
+// name: datatable-parse-kv
+print s = "a=1, b=2" | parse-kv s as (a:long, b:long) with (pair_delimiter=",", kv_delimiter="=")
+// name: datatable-parse-regex
+print s = "user=bob id=42" | parse kind=regex s with "user=" u:string " id=" id:long
+// name: datatable-make-series
+datatable(t:datetime, v:long)[datetime(2026-01-01), 1, datetime(2026-01-03), 5] | make-series s = sum(v) default = 0 on t from datetime(2026-01-01) to datetime(2026-01-04) step 1d
+// name: datatable-top-nested
+datatable(a:string, b:string, v:long)["x", "p", 1, "x", "q", 5, "y", "p", 3] | top-nested 2 of a by sum(v), top-nested 1 of b by sum(v) | sort by a asc
+// name: datatable-pivot
+datatable(k:string, c:string, v:long)["a", "x", 1, "a", "y", 2, "b", "x", 3] | evaluate pivot(c, sum(v)) | sort by k asc
+// name: datatable-narrow
+datatable(a:long, b:string)[1, "x"] | evaluate narrow()
+// name: datatable-sort-nulls
+datatable(a:long)[3, long(null), 1] | sort by a asc
+// name: datatable-sort-desc-nulls
+datatable(a:long)[3, long(null), 1] | sort by a desc
+// name: datatable-distinct-dynamic
+datatable(d:dynamic)[dynamic({"a": 1}), dynamic({"a": 1}), dynamic({"a": 2})] | distinct tostring(d)
+// name: datatable-summarize-empty
+datatable(a:long)[] | summarize count(), sum(a)
+// name: datatable-arg-min-star
+datatable(k:string, v:long, w:string)["a", 2, "x", "a", 1, "y", "b", 5, "z"] | summarize arg_min(v, *) by k | sort by k asc
+// name: datatable-take-any
+datatable(k:string, v:long)["a", 1] | summarize take_any(v) by k
+// name: datatable-sample-distinct
+datatable(k:string)["a", "a", "b"] | sample-distinct 5 of k | sort by k asc
+// name: datatable-count-distinct-null
+datatable(k:string)["a", "", "b"] | summarize dcount(k), count()
+// name: datatable-extend-overwrite
+datatable(a:long)[1] | extend a = a + 1
+// name: datatable-project-expr-name
+datatable(a:long, b:string)[1, "x"] | project a + 1, strlen(b), tostring(a)
+// name: datatable-summarize-names
+datatable(a:long, b:string)[1, "x"] | summarize count(), sum(a), max(b), avg(a), dcount(b), make_set(b), countif(a > 0)
+// name: datatable-equality-case
+datatable(s:string)["Abc", "abc"] | where s =~ "ABC" | count
+// name: datatable-has-cs
+datatable(s:string)["Hello World", "hello world"] | where s has_cs "Hello" | count
+// name: datatable-not-has
+datatable(s:string)["foo bar", "baz"] | where s !has "foo"
+// name: datatable-hasprefix
+datatable(s:string)["foobar baz", "xfoo"] | where s hasprefix "foo"
+// name: datatable-scan
+datatable(t:long, e:string)[1, "a", 2, "b", 3, "a", 4, "b"] | sort by t asc | scan declare (start:long) with (step s1: e == "a" => start = t; step s2: e == "b";) | project t, e, start
+// name: datatable-partition
+datatable(k:string, v:long)["a", 1, "a", 2, "b", 3] | partition by k (top 1 by v desc) | sort by k asc
+// name: datatable-row-cumsum
+datatable(v:long)[1, 2, 3] | serialize | extend c = row_cumsum(v)
+// name: datatable-next
+datatable(v:long)[1, 2, 3] | serialize | extend n = next(v), p = prev(v, 1, -1)
+// name: datatable-getschema
+datatable(a:long, b:string, c:dynamic, d:datetime)[] | getschema
+// name: datatable-as
+datatable(a:long)[1] | as T | union T
+// name: datatable-invoke
+let f = (T:(a:long)) { T | extend b = a * 2 }; datatable(a:long)[1, 2] | invoke f()
+// name: datatable-function
+let add = (x:long, y:long = 10) { x + y }; print a = add(1), b = add(1, 2)
+// name: datatable-render
+datatable(a:long, b:long)[1, 2] | render timechart
+// name: datatable-find
+find in (UAL) where Operations == "UserLoggedIn" | count
+// name: datatable-sequence-detect
+datatable(t:datetime, u:string, e:string)[datetime(2026-01-01 00:00), "a", "x", datetime(2026-01-01 00:01), "a", "y"] | evaluate sequence_detect(t, 5m, 10m, ex = (e == "x"), why = (e == "y"), u)
+// name: datatable-tostring-bool
+datatable(b:bool)[true, false] | project s = tostring(b), l = tolong(b)
+// name: datatable-dynamic-compare
+datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1
+// name: datatable-string-compare-num
+datatable(s:string)["10", "9"] | where s > "5"
+// name: datatable-long-overflow
+print a = 9223372036854775807 + 1, b = tolong("9223372036854775808")
+// name: datatable-big-int
+print a = 9007199254740993
+// name: datatable-real-format
+print a = 1.0, b = 0.1 + 0.2, c = 1e300 * 10, d = real(nan)
+// name: datatable-timespan-format
+print a = 1.5h, b = -1d, c = 100ms, d = 1tick
