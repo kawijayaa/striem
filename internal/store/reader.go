@@ -124,11 +124,7 @@ func (c *StoredColumn) GetAs(i int, t value.Type) any {
 		return nil
 	}
 	if raw[0] == tagString {
-		payload := raw[1:]
-		var s string
-		if len(payload) > 0 {
-			s = unsafe.String(&payload[0], len(payload))
-		}
+		s := unsafeString(raw[1:])
 		if t == value.String || t == value.Dynamic || t == value.Guid {
 			return s
 		}
