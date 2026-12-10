@@ -477,7 +477,7 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	var ctx *sequence
 	eval := &table.Table{Rows: t.Rows, Columns: append([]table.Column(nil), t.Columns...), Vectors: append([]table.Vector(nil), t.Vectors...)}
 	add := func(name string, typ value.Type, fn func(int) any) {
-		eval.Add(table.Column{Name: name, Type: typ}, funcVector{n: t.Rows, fn: fn})
+		eval.Add(table.Column{Name: name, Type: typ}, deferred{n: t.Rows, f: fn})
 	}
 	for k, d := range decls {
 		add(d.name, d.typ, func(int) any {
@@ -601,13 +601,3 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	}
 	return out, nil
 }
-
-// funcVector reads values from a function, for state that changes as rows
-// are evaluated in order.
-type funcVector struct {
-	n  int
-	fn func(int) any
-}
-
-func (f funcVector) Len() int      { return f.n }
-func (f funcVector) Get(i int) any { return f.fn(i) }

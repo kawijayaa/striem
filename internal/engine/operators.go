@@ -276,7 +276,8 @@ func (x *executor) materializeOrDefer(c *cexpr, rows int) table.Vector {
 	return out
 }
 
-// deferred is a column computed on each read.
+// deferred is a column computed on each read, also for state that changes
+// as rows are evaluated in order.
 type deferred struct {
 	n int
 	f evalFn
