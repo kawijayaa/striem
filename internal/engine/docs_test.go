@@ -78,7 +78,6 @@ var docKnown = map[int]string{
 	254: "todo",    // rows-near-plugin.md
 	270: "dropped", // sliding-window-counts-plugin.md
 	274: "todo",    // startofweek-function.md
-	293: "todo",    // summarize-operator.md
 	296: "todo",    // todatetime-function.md
 	318: "todo",    // union-operator.md
 	320: "todo",    // union-operator.md

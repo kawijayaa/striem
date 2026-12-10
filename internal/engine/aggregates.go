@@ -614,10 +614,7 @@ func limitArg(args []*cexpr, k int) (int, error) {
 
 func init() {
 	registerAgg([]string{"count"}, &aggSpec{min: 0, max: 1, ret: ret(value.Long), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-		if len(args) == 1 {
-			f := args[0].eval
-			return func() aggregator { return &countAgg{pred: func(i int) any { return f(i) != nil }} }, nil
-		}
+		// count(expr) counts every row, nulls included, as Kusto does.
 		return func() aggregator { return &countAgg{} }, nil
 	}})
 	registerAgg([]string{"countif"}, &aggSpec{min: 1, max: 1, ret: ret(value.Long), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
