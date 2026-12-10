@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -228,16 +229,11 @@ func (s *Store) Submit(id, answer string, now time.Time) (Result, error) {
 	if len(answer) > MaxAnswerLength {
 		return Result{}, ErrAnswerTooLong
 	}
-	var q *Question
-	for k := range s.challenge.Questions {
-		if s.challenge.Questions[k].ID == id {
-			q = &s.challenge.Questions[k]
-			break
-		}
-	}
-	if q == nil {
+	k := slices.IndexFunc(s.challenge.Questions, func(q Question) bool { return q.ID == id })
+	if k < 0 {
 		return Result{}, ErrQuestionNotFound
 	}
+	q := &s.challenge.Questions[k]
 	answer = strings.TrimSpace(answer)
 	correct := q.accepts(answer)
 	s.mu.Lock()
