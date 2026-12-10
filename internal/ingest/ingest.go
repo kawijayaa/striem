@@ -228,13 +228,28 @@ func expandEmbedded(v any, depth int) any {
 	return v
 }
 
-// splitPath splits a dotted path. Keys may contain any character but '.'.
+// splitPath splits a dotted path. A key containing a dot writes it as
+// `\.`, as in v1's GJSON paths: host\.name is the key "host.name".
 func splitPath(path string) []string {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil
 	}
-	return strings.Split(path, ".")
+	var keys []string
+	var key strings.Builder
+	for i := 0; i < len(path); i++ {
+		switch {
+		case path[i] == '\\' && i+1 < len(path) && path[i+1] == '.':
+			key.WriteByte('.')
+			i++
+		case path[i] == '.':
+			keys = append(keys, key.String())
+			key.Reset()
+		default:
+			key.WriteByte(path[i])
+		}
+	}
+	return append(keys, key.String())
 }
 
 // lookup follows keys below a top-level value.

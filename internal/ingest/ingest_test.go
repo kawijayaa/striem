@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -149,5 +150,20 @@ func TestFormatFor(t *testing.T) {
 	}
 	if _, err := FormatFor("a.txt", "xml"); err == nil {
 		t.Error("unknown format")
+	}
+}
+
+func TestSplitPath(t *testing.T) {
+	for path, want := range map[string][]string{
+		"":                   nil,
+		"ts":                 {"ts"},
+		"System.TimeCreated": {"System", "TimeCreated"},
+		`host\.name`:         {"host.name"},
+		`a.b\.c.d`:           {"a", "b.c", "d"},
+		`C:\Windows`:         {`C:\Windows`},
+	} {
+		if got := splitPath(path); !slices.Equal(got, want) {
+			t.Errorf("%q: %q", path, got)
+		}
 	}
 }
