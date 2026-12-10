@@ -411,6 +411,21 @@ func dynamicLiteral(tokens []syntax.Token) (any, error) {
 			switch lower {
 			case "true", "false", "null":
 				b = append(b, lower...)
+			case "dynamic":
+				// A nested dynamic(...) is its content.
+				depth, j := 0, i+1
+				for ; j < len(tokens) && (j == i+1 || depth > 0); j++ {
+					depth += map[string]int{"(": 1, ")": -1}[tokens[j].Text]
+				}
+				if j == i+1 || tokens[i+1].Text != "(" || depth != 0 {
+					return nil, errSyntax(t.Text)
+				}
+				v, err := dynamicLiteral(tokens[i+2 : j-1])
+				if err != nil {
+					return nil, err
+				}
+				b = value.AppendJSON(b, v)
+				i = j - 1
 			case "datetime", "timespan", "time", "date", "guid":
 				// datetime(2020-01-01) inside a dynamic literal.
 				if i+1 < len(tokens) && tokens[i+1].Text == "(" {

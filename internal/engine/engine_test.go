@@ -143,6 +143,7 @@ func TestQueries(t *testing.T) {
 		{`print base64_decode_tostring("YWI"), base64_decode_tostring("YWI="), base64_decode_toarray("YQ")`, "print_0:string,print_1:string,print_2:dynamic\nnull|ab|null"},
 		{`print reverse(datetime(2020-01-01 00:00:00.5)), hash_md5(datetime(2020-01-01))`, "print_0:string,print_1:string\nZ0000005.00:00:00T10-10-0202|786c530672d1f8db31fee25ea8a9390b"},
 		{`print datetime(2025, 6, 14, 1, 2), datetime(1970-5-12)`, "print_0:datetime,print_1:datetime\n\"2025-06-14T01:02:00Z\"|\"1970-05-12T00:00:00Z\""},
+		{`print dynamic({"a": dynamic([1, dynamic({})]), "b": dynamic(null)})`, "print_0:dynamic\n{\"a\":[1,{}],\"b\":null}"},
 		{`print gettype(dynamic(5)), gettype(5), gettype(dynamic(5000000000))`, "print_0:string,print_1:string,print_2:string\nint|long|long"},
 		{`datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1 | count`, "Count:long\n1"},
 		{`Logs | summarize arg_min(Bytes, *) by User | where User == "alice" | getschema | project ColumnName`, "ColumnName:string\nUser\nBytes\nTimeGenerated\nAction\nData"},
@@ -192,6 +193,7 @@ func TestErrors(t *testing.T) {
 		{`let f = () { f() }; print f()`, ""},
 		{`declare query_parameters(x:long); print x`, "not supported"},
 		{`print x = 1 | where x matches regex "("`, "regex"},
+		{`print dynamic([dynamic 1])`, "unexpected dynamic"},
 	}
 	for _, c := range cases {
 		_, err := run(t, c.query)
