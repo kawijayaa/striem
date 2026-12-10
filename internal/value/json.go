@@ -1,11 +1,13 @@
 package value
 
 import (
+	"bytes"
 	"errors"
 	"maps"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -50,6 +52,60 @@ func (p *jsonParser) space() {
 	}
 }
 
+// at reports whether the next byte is c.
+func (p *jsonParser) at(c byte) bool { return p.pos < len(p.data) && p.data[p.pos] == c }
+
+// list reads the members of the object or array that opens at p.pos and
+// closes with closing, calling item to read each one. It stops at the
+// first error item returns.
+func (p *jsonParser) list(closing byte, item func() error) error {
+	p.pos++
+	p.space()
+	if p.at(closing) {
+		p.pos++
+		return nil
+	}
+	for {
+		p.space()
+		if err := item(); err != nil {
+			return err
+		}
+		p.space()
+		switch {
+		case p.at(','):
+			p.pos++
+		case p.at(closing):
+			p.pos++
+			return nil
+		default:
+			return errSyntax
+		}
+	}
+}
+
+// key reads an object member's key and the colon after it.
+func (p *jsonParser) key() (string, error) {
+	if !p.at('"') {
+		return "", errSyntax
+	}
+	key, err := p.str()
+	if err == nil && !p.colon() {
+		err = errSyntax
+	}
+	return key, err
+}
+
+// colon reads the colon after a key and the space around it.
+func (p *jsonParser) colon() bool {
+	p.space()
+	if !p.at(':') {
+		return false
+	}
+	p.pos++
+	p.space()
+	return true
+}
+
 func (p *jsonParser) value(depth int) (any, error) {
 	if depth > MaxDepth {
 		return nil, errors.New("JSON nesting is too deep")
@@ -59,76 +115,23 @@ func (p *jsonParser) value(depth int) (any, error) {
 	}
 	switch c := p.data[p.pos]; {
 	case c == '{':
-		p.pos++
 		bag := Bag{}
-		p.space()
-		if p.pos < len(p.data) && p.data[p.pos] == '}' {
-			p.pos++
-			return bag, nil
-		}
-		for {
-			p.space()
-			if p.pos >= len(p.data) || p.data[p.pos] != '"' {
-				return nil, errSyntax
+		err := p.list('}', func() error {
+			key, err := p.key()
+			if err == nil {
+				bag[key], err = p.value(depth + 1)
 			}
-			key, err := p.str()
-			if err != nil {
-				return nil, err
-			}
-			p.space()
-			if p.pos >= len(p.data) || p.data[p.pos] != ':' {
-				return nil, errSyntax
-			}
-			p.pos++
-			p.space()
-			v, err := p.value(depth + 1)
-			if err != nil {
-				return nil, err
-			}
-			bag[key] = v
-			p.space()
-			if p.pos >= len(p.data) {
-				return nil, errSyntax
-			}
-			if p.data[p.pos] == ',' {
-				p.pos++
-				continue
-			}
-			if p.data[p.pos] == '}' {
-				p.pos++
-				return bag, nil
-			}
-			return nil, errSyntax
-		}
+			return err
+		})
+		return bag, err
 	case c == '[':
-		p.pos++
 		items := []any{}
-		p.space()
-		if p.pos < len(p.data) && p.data[p.pos] == ']' {
-			p.pos++
-			return items, nil
-		}
-		for {
-			p.space()
+		err := p.list(']', func() error {
 			v, err := p.value(depth + 1)
-			if err != nil {
-				return nil, err
-			}
 			items = append(items, v)
-			p.space()
-			if p.pos >= len(p.data) {
-				return nil, errSyntax
-			}
-			if p.data[p.pos] == ',' {
-				p.pos++
-				continue
-			}
-			if p.data[p.pos] == ']' {
-				p.pos++
-				return items, nil
-			}
-			return nil, errSyntax
-		}
+			return err
+		})
+		return items, err
 	case c == '"':
 		return p.str()
 	case c == 't':
@@ -204,83 +207,57 @@ func (p *jsonParser) number() (any, error) {
 
 func (p *jsonParser) str() (string, error) {
 	p.pos++ // opening quote
+	// Once an escape appears, buf holds the decoded text before start.
+	var buf []byte
 	start := p.pos
 	for p.pos < len(p.data) {
 		c := p.data[p.pos]
-		if c == '"' {
-			s := string(p.data[start:p.pos])
-			p.pos++
-			if !utf8.ValidString(s) {
-				return toValidUTF8(s), nil
-			}
-			return s, nil
-		}
-		if c == '\\' {
-			break
-		}
 		if c < 0x20 {
 			return "", errSyntax
 		}
-		p.pos++
-	}
-	buf := append([]byte(nil), p.data[start:p.pos]...)
-	for p.pos < len(p.data) {
-		c := p.data[p.pos]
-		switch {
-		case c == '"':
-			p.pos++
-			s := string(buf)
-			if !utf8.ValidString(s) {
-				s = toValidUTF8(s)
+		if c == '"' {
+			s := string(p.data[start:p.pos])
+			if buf != nil {
+				s = string(append(buf, p.data[start:p.pos]...))
 			}
-			return s, nil
-		case c == '\\':
 			p.pos++
-			if p.pos >= len(p.data) {
-				return "", errSyntax
-			}
-			e := p.data[p.pos]
-			p.pos++
-			switch e {
-			case '"', '\\', '/':
-				buf = append(buf, e)
-			case 'b':
-				buf = append(buf, '\b')
-			case 'f':
-				buf = append(buf, '\f')
-			case 'n':
-				buf = append(buf, '\n')
-			case 'r':
-				buf = append(buf, '\r')
-			case 't':
-				buf = append(buf, '\t')
-			case 'u':
-				r, ok := p.hex4()
-				if !ok {
-					return "", errSyntax
-				}
-				if utf16.IsSurrogate(r) {
-					if p.pos+6 <= len(p.data) && p.data[p.pos] == '\\' && p.data[p.pos+1] == 'u' {
-						p.pos += 2
-						r2, ok := p.hex4()
-						if !ok {
-							return "", errSyntax
-						}
-						r = utf16.DecodeRune(r, r2)
-					} else {
-						r = utf8.RuneError
-					}
-				}
-				buf = utf8.AppendRune(buf, r)
-			default:
-				return "", errSyntax
-			}
-		case c < 0x20:
-			return "", errSyntax
-		default:
-			buf = append(buf, c)
-			p.pos++
+			return toValidUTF8(s), nil
 		}
+		p.pos++
+		if c != '\\' {
+			continue
+		}
+		buf = append(buf, p.data[start:p.pos-1]...)
+		if p.pos >= len(p.data) {
+			return "", errSyntax
+		}
+		e := p.data[p.pos]
+		p.pos++
+		// The one-character escapes, and the characters they stand for.
+		if k := strings.IndexByte(`"\/bfnrt`, e); k >= 0 {
+			buf = append(buf, "\"\\/\b\f\n\r\t"[k])
+		} else if e != 'u' {
+			return "", errSyntax
+		} else {
+			r, ok := p.hex4()
+			if !ok {
+				return "", errSyntax
+			}
+			if utf16.IsSurrogate(r) {
+				if p.pos+6 <= len(p.data) && p.data[p.pos] == '\\' && p.data[p.pos+1] == 'u' {
+					p.pos += 2
+					r2, ok := p.hex4()
+					if !ok {
+						return "", errSyntax
+					}
+					r = utf16.DecodeRune(r, r2)
+				} else {
+					r = utf8.RuneError
+				}
+			}
+			buf = utf8.AppendRune(buf, r)
+		}
+		start = p.pos
 	}
 	return "", errSyntax
 }
@@ -289,25 +266,16 @@ func (p *jsonParser) hex4() (rune, bool) {
 	if p.pos+4 > len(p.data) {
 		return 0, false
 	}
-	var r rune
-	for _, c := range p.data[p.pos : p.pos+4] {
-		r <<= 4
-		switch {
-		case c >= '0' && c <= '9':
-			r |= rune(c - '0')
-		case c >= 'a' && c <= 'f':
-			r |= rune(c - 'a' + 10)
-		case c >= 'A' && c <= 'F':
-			r |= rune(c - 'A' + 10)
-		default:
-			return 0, false
-		}
-	}
+	r, err := strconv.ParseUint(string(p.data[p.pos:p.pos+4]), 16, 32)
 	p.pos += 4
-	return r, true
+	return rune(r), err == nil
 }
 
+// toValidUTF8 replaces each byte of s that is not valid UTF-8 with U+FFFD.
 func toValidUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
 	b := make([]byte, 0, len(s))
 	for len(s) > 0 {
 		r, n := utf8.DecodeRuneInString(s)
@@ -438,46 +406,16 @@ func (p *jsonParser) skip(depth int) bool {
 	}
 	switch c := p.data[p.pos]; c {
 	case '{', '[':
-		p.pos++
 		closing := byte('}')
 		if c == '[' {
 			closing = ']'
 		}
-		p.space()
-		if p.pos < len(p.data) && p.data[p.pos] == closing {
-			p.pos++
-			return true
-		}
-		for {
-			p.space()
-			if c == '{' {
-				if p.pos >= len(p.data) || p.data[p.pos] != '"' || !p.skipString() {
-					return false
-				}
-				p.space()
-				if p.pos >= len(p.data) || p.data[p.pos] != ':' {
-					return false
-				}
-				p.pos++
-				p.space()
+		return p.list(closing, func() error {
+			if c == '{' && !(p.at('"') && p.skipString() && p.colon()) {
+				return errSyntax
 			}
-			if !p.skip(depth + 1) {
-				return false
-			}
-			p.space()
-			if p.pos >= len(p.data) {
-				return false
-			}
-			if p.data[p.pos] == ',' {
-				p.pos++
-				continue
-			}
-			if p.data[p.pos] == closing {
-				p.pos++
-				return true
-			}
-			return false
-		}
+			return p.skipped(depth + 1)
+		}) == nil
 	case '"':
 		return p.skipString()
 	default:
@@ -491,6 +429,14 @@ func (p *jsonParser) skip(depth int) bool {
 		}
 		return p.pos > start
 	}
+}
+
+// skipped is skip for list items.
+func (p *jsonParser) skipped(depth int) error {
+	if !p.skip(depth) {
+		return errSyntax
+	}
+	return nil
 }
 
 func (p *jsonParser) skipString() bool {
@@ -515,50 +461,24 @@ func (p *jsonParser) skipString() bool {
 func ObjectFields(data []byte, visit func(key string, raw []byte) error) (bool, error) {
 	p := jsonParser{data: data}
 	p.space()
-	if p.pos >= len(p.data) || p.data[p.pos] != '{' {
+	if !p.at('{') {
 		return false, nil
 	}
-	p.pos++
-	p.space()
-	if p.pos < len(p.data) && p.data[p.pos] == '}' {
-		return true, nil
-	}
-	for {
-		p.space()
-		if p.pos >= len(p.data) || p.data[p.pos] != '"' {
-			return true, errSyntax
-		}
-		key, err := p.str()
+	return true, p.list('}', func() error {
+		key, err := p.key()
 		if err != nil {
-			return true, err
+			return err
 		}
-		p.space()
-		if p.pos >= len(p.data) || p.data[p.pos] != ':' {
-			return true, errSyntax
-		}
-		p.pos++
-		p.space()
 		start := p.pos
-		if !p.skip(1) {
-			return true, errSyntax
+		if err := p.skipped(1); err != nil {
+			return err
 		}
-		if err := visit(key, p.data[start:p.pos]); err != nil {
-			return true, err
-		}
-		p.space()
-		if p.pos >= len(p.data) {
-			return true, errSyntax
-		}
-		if p.data[p.pos] == ',' {
-			p.pos++
-			continue
-		}
-		if p.data[p.pos] == '}' {
-			return true, nil
-		}
-		return true, errSyntax
-	}
+		return visit(key, p.data[start:p.pos])
+	})
 }
+
+// errFound ends a list once a lookup finds its member.
+var errFound = errors.New("found")
 
 // LookupJSON finds the value at keys below the JSON document in data,
 // without decoding anything else. String keys select object members;
@@ -567,29 +487,14 @@ func LookupJSON(data []byte, keys []any) ([]byte, bool) {
 	for _, key := range keys {
 		p := jsonParser{data: data}
 		p.space()
-		if p.pos >= len(p.data) {
-			return nil, false
-		}
+		ok := false
 		switch k := key.(type) {
 		case string:
-			if p.data[p.pos] != '{' {
-				return nil, false
-			}
-			found, ok := p.member(k)
-			if !ok {
-				return nil, false
-			}
-			data = found
+			data, ok = p.member(k)
 		case int64:
-			if p.data[p.pos] != '[' {
-				return nil, false
-			}
-			found, ok := p.element(k)
-			if !ok {
-				return nil, false
-			}
-			data = found
-		default:
+			data, ok = p.element(k)
+		}
+		if !ok {
 			return nil, false
 		}
 	}
@@ -597,96 +502,60 @@ func LookupJSON(data []byte, keys []any) ([]byte, bool) {
 }
 
 func (p *jsonParser) member(key string) ([]byte, bool) {
-	p.pos++
-	for {
-		p.space()
-		if p.pos >= len(p.data) || p.data[p.pos] == '}' {
-			return nil, false
-		}
-		if p.data[p.pos] != '"' {
-			return nil, false
-		}
-		start := p.pos + 1
-		if !p.skipString() {
-			return nil, false
-		}
-		raw := p.data[start : p.pos-1]
-		match := false
-		if bytesContainBackslash(raw) {
-			decoded, err := (&jsonParser{data: p.data[start-1 : p.pos]}).str()
-			match = err == nil && decoded == key
-		} else {
-			match = string(raw) == key
-		}
-		p.space()
-		if p.pos >= len(p.data) || p.data[p.pos] != ':' {
-			return nil, false
-		}
-		p.pos++
-		p.space()
-		valueStart := p.pos
-		if !p.skip(1) {
-			return nil, false
-		}
-		if match {
-			return p.data[valueStart:p.pos], true
-		}
-		p.space()
-		if p.pos < len(p.data) && p.data[p.pos] == ',' {
-			p.pos++
-		}
+	if !p.at('{') {
+		return nil, false
 	}
+	var found []byte
+	err := p.list('}', func() error {
+		start := p.pos
+		if !p.at('"') || !p.skipString() {
+			return errSyntax
+		}
+		raw := p.data[start+1 : p.pos-1]
+		match := string(raw) == key
+		if bytes.IndexByte(raw, '\\') >= 0 {
+			decoded, err := (&jsonParser{data: p.data[start:p.pos]}).str()
+			match = err == nil && decoded == key
+		}
+		if !p.colon() {
+			return errSyntax
+		}
+		valueStart := p.pos
+		if err := p.skipped(1); err != nil || !match {
+			return err
+		}
+		found = p.data[valueStart:p.pos]
+		return errFound
+	})
+	return found, err == errFound
 }
 
 func (p *jsonParser) element(index int64) ([]byte, bool) {
+	if !p.at('[') {
+		return nil, false
+	}
 	if index < 0 {
 		// Negative indexes need the length first.
-		count := int64(0)
-		q := jsonParser{data: p.data, pos: p.pos + 1}
-		for {
-			q.space()
-			if q.pos >= len(q.data) || q.data[q.pos] == ']' {
-				break
-			}
-			if !q.skip(1) {
-				return nil, false
-			}
-			count++
-			q.space()
-			if q.pos < len(q.data) && q.data[q.pos] == ',' {
-				q.pos++
-			}
-		}
-		index += count
-		if index < 0 {
+		q := *p
+		err := q.list(']', func() error {
+			index++
+			return q.skipped(1)
+		})
+		if err != nil || index < 0 {
 			return nil, false
 		}
 	}
-	p.pos++
-	for i := int64(0); ; i++ {
-		p.space()
-		if p.pos >= len(p.data) || p.data[p.pos] == ']' {
-			return nil, false
-		}
+	var found []byte
+	err := p.list(']', func() error {
 		start := p.pos
-		if !p.skip(1) {
-			return nil, false
+		if err := p.skipped(1); err != nil {
+			return err
 		}
-		if i == index {
-			return p.data[start:p.pos], true
+		if index--; index >= 0 {
+			return nil
 		}
-		p.space()
-		if p.pos < len(p.data) && p.data[p.pos] == ',' {
-			p.pos++
-		}
-	}
-}
-
-func bytesContainBackslash(b []byte) bool {
-	for _, c := range b {
-		if c == '\\' {
-			return true
-		}
-	}
-	return false
+		found = p.data[start:p.pos]
+		return errFound
+	})
+	return found, err == errFound
 }
