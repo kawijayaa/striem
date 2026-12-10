@@ -681,9 +681,11 @@ func (x *executor) compileIn(n *syntax.BinaryExpression, op string, e *env) (*ce
 		return nil, err
 	}
 	var items []*cexpr
-	addValues := func(values []any, t value.Type) {
-		for _, v := range values {
-			items = append(items, constant(v, t))
+	// addColumn adds the values of the first column of a table.
+	addColumn := func(t *table.Table) {
+		for i := 0; i < t.Rows; i++ {
+			x.check()
+			items = append(items, constant(t.Vectors[0].Get(i), t.Columns[0].Type))
 		}
 	}
 	list, isList := n.Right.(*syntax.ListExpression)
@@ -699,12 +701,7 @@ func (x *executor) compileIn(n *syntax.BinaryExpression, op string, e *env) (*ce
 			if len(t.Columns) == 0 {
 				return nil, errorAt(item, "the subquery has no columns")
 			}
-			values := make([]any, t.Rows)
-			for i := range values {
-				x.check()
-				values[i] = t.Vectors[0].Get(i)
-			}
-			addValues(values, t.Columns[0].Type)
+			addColumn(t)
 			continue
 		}
 		if name, ok := item.(*syntax.NameExpression); ok && e.column(unquoteName(name.Name)) == nil {
@@ -722,12 +719,7 @@ func (x *executor) compileIn(n *syntax.BinaryExpression, op string, e *env) (*ce
 					if len(t.Columns) == 0 {
 						return nil, errorAt(item, "the table has no columns")
 					}
-					values := make([]any, t.Rows)
-					for i := range values {
-						x.check()
-						values[i] = t.Vectors[0].Get(i)
-					}
-					addValues(values, t.Columns[0].Type)
+					addColumn(t)
 					continue
 				}
 			}
