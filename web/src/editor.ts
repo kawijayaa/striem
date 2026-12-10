@@ -84,7 +84,7 @@ export class Editor {
         { key: 'ArrowUp', run: () => completer.move(-1) },
         { key: 'PageDown', run: () => completer.move(8) },
         { key: 'PageUp', run: () => completer.move(-8) },
-        { key: 'Enter', run: v => completer.accept(v) },
+        { key: 'Enter', run: v => completer.accept(v, true) },
         { key: 'Tab', run: v => completer.accept(v) },
         { key: 'Escape', run: () => completer.close() },
         { key: 'Mod-Enter', run: v => (self.run(v), true) },
@@ -376,10 +376,15 @@ class Completer {
     return true;
   }
 
-  accept(view: EditorView): boolean {
+  accept(view: EditorView, enter = false): boolean {
     if (!this.dom) return false;
     const item = this.items[this.selected];
     const pos = view.state.selection.main.head;
+    // Enter after a word that is already complete starts a new line.
+    if (enter && view.state.sliceDoc(this.from, pos) === item.label) {
+      this.close();
+      return false;
+    }
     // Replace the whole word, including any part after the cursor.
     let end = pos;
     const line = view.state.doc.lineAt(pos);

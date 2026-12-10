@@ -51,6 +51,20 @@ test('completes names and underlines errors', async ({ page }) => {
   await expect(page.locator('.status .smsg')).toHaveText(/^1 row ·/);
 });
 
+test('Enter after a complete word starts a new line', async ({ page }) => {
+  await open(page);
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await page.keyboard.type('Telemetry');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('| summarize n = count');
+  await expect(page.locator('.complete .opt')).not.toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('x');
+  await expect(page.locator('.cm-line')).toHaveText(['Telemetry', '| summarize n = count', 'x']);
+});
+
 test('runs the block under the cursor', async ({ page }) => {
   await open(page);
   await setQuery(page, 'Telemetry | count\n\nTelemetry | take 1');
