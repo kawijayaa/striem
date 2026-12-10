@@ -51,8 +51,10 @@ func TestStaticGzip(t *testing.T) {
 	if w = get("/", "gzip"); w.Code != 200 || w.Body.String() != "<html>" || w.Header().Get("Cache-Control") != "no-cache" {
 		t.Errorf("index: %d %q", w.Code, w.Body.String())
 	}
-	if w = get("/missing.js", "gzip"); w.Code != 404 {
-		t.Errorf("missing: %d", w.Code)
+	for _, p := range []string{"/missing.js", "/assets/missing.js", "/assets/", "/assets"} {
+		if w = get(p, "gzip"); w.Code != 404 || w.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Cache-Control"))
+		}
 	}
 }
 

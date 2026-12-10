@@ -17,23 +17,39 @@ import (
 func staticHandler(static fs.FS) http.Handler {
 	files := http.FileServerFS(static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/assets/") {
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name == "" {
+			name = "index.html"
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || strings.HasSuffix(name, ".gz") {
+			http.NotFound(w, r)
+			return
+		}
+		// Only files are served: no directory listings, and only found
+		// files are cached, so a missing asset is not cached for a year.
+		info, err := fs.Stat(static, name)
+		packed := err != nil
+		if packed {
+			info, err = fs.Stat(static, name+".gz")
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			w.Header().Set("Cache-Control", "no-cache")
+			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(name, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
-		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if name != "" && !strings.HasSuffix(name, ".gz") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			if _, err := fs.Stat(static, name); err != nil {
-				if f, err := static.Open(name + ".gz"); err == nil {
-					defer f.Close()
-					serveGzip(w, r, f, name)
-					return
-				}
+		if packed {
+			f, err := static.Open(name + ".gz")
+			if err != nil {
+				http.NotFound(w, r)
+				return
 			}
-		}
-		if strings.HasSuffix(name, ".gz") {
-			http.NotFound(w, r)
+			defer f.Close()
+			serveGzip(w, r, f, name)
 			return
 		}
 		files.ServeHTTP(w, r)
