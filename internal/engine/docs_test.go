@@ -24,8 +24,6 @@ import (
 // features V2_PLAN.md drops; the test fails when a listed example starts to
 // match, so the list stays accurate.
 var docKnown = map[int]string{
-	1:   "todo",    // arg-max-aggregation-function.md
-	2:   "todo",    // arg-min-aggregation-function.md
 	3:   "todo",    // around-function.md
 	7:   "todo",    // array-index-of-function.md
 	23:  "todo",    // array-sort-asc-function.md

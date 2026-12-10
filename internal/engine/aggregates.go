@@ -443,12 +443,13 @@ type argAgg struct {
 func (a *argAgg) add(i int) {
 	v := a.by(i)
 	if v == nil {
-		if !a.found {
+		// With only null keys, the first such row is the result.
+		if a.row < 0 {
 			a.row = i
 		}
 		return
 	}
-	if a.best == nil {
+	if !a.found {
 		a.best, a.row, a.found = v, i, true
 		return
 	}

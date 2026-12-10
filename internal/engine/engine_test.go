@@ -148,6 +148,7 @@ func TestQueries(t *testing.T) {
 		{`Logs | serialize | extend prevUser = prev(User), rn = row_number() | project prevUser, rn | take 2`, "prevUser:string,rn:long\n|1\nalice|2"},
 		{`Logs | make-series n = count() default = 0 on TimeGenerated from datetime(2026-08-04 08:00) to datetime(2026-08-04 10:00) step 1h`, "n:dynamic,TimeGenerated:dynamic\n[2,2]|[\"2026-08-04T08:00:00Z\",\"2026-08-04T09:00:00Z\"]"},
 		{`Logs | where TimeGenerated > ago(1d) | count`, "Count:long\n4"},
+		{`range x from 1 to 3 step 1 | extend k = long(null) | summarize arg_max(k, x), arg_min(k, x)`, "k:long,x:long,k1:long,x1:long\nnull|1|null|1"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {
