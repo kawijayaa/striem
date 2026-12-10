@@ -33,14 +33,11 @@ var symbolicTokens = []string{
 // Lex tokenizes source using KQL's contextual-keyword model.
 func Lex(source string) ([]Token, []LexError) {
 	l := lexer{source: source, line: 1, column: 1}
-	for l.offset < len(source) {
-		l.skipTrivia()
-		if l.offset >= len(source) {
-			break
-		}
+	for l.skipTrivia(); l.offset < len(source); l.skipTrivia() {
 		l.scanToken()
 	}
-	l.tokens = append(l.tokens, Token{Kind: EOFToken, Span: l.span(l.offset, l.line, l.column)})
+	l.start = Span{Offset: l.offset, Line: l.line, Column: l.column}
+	l.emit(EOFToken)
 	return l.tokens, l.errors
 }
 
@@ -48,185 +45,127 @@ type lexer struct {
 	source       string
 	offset       int
 	line, column int
+	start        Span // where the token being scanned starts
 	tokens       []Token
 	errors       []LexError
 }
 
 func (l *lexer) scanToken() {
-	start, line, column := l.offset, l.line, l.column
-
-	if l.source[l.offset] == '#' && (l.offset == 0 || l.source[l.offset-1] == '\n') {
-		for l.offset < len(l.source) && l.source[l.offset] != '\n' {
-			l.advanceRune()
-		}
-		l.emit(DirectiveToken, start, line, column)
+	l.start = Span{Offset: l.offset, Line: l.line, Column: l.column}
+	rest := l.source[l.offset:]
+	if rest[0] == '#' && (l.offset == 0 || l.source[l.offset-1] == '\n') {
+		l.advanceWhile(func(r rune) bool { return r != '\n' })
+		l.emit(DirectiveToken)
+		return
+	}
+	if l.scanString() {
 		return
 	}
 
-	if l.scanString(start, line, column) {
-		return
-	}
-
-	r, _ := utf8.DecodeRuneInString(l.source[l.offset:])
+	r, _ := utf8.DecodeRuneInString(rest)
 	if isIdentifierStart(r) {
-		l.scanIdentifier(start, line, column)
+		l.scanIdentifier()
 		return
 	}
 	// Only ASCII digits start numbers; other Unicode digits are invalid here
 	// (scanNumber consumes ASCII digits, so it would never advance).
-	if (r >= '0' && r <= '9') || (r == '.' && l.peekDigit(1)) {
-		l.scanNumber(start, line, column)
+	if isDigit(r) || (r == '.' && len(rest) > 1 && isDigit(rune(rest[1]))) {
+		l.scanNumber()
 		return
 	}
-
 	for _, text := range symbolicTokens {
-		if strings.HasPrefix(l.source[l.offset:], text) {
+		if strings.HasPrefix(rest, text) {
 			l.advanceBytes(len(text))
-			l.emit(OperatorToken, start, line, column)
+			l.emit(OperatorToken)
 			return
 		}
 	}
-
 	if r == '!' {
-		end := l.offset + 1
-		for end < len(l.source) {
-			next, size := utf8.DecodeRuneInString(l.source[end:])
-			if !isIdentifierContinue(next) && next != '~' {
-				break
-			}
-			end += size
-		}
-		candidate := strings.ToLower(l.source[l.offset:end])
-		if _, ok := wordOperators[candidate]; ok {
+		end := l.runEnd(l.offset+1, func(r rune) bool { return isIdentifierContinue(r) || r == '~' })
+		if _, ok := wordOperators[strings.ToLower(l.source[l.offset:end])]; ok {
 			l.advanceBytes(end - l.offset)
-			l.emit(OperatorToken, start, line, column)
+			l.emit(OperatorToken)
 			return
 		}
 	}
 
-	const punctuation = "()[]{},.;|:@"
-	const operators = "+-*/%=<>!"
-	if strings.ContainsRune(punctuation, r) {
-		l.advanceRune()
-		l.emit(PunctuationToken, start, line, column)
-		return
-	}
-	if strings.ContainsRune(operators, r) {
-		l.advanceRune()
-		l.emit(OperatorToken, start, line, column)
-		return
-	}
-
 	l.advanceRune()
-	span := l.span(start, line, column)
-	l.tokens = append(l.tokens, Token{Kind: InvalidToken, Text: l.source[start:l.offset], Span: span})
-	l.errors = append(l.errors, LexError{Message: "invalid character", Span: span})
+	switch {
+	case strings.ContainsRune("()[]{},.;|:@", r):
+		l.emit(PunctuationToken)
+	case strings.ContainsRune("+-*/%=<>!", r):
+		l.emit(OperatorToken)
+	default:
+		l.emit(InvalidToken)
+		l.fail("invalid character")
+	}
 }
 
-func (l *lexer) scanIdentifier(start, line, column int) {
+func (l *lexer) scanIdentifier() {
 	l.advanceRune()
-	for l.offset < len(l.source) {
-		r, _ := utf8.DecodeRuneInString(l.source[l.offset:])
-		if !isIdentifierContinue(r) {
-			break
-		}
+	l.advanceWhile(isIdentifierContinue)
+	if strings.HasPrefix(l.source[l.offset:], "~") && strings.EqualFold(l.source[l.start.Offset:l.offset], "in") {
 		l.advanceRune()
 	}
-	if l.offset < len(l.source) && l.source[l.offset] == '~' && strings.EqualFold(l.source[start:l.offset], "in") {
-		l.advanceRune()
-	}
-
 	// Hyphens are part of a token only for grammar-defined compound keywords.
-	if l.offset < len(l.source) && l.source[l.offset] == '-' {
-		end := l.offset
-		for end < len(l.source) {
-			r, size := utf8.DecodeRuneInString(l.source[end:])
-			if !isIdentifierContinue(r) && r != '-' {
-				break
-			}
-			end += size
-		}
-		candidate := strings.ToLower(l.source[start:end])
-		if _, ok := hyphenatedKeywords[candidate]; ok {
+	if strings.HasPrefix(l.source[l.offset:], "-") {
+		end := l.runEnd(l.offset, func(r rune) bool { return isIdentifierContinue(r) || r == '-' })
+		if _, ok := hyphenatedKeywords[strings.ToLower(l.source[l.start.Offset:end])]; ok {
 			l.advanceBytes(end - l.offset)
 		}
 	}
-
-	l.emit(IdentifierToken, start, line, column)
+	l.emit(IdentifierToken)
 }
 
-func (l *lexer) scanNumber(start, line, column int) {
+func (l *lexer) scanNumber() {
 	if rest := l.source[l.offset:]; len(rest) >= 2 && rest[0] == '0' && (rest[1] == 'x' || rest[1] == 'X') {
 		l.advanceBytes(2)
-		for l.offset < len(l.source) && isHex(l.source[l.offset]) {
-			l.advanceBytes(1)
-		}
-		l.emit(NumberToken, start, line, column)
+		l.advanceWhile(isHex)
+		l.emit(NumberToken)
 		return
 	}
-
-	seenDot := false
-	for l.offset < len(l.source) {
+	for seenDot := false; l.offset < len(l.source); l.advanceBytes(1) {
 		c := l.source[l.offset]
-		switch {
-		case c >= '0' && c <= '9':
-			l.advanceBytes(1)
-		case c == '.' && !seenDot && !strings.HasPrefix(l.source[l.offset:], ".."):
+		if c == '.' && !seenDot && !strings.HasPrefix(l.source[l.offset:], "..") {
 			seenDot = true
-			l.advanceBytes(1)
-		default:
-			goto exponent
-		}
-	}
-
-exponent:
-	if l.offset < len(l.source) && (l.source[l.offset] == 'e' || l.source[l.offset] == 'E') {
-		l.advanceBytes(1)
-		if l.offset < len(l.source) && (l.source[l.offset] == '+' || l.source[l.offset] == '-') {
-			l.advanceBytes(1)
-		}
-		for l.offset < len(l.source) && l.source[l.offset] >= '0' && l.source[l.offset] <= '9' {
-			l.advanceBytes(1)
-		}
-	}
-	// Timespan suffixes (d, h, m, s, ms, microsecond, tick, and aliases).
-	for l.offset < len(l.source) {
-		r, _ := utf8.DecodeRuneInString(l.source[l.offset:])
-		if !unicode.IsLetter(r) {
+		} else if !isDigit(rune(c)) {
 			break
 		}
-		l.advanceRune()
 	}
-	l.emit(NumberToken, start, line, column)
+	if rest := l.source[l.offset:]; rest != "" && (rest[0] == 'e' || rest[0] == 'E') {
+		l.advanceBytes(1)
+		if rest = l.source[l.offset:]; rest != "" && (rest[0] == '+' || rest[0] == '-') {
+			l.advanceBytes(1)
+		}
+		l.advanceWhile(isDigit)
+	}
+	// Timespan suffixes (d, h, m, s, ms, microsecond, tick, and aliases).
+	l.advanceWhile(unicode.IsLetter)
+	l.emit(NumberToken)
 }
 
-func (l *lexer) scanString(start, line, column int) bool {
+func (l *lexer) scanString() bool {
 	prefix := l.offset
 	if l.source[prefix] == 'h' || l.source[prefix] == 'H' {
 		prefix++
 	}
-	verbatim := false
-	if prefix < len(l.source) && l.source[prefix] == '@' {
-		verbatim = true
+	verbatim := prefix < len(l.source) && l.source[prefix] == '@'
+	if verbatim {
 		prefix++
 	}
 	if prefix >= len(l.source) {
 		return false
 	}
 
-	if strings.HasPrefix(l.source[prefix:], "```") || strings.HasPrefix(l.source[prefix:], "~~~") {
-		delimiter := l.source[prefix : prefix+3]
+	if rest := l.source[prefix:]; strings.HasPrefix(rest, "```") || strings.HasPrefix(rest, "~~~") {
 		l.advanceBytes(prefix - l.offset + 3)
-		end := strings.Index(l.source[l.offset:], delimiter)
-		if end < 0 {
+		if end := strings.Index(l.source[l.offset:], rest[:3]); end >= 0 {
+			l.advanceBytes(end + 3)
+		} else {
 			l.advanceBytes(len(l.source) - l.offset)
-			span := l.span(start, line, column)
-			l.emit(StringToken, start, line, column)
-			l.errors = append(l.errors, LexError{Message: "unterminated multiline string", Span: span})
-			return true
+			l.fail("unterminated multiline string")
 		}
-		l.advanceBytes(end + 3)
-		l.emit(StringToken, start, line, column)
+		l.emit(StringToken)
 		return true
 	}
 
@@ -236,34 +175,23 @@ func (l *lexer) scanString(start, line, column int) bool {
 	}
 	l.advanceBytes(prefix - l.offset + 1)
 	terminated := false
-	for l.offset < len(l.source) {
+	for !terminated && l.offset < len(l.source) && l.source[l.offset] != '\n' && l.source[l.offset] != '\r' {
 		c := l.source[l.offset]
-		if c == quote {
-			l.advanceBytes(1)
-			if verbatim && l.offset < len(l.source) && l.source[l.offset] == quote {
-				l.advanceBytes(1)
-				continue
-			}
-			terminated = true
-			break
-		}
-		if c == '\\' && !verbatim {
-			l.advanceBytes(1)
-			if l.offset < len(l.source) {
-				l.advanceRune()
-			}
-			continue
-		}
-		if c == '\n' || c == '\r' {
-			break
-		}
 		l.advanceRune()
+		switch {
+		case c == quote && verbatim && strings.HasPrefix(l.source[l.offset:], string(quote)):
+			l.advanceBytes(1) // a doubled quote inside a verbatim string
+		case c == quote:
+			terminated = true
+		case c == '\\' && !verbatim && l.offset < len(l.source):
+			l.advanceRune()
+		}
 	}
-	l.emit(StringToken, start, line, column)
+	l.emit(StringToken)
 	if !terminated {
-		l.errors = append(l.errors, LexError{Message: "unterminated string", Span: l.span(start, line, column)})
-	} else if _, err := DecodeString(l.source[start:l.offset]); err != nil {
-		l.errors = append(l.errors, LexError{Message: err.Error(), Span: l.span(start, line, column)})
+		l.fail("unterminated string")
+	} else if _, err := DecodeString(l.source[l.start.Offset:l.offset]); err != nil {
+		l.fail(err.Error())
 	}
 	return true
 }
@@ -271,26 +199,30 @@ func (l *lexer) scanString(start, line, column int) bool {
 func (l *lexer) skipTrivia() {
 	for l.offset < len(l.source) {
 		r, _ := utf8.DecodeRuneInString(l.source[l.offset:])
-		if unicode.IsSpace(r) || (l.offset == 0 && r == '\ufeff') {
+		switch {
+		case unicode.IsSpace(r) || (l.offset == 0 && r == '\ufeff'):
 			l.advanceRune()
-			continue
+		case strings.HasPrefix(l.source[l.offset:], "//"):
+			l.advanceWhile(func(r rune) bool { return r != '\n' })
+		default:
+			return
 		}
-		if strings.HasPrefix(l.source[l.offset:], "//") {
-			for l.offset < len(l.source) && l.source[l.offset] != '\n' {
-				l.advanceRune()
-			}
-			continue
-		}
-		break
 	}
 }
 
-func (l *lexer) emit(kind TokenKind, start, line, column int) {
-	l.tokens = append(l.tokens, Token{Kind: kind, Text: l.source[start:l.offset], Span: l.span(start, line, column)})
+func (l *lexer) emit(kind TokenKind) {
+	l.tokens = append(l.tokens, Token{Kind: kind, Text: l.source[l.start.Offset:l.offset], Span: l.span()})
 }
 
-func (l *lexer) span(start, line, column int) Span {
-	return Span{Offset: start, Length: l.offset - start, Line: line, Column: column}
+func (l *lexer) fail(message string) {
+	l.errors = append(l.errors, LexError{Message: message, Span: l.span()})
+}
+
+// span covers the current token so far.
+func (l *lexer) span() Span {
+	span := l.start
+	span.Length = l.offset - span.Offset
+	return span
 }
 
 func (l *lexer) advanceRune() {
@@ -311,9 +243,21 @@ func (l *lexer) advanceBytes(n int) {
 	}
 }
 
-func (l *lexer) peekDigit(relative int) bool {
-	pos := l.offset + relative
-	return pos < len(l.source) && l.source[pos] >= '0' && l.source[pos] <= '9'
+// runEnd returns the offset where the run of runes matching match that
+// starts at from ends.
+func (l *lexer) runEnd(from int, match func(rune) bool) int {
+	for from < len(l.source) {
+		r, size := utf8.DecodeRuneInString(l.source[from:])
+		if !match(r) {
+			break
+		}
+		from += size
+	}
+	return from
+}
+
+func (l *lexer) advanceWhile(match func(rune) bool) {
+	l.advanceBytes(l.runEnd(l.offset, match) - l.offset)
 }
 
 func isIdentifierStart(r rune) bool {
@@ -324,6 +268,8 @@ func isIdentifierContinue(r rune) bool {
 	return isIdentifierStart(r) || unicode.IsDigit(r)
 }
 
-func isHex(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+func isDigit(r rune) bool { return r >= '0' && r <= '9' }
+
+func isHex(r rune) bool {
+	return isDigit(r) || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F'
 }
