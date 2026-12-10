@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,8 +12,6 @@ import (
 
 // MaxStringBuild bounds strings functions such as strrep build.
 const MaxStringBuild = 1 << 20
-
-var errTooLong = errors.New("the result would exceed 1 MiB")
 
 func str(v any) string {
 	if v == nil {

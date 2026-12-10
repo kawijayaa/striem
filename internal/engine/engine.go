@@ -84,10 +84,6 @@ func errorAt(node syntax.Node, format string, args ...any) *Error {
 	return &Error{Message: fmt.Sprintf(format, args...), Span: span}
 }
 
-func errorSpan(span syntax.Span, format string, args ...any) *Error {
-	return &Error{Message: fmt.Sprintf(format, args...), Span: span}
-}
-
 // ErrBudget reports a query that needed more memory than allowed.
 var ErrBudget = errors.New("query needs more memory than the server allows; filter earlier, or add take or summarize")
 

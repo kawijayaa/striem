@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
@@ -50,9 +49,7 @@ type env struct {
 	// arguments read.
 	aggs  *aggCollector
 	inner *table.Table
-	// row window functions need serialized input.
-	serialized bool
-	// rowState is shared by row window functions in one operator.
+	// depth counts nested expressions being compiled.
 	depth int
 	// packed is how many leading columns pack_all() packs, if not all:
 	// extend's own columns are not packed.
@@ -485,8 +482,6 @@ func errSyntax(s string) error    { return syntaxErr(s) }
 
 // Helpers that read arguments.
 
-func isNull(v any) bool { return v == nil }
-
 func toStr(v any) string {
 	if s, ok := v.(string); ok {
 		return s
@@ -528,9 +523,3 @@ func numericResult(a, b value.Type) value.Type {
 	}
 	return value.Long
 }
-
-func finiteOrNull(f float64) any {
-	return f
-}
-
-var _ = math.Inf

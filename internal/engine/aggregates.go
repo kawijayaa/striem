@@ -509,7 +509,6 @@ func (a *anyAgg) result() any {
 type valuesAgg struct {
 	f, pred evalFn
 	values  []float64
-	weights []int64
 	x       *executor
 	finish  func(values []float64) any
 }
@@ -635,13 +634,6 @@ func (a *bitAgg) result() any {
 		return nil
 	}
 	return a.acc
-}
-
-func predicateArg(args []*cexpr, k int) evalFn {
-	if k < len(args) {
-		return args[k].eval
-	}
-	return nil
 }
 
 func limitArg(args []*cexpr, k int) (int, error) {

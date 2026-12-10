@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -713,5 +712,3 @@ func (x *executor) callUserTabular(n *syntax.CallExpression, b *binding, sc *sco
 	}
 	return x.pipeline(f.Pipeline, inner)
 }
-
-var _ = math.MaxInt64
