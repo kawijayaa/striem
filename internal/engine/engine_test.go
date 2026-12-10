@@ -154,6 +154,7 @@ func TestQueries(t *testing.T) {
 		{`union withsource=T (print x=1 | as A), (print x=2 | as B)`, "T:string,x:long\nA|1\nB|2"},
 		{`union (print x=1), (print x=toint(2)), (print x_long=3)`, "x_long1:long,x_int:int,x_long:long\n1|null|null\nnull|2|null\nnull|null|3"},
 		{`print d = dynamic({"a":1,"b":"x"}), k = 2 | evaluate bag_unpack(d) : (*, a:long, c:string)`, "k:long,a:long,c:string\n2|1|null"},
+		{`Logs | make-series n = count(), one = 1 default = -1 on TimeGenerated from datetime(2026-08-04 08:00) to datetime(2026-08-04 11:00) step 1h | project n, one`, "n:dynamic,one:dynamic\n[2,2,0]|[1,1,-1]"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

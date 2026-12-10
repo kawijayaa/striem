@@ -138,7 +138,8 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 		if err != nil {
 			return nil, err
 		}
-		if c.agg == nil {
+		// A constant, such as other=-1, fills the bins that have rows.
+		if c.agg == nil && !c.isConst {
 			return nil, errorAt(item.Aggregation, "make-series needs an aggregation")
 		}
 		var def any = int64(0)
@@ -157,12 +158,14 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 		for k := range states {
 			states[k] = make([]aggregator, cells)
 		}
+		filled := make([]bool, cells)
 		for i := 0; i < t.Rows; i++ {
 			x.check()
 			id := cell[i]
 			if id < 0 {
 				continue
 			}
+			filled[id] = true
 			for k, item := range collector.items {
 				if states[k][id] == nil {
 					states[k][id] = item.factory()
@@ -171,13 +174,11 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 			}
 		}
 		collector.results = make([][]any, len(states))
-		filled := make([]bool, cells)
 		for k := range states {
 			results := make([]any, cells)
 			for id, s := range states[k] {
 				if s != nil {
 					results[id] = s.result()
-					filled[id] = true
 				}
 			}
 			collector.results[k] = results
