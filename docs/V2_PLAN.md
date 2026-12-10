@@ -1,0 +1,140 @@
+# Striem v2
+
+v2 rebuilds Striem to be as light as possible while keeping most of the KQL a
+CTF analyst uses, with an interface designed for fast, keyboard-driven work.
+It is developed on the `v2` branch in the separate Go module `next/`, beside
+v1, which keeps working so its output can serve as the reference.
+
+## Baseline (v1, 2026-12-10)
+
+| Measure | v1 |
+|---|---|
+| Binary (stripped, `-tags sqlite_fts5`) | 16.8 MB, cgo |
+| Go source excluding tests (Striem + KSQL) | about 45k lines |
+| JavaScript, gzipped | 152 KB app + 40 KB chunk |
+| CSS, minified | 60 KB |
+| `node_modules` | 132 MB |
+
+## Decisions
+
+- **Language: Go.** Most of the speedup comes from the data layout, not the
+  language. Rust would give perhaps 1.5–3x on tight loops, at the cost of
+  rewriting the fuzzed parser and the audited API code. Revisit only if
+  profiles against the Phase 0 benchmarks show the inner loops dominating.
+- **Engine: evaluate KQL directly; no SQLite, no SQL lowering, no cgo.**
+  `CGO_ENABLED=0`, a static binary, a `FROM scratch` image.
+- **Parser:** copied from KSQL's `kql` package into `next/internal/syntax`
+  (see its `PROVENANCE.md`). v2 owns the copy, so there is no sibling checkout
+  and no CI pin for KSQL.
+- **Storage:** memory-mapped column segments per table. Time, number and
+  boolean columns are typed; strings are dictionary-encoded; dynamic values are
+  compressed raw JSON, and each path used becomes a column on first use, which
+  is then cached. A term index serves `has` and `search`. The OS page cache
+  holds the hot data, so datasets of several GB need little process memory.
+- **Execution:** each operator turns batches of columns into batches of
+  columns. Deadlines and memory budgets are checked between batches. This
+  replaces the SQLite interrupt loop, the heap limit and the authorizer.
+- **Progress:** answers, solves and cooldowns in one JSON file, written
+  atomically under a mutex.
+- **Unchanged:** manifest YAML format, access key, CSRF checks, the fair
+  per-client limiter, escalating answer cooldown and flag unlock.
+
+## Budgets (enforced in CI)
+
+| Measure | Budget |
+|---|---|
+| Binary, stripped | ≤ 10 MB (CI: `v2-check.yml`) |
+| JavaScript, minified | ≤ 120 KB |
+| CSS, minified | ≤ 12 KB |
+| Fonts | ≤ 80 KB |
+| Go source excluding tests | ≈ 12–15k lines |
+
+## KQL scope
+
+- **Tier 1, required for release.**
+  - Operators: `where`, `project`, `project-away`, `project-rename`,
+    `project-reorder`, `extend`, `summarize`, `sort`/`order`, `top`,
+    `take`/`limit`, `distinct`, `count`, `join` (all kinds), `lookup`,
+    `union`, `mv-expand`, `mv-apply`, `parse`, `parse-kv`,
+    `let`/`materialize`/`toscalar`, `search`, `find`, `range`, `print`,
+    `datatable`, `make-series`, `serialize` with
+    `prev`/`next`/`row_cumsum`/`row_number`, `top-nested`, `getschema`,
+    `render`, `invoke`, `as`.
+  - Functions: common aggregates (exact `dcount`, `percentile(s)`,
+    `arg_max`/`arg_min`, `make_list`/`make_set`, `*if` variants), and the
+    string, datetime, dynamic, regex, base64, URL, hash and IPv4/IPv6
+    functions.
+- **Tier 2, if time allows:** `scan`, `sequence_detect`, `partition`, `pivot`,
+  `narrow`, `parse_command_line`, `parse_path`, `parse_user_agent`, punycode.
+- **Dropped:** hll/tdigest sketches (exact counts are cheap), `reduce`,
+  `sliding_window_counts`, `declare pattern`, most `set` options, management
+  commands other than `.show tables`, the native Kusto proxy and the
+  query-parameters API.
+
+**Release gate:** every Tier 1 item in the golden corpus matches exactly, and
+at least 85% of the whole corpus matches.
+
+## Interface
+
+**Removed:** the section headings ("Data sources", "Results", "Query KQL",
+"Events over time"), dataset descriptions, "USE" and uppercase type badges,
+the large task banner, filled buttons, per-row "JSON" chips, and
+nanosecond-padded timestamps.
+
+**Layout:**
+
+- Top line (24 px): challenge name; `n/m ▸ current task`, which opens the task
+  drawer with the answer field (`t`).
+- Collapsible left rail: tables with row counts, then the current table's
+  fields with one-letter types (`s l r d t b`).
+- Editor over results, with a draggable split. `Ctrl+Enter` runs the query.
+- Status line: rows, elapsed ms, truncation, cursor position, the diagnostic
+  under the cursor.
+- Results: 22 px rows with tabular numbers, `2026-08-04 08:00:00.000` with
+  trailing zeros dimmed, dynamic values inline as truncated highlighted JSON,
+  and a 32 px histogram, shown only when there is a datetime column, that sets
+  the time range when dragged across.
+- Inspector pane, not a modal: field tree with include `=`, exclude `-`,
+  copy `c` and add column `p`.
+- `Ctrl+K` palette for tables, fields, hunts, tasks and actions; it replaces
+  the Fields/Tasks/Hunts tabs.
+
+**Visual system:**
+
+- Square corners and 1 px rules; no cards, shadows or gradients.
+- One neutral ramp plus one accent, used for focus and selection only. Red and
+  green for errors and solves only. At most 4 syntax colors.
+- A light variant from the same CSS variables, following
+  `prefers-color-scheme`.
+- Type: a self-hosted, subset custom Iosevka build. Iosevka Term for the query
+  and the data, Iosevka Aile for the interface.
+
+**Stack:** the CodeMirror 6 core packages (`state`, `view`, `commands`,
+`language`) with our own completion; vim mode loaded only when turned on. No
+Tailwind; one hand-written stylesheet.
+
+## Phases
+
+0. **Baseline.** Golden outputs from v1 for the 330 passing documentation
+   examples, the e2e queries and a set of real CTF hunts. Benchmarks on the
+   3 GB dataset. A usage-weighted list of KQL features.
+1. **Storage and ingest.** JSON, NDJSON, CSV, EVTX and gzip into segments;
+   type inference; field discovery; term index; cached by content hash.
+2. **Evaluator, Tier 1.** Differential tests against the goldens. Fuzzing
+   under `systemd-run` memory caps.
+3. **API.** Schema, validate, query, tasks, answer, health, ready. Port the
+   access, CSRF, limiter and cooldown code.
+4. **Interface.** Plus the e2e and accessibility suites.
+5. **Tier 2.**
+6. **Hardening and cutover.**
+   - Docker smoke test and a load test on the 3 GB dataset.
+   - `striem export-progress` in v1, imported by v2.
+   - Move `next/` to the repository root and rewrite its import paths.
+
+## Open questions
+
+1. Drop the requirement in `PRODUCT.md` and `DESIGN.md` that the interface
+   feel familiar to Microsoft Sentinel users, keeping only the KQL-first
+   workflow?
+2. Largest dataset per deployment. Is 3 GB the ceiling?
+3. Drop the native Kusto proxy, the query-parameters API and the mobile layout?
