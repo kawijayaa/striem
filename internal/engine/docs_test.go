@@ -27,7 +27,6 @@ var docKnown = map[int]string{
 	37:  "todo",    // assert-function.md
 	64:  "todo",    // bin-auto-function.md
 	114: "dropped", // hll-merge-function.md
-	131: "todo",    // ipv4-range-to-cidr-list-function.md
 	179: "dropped", // merge-tdigest-function.md
 	223: "dropped", // pattern-statement.md
 	224: "dropped", // pattern-statement.md

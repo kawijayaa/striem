@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math/bits"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -218,6 +219,28 @@ func init() {
 	}
 	register("format_ipv4", 1, 2, ret(value.String), format(false))
 	register("format_ipv4_mask", 1, 2, ret(value.String), format(true))
+	register("ipv4_range_to_cidr_list", 2, 2, ret(value.Dynamic), func(a []any) any {
+		from, ok1 := ipv4(str(a[0]))
+		to, ok2 := ipv4(str(a[1]))
+		lo, hi := ipv4Long(from.Addr()), ipv4Long(to.Addr())
+		if !ok1 || !ok2 || lo > hi {
+			return nil
+		}
+		// The largest aligned blocks that cover the range.
+		out := []any{}
+		for lo <= hi {
+			size := lo & -lo
+			if lo == 0 {
+				size = 1 << 32
+			}
+			for size > hi-lo+1 {
+				size /= 2
+			}
+			out = append(out, netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(lo >> 24), byte(lo >> 16), byte(lo >> 8), byte(lo)}), 32-bits.Len64(uint64(size))+1).String())
+			lo += size
+		}
+		return out
+	})
 	register("ipv4_netmask_suffix", 1, 1, ret(value.Long), func(a []any) any {
 		p, ok := ipv4(str(a[0]))
 		if !ok {
