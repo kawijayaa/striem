@@ -14,7 +14,7 @@ var specialNames = []string{
 var OperatorNames = []string{
 	"as", "count", "distinct", "evaluate", "extend", "getschema", "invoke", "join", "limit", "lookup",
 	"make-series", "mv-apply", "mv-expand", "order by", "parse", "parse-kv", "parse-where", "partition",
-	"project", "project-away", "project-keep", "project-rename", "project-reorder", "render", "sample",
+	"project", "project-away", "project-by-names", "project-keep", "project-rename", "project-reorder", "render", "sample",
 	"sample-distinct", "scan", "search", "serialize", "sort by", "summarize", "take", "top", "top-hitters",
 	"top-nested", "union", "where",
 }

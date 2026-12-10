@@ -60,9 +60,6 @@ var docKnown = map[int]string{
 	201: "todo",    // parse-ipv6-mask-function.md
 	223: "dropped", // pattern-statement.md
 	224: "dropped", // pattern-statement.md
-	231: "todo",    // project-by-names-operator.md
-	232: "todo",    // project-by-names-operator.md
-	233: "todo",    // project-by-names-operator.md
 	234: "todo",    // project-by-names-operator.md
 	235: "todo",    // project-by-names-operator.md
 	242: "dropped", // rank-tdigest-function.md

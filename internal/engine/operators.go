@@ -122,7 +122,7 @@ func (x *executor) operator(t *table.Table, op *syntax.Operator, sc *scope) (*ta
 		}
 		return limitTable(d, int(n)), nil
 	case "project-by-names":
-		return nil, errorAt(op, "project-by-names is not supported; use project")
+		return x.projectByNames(t, op, e)
 	case "consume":
 		return newTable(nil, nil, 0), nil
 	}
@@ -388,6 +388,33 @@ func matchColumns(t *table.Table, pattern string) []int {
 		}
 	}
 	return out
+}
+
+// projectByNames keeps the columns named by strings, arrays of strings
+// and * patterns, in order; names that match nothing are ignored.
+func (x *executor) projectByNames(t *table.Table, op *syntax.Operator, e *env) (*table.Table, error) {
+	out := &table.Table{Rows: t.Rows}
+	seen := map[int]bool{}
+	for _, node := range op.Body.(syntax.ExpressionSpec).Expressions {
+		c, err := x.compile(node, e.with(nil))
+		if err != nil {
+			return nil, err
+		}
+		names, ok := c.eval(0).([]any)
+		if !ok {
+			names = []any{c.eval(0)}
+		}
+		for _, name := range names {
+			for _, k := range matchColumns(t, toStr(name)) {
+				if !seen[k] {
+					seen[k] = true
+					out.Columns = append(out.Columns, t.Columns[k])
+					out.Vectors = append(out.Vectors, t.Vectors[k])
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func (x *executor) project(t *table.Table, op *syntax.Operator, e *env) (*table.Table, error) {
