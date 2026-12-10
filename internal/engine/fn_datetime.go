@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -354,7 +355,7 @@ func formatDatetime(t time.Time, format string) string {
 			case n >= 4:
 				b.WriteString(pad(t.Year(), 4))
 			case n == 1:
-				b.WriteString(itoa(t.Year() % 100))
+				b.WriteString(strconv.Itoa(t.Year() % 100))
 			default:
 				b.WriteString(pad(t.Year()%100, 2))
 			}
@@ -402,12 +403,12 @@ func writeNumber(b *strings.Builder, v, n int) {
 	if n >= 2 {
 		b.WriteString(pad(v, 2))
 	} else {
-		b.WriteString(itoa(v))
+		b.WriteString(strconv.Itoa(v))
 	}
 }
 
 func pad(v, width int) string {
-	s := itoa(v)
+	s := strconv.Itoa(v)
 	for len(s) < width {
 		s = "0" + s
 	}

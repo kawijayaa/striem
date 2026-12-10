@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -90,7 +91,7 @@ func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec 
 			return nil, errorAt(a, "aggregations cannot be nested")
 		}
 		if spec.star && c.name == "" {
-			c.name = name + "_" + itoa(k)
+			c.name = name + "_" + strconv.Itoa(k)
 		}
 		args = append(args, c)
 	}
@@ -207,18 +208,6 @@ func aggregateName(n *syntax.CallExpression, name string, args []*cexpr) string 
 		return base + "_" + args[0].name
 	}
 	return base + "_"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
-	}
-	return string(b)
 }
 
 // Aggregators.

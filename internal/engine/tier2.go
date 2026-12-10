@@ -2,6 +2,7 @@ package engine
 
 import (
 	"sort"
+	"strconv"
 
 	"github.com/kawijayaa/striem/internal/syntax"
 	"github.com/kawijayaa/striem/internal/table"
@@ -54,7 +55,7 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 		}
 		if c.typ == value.Bool && len(dims) == 0 {
 			if name == "" {
-				name = "Expr" + itoa(k+1)
+				name = "Expr" + strconv.Itoa(k+1)
 			}
 			steps = append(steps, part{name, c})
 			continue
@@ -207,7 +208,7 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			lv.name = c.name
 		}
 		if lv.name == "" {
-			lv.name = "Column" + itoa(k+1)
+			lv.name = "Column" + strconv.Itoa(k+1)
 		}
 		if l.Others != nil {
 			o, err := x.compile(l.Others, e.with(nil))

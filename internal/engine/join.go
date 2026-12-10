@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -322,7 +323,7 @@ func (x *executor) union(first *table.Table, spec *syntax.UnionSpec, node syntax
 		for k, t := range tables {
 			label := names[k]
 			if label == "" {
-				label = "union_arg" + itoa(k)
+				label = "union_arg" + strconv.Itoa(k)
 			}
 			parts = append(parts, table.Const{Value: label, N: t.Rows})
 		}
@@ -372,7 +373,7 @@ func unionTables(tables []*table.Table, inner bool) *table.Table {
 			// as x_long1 beside a real x_long.
 			name = c.Name + "_" + c.Type.String()
 			for k := 1; typesByName[name] != nil || taken[name]; k++ {
-				name = c.Name + "_" + c.Type.String() + itoa(k)
+				name = c.Name + "_" + c.Type.String() + strconv.Itoa(k)
 			}
 			taken[name] = true
 		}

@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"math/bits"
+	"strconv"
 
 	"github.com/kawijayaa/striem/internal/value"
 )
@@ -14,6 +15,17 @@ func realFn(f func(float64) float64) func([]any) any {
 			return nil
 		}
 		return f(x)
+	}
+}
+
+func realFn2(f func(x, y float64) float64) func([]any) any {
+	return func(a []any) any {
+		x, ok1 := toReal(a[0])
+		y, ok2 := toReal(a[1])
+		if !ok1 || !ok2 {
+			return nil
+		}
+		return f(x, y)
 	}
 }
 
@@ -37,11 +49,7 @@ func binValue(v, size any) any {
 			if s <= 0 {
 				return nil
 			}
-			q := x / s
-			if x%s != 0 && x < 0 {
-				q--
-			}
-			return q * s
+			return floorDiv(x, s) * s
 		case float64:
 			if s <= 0 {
 				return nil
@@ -61,22 +69,13 @@ func binValue(v, size any) any {
 		}
 		// Bins are aligned to the Unix epoch, so 7d bins start on
 		// Thursdays, as in Kusto.
-		ticks := int64(x)
-		q := ticks / int64(s)
-		if ticks%int64(s) != 0 && ticks < 0 {
-			q--
-		}
-		return value.DatetimeValue(q * int64(s))
+		return value.DatetimeValue(floorDiv(int64(x), int64(s)) * int64(s))
 	case value.TimespanValue:
 		s, ok := size.(value.TimespanValue)
 		if !ok || s <= 0 {
 			return nil
 		}
-		q := int64(x) / int64(s)
-		if int64(x)%int64(s) != 0 && x < 0 {
-			q--
-		}
-		return value.TimespanValue(q * int64(s))
+		return value.TimespanValue(floorDiv(int64(x), int64(s)) * int64(s))
 	}
 	return nil
 }
@@ -108,14 +107,7 @@ func init() {
 		if v == nil || size == nil || at == nil {
 			return nil
 		}
-		shift := arith("-", v, at)
-		var binned any
-		switch s := shift.(type) {
-		case value.TimespanValue:
-			binned = binValue(s, size)
-		default:
-			binned = binValue(s, size)
-		}
+		binned := binValue(arith("-", v, at), size)
 		if binned == nil {
 			return nil
 		}
@@ -183,22 +175,8 @@ func init() {
 	register("radians", 1, 1, ret(value.Real), realFn(func(x float64) float64 { return x * math.Pi / 180 }))
 	register("gamma", 1, 1, ret(value.Real), realFn(math.Gamma))
 	register("loggamma", 1, 1, ret(value.Real), realFn(func(x float64) float64 { v, _ := math.Lgamma(x); return v }))
-	register("atan2", 2, 2, ret(value.Real), func(a []any) any {
-		y, ok1 := toReal(a[0])
-		x, ok2 := toReal(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return math.Atan2(y, x)
-	})
-	register("pow", 2, 2, ret(value.Real), func(a []any) any {
-		x, ok1 := toReal(a[0])
-		y, ok2 := toReal(a[1])
-		if !ok1 || !ok2 {
-			return nil
-		}
-		return math.Pow(x, y)
-	})
+	register("atan2", 2, 2, ret(value.Real), realFn2(math.Atan2))
+	register("pow", 2, 2, ret(value.Real), realFn2(math.Pow))
 	register("pi", 0, 0, ret(value.Real), func([]any) any { return math.Pi })
 	register("sign", 1, 1, retArg(0), func(a []any) any {
 		switch x := a[0].(type) {
@@ -283,7 +261,7 @@ func init() {
 		if !ok {
 			return nil
 		}
-		s := hexString(x)
+		s := strconv.FormatUint(uint64(x), 16)
 		if len(a) > 1 {
 			width, _ := toLong(a[1])
 			for int64(len(s)) < width && width <= 64 {
@@ -292,20 +270,6 @@ func init() {
 		}
 		return s
 	})
-}
-
-func hexString(x int64) string {
-	const digits = "0123456789abcdef"
-	u := uint64(x)
-	if u == 0 {
-		return "0"
-	}
-	var b []byte
-	for u > 0 {
-		b = append([]byte{digits[u&15]}, b...)
-		u >>= 4
-	}
-	return string(b)
 }
 
 func isGUID(s string) bool {

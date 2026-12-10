@@ -3,6 +3,7 @@ package engine
 import (
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -121,7 +122,7 @@ func (x *executor) printSource(s *syntax.Source, sc *scope) (*table.Table, error
 			continue
 		}
 		if name == "" {
-			name = "print_" + itoa(k)
+			name = "print_" + strconv.Itoa(k)
 		}
 		columns = append(columns, table.Column{Name: names.unique(name), Type: outputType(c.typ)})
 		vectors = append(vectors, table.Slice{c.eval(0)})
@@ -309,7 +310,7 @@ func (n *namer) unique(name string) string {
 		return name
 	}
 	for k := 1; ; k++ {
-		candidate := name + itoa(k)
+		candidate := name + strconv.Itoa(k)
 		if !n.used[candidate] {
 			n.used[candidate] = true
 			return candidate
@@ -321,7 +322,7 @@ func (n *namer) unique(name string) string {
 func (n *namer) column() string {
 	for {
 		n.next++
-		candidate := "Column" + itoa(n.next)
+		candidate := "Column" + strconv.Itoa(n.next)
 		if !n.used[candidate] {
 			n.used[candidate] = true
 			return candidate
