@@ -256,27 +256,10 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			return errorAt(lv.agg, "top-nested needs an aggregation")
 		}
 		ng := len(groups.first)
-		states := make([][]aggregator, len(collector.items))
-		for k, item := range collector.items {
-			states[k] = make([]aggregator, ng)
-			for g := range states[k] {
-				states[k][g] = item.factory()
-			}
-		}
+		x.accumulate(collector, sub.Rows, ng, true, func(i int) int { return int(groups.rowGroup[i]) })
 		members := make([][]int32, ng)
-		for i := 0; i < sub.Rows; i++ {
-			g := groups.rowGroup[i]
+		for i, g := range groups.rowGroup {
 			members[g] = append(members[g], rows[i])
-			for k := range states {
-				states[k][g].add(i)
-			}
-		}
-		collector.results = make([][]any, len(states))
-		for k := range states {
-			collector.results[k] = make([]any, ng)
-			for g, s := range states[k] {
-				collector.results[k][g] = s.result()
-			}
 		}
 		order := make([]int, ng)
 		for g := range order {
@@ -311,14 +294,7 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			if err != nil {
 				return err
 			}
-			collector2.results = make([][]any, len(collector2.items))
-			for k, item := range collector2.items {
-				s := item.factory()
-				for i := 0; i < restTable.Rows; i++ {
-					s.add(i)
-				}
-				collector2.results[k] = []any{s.result()}
-			}
+			x.accumulate(collector2, restTable.Rows, 1, true, func(int) int { return 0 })
 			next := append(append([]any(nil), prefix...), lv.others, agg2.eval(0))
 			for depthRest := depth + 1; depthRest < len(levels); depthRest++ {
 				next = append(next, nil, nil)

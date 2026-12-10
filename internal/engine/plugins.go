@@ -361,30 +361,9 @@ func (x *executor) pivot(t *table.Table, spec syntax.EvaluateSpec, op *syntax.Op
 	np := len(pivots.first)
 	cells := len(groups.first) * np
 	x.charge(cells * len(collector.items))
-	states := make([][]aggregator, len(collector.items))
-	for k := range states {
-		states[k] = make([]aggregator, cells)
-	}
-	for i := 0; i < t.Rows; i++ {
-		x.check()
-		id := int(groups.rowGroup[i])*np + int(pivots.rowGroup[i])
-		for k, item := range collector.items {
-			if states[k][id] == nil {
-				states[k][id] = item.factory()
-			}
-			states[k][id].add(i)
-		}
-	}
-	collector.results = make([][]any, len(states))
-	for k := range states {
-		results := make([]any, cells)
-		for id, s := range states[k] {
-			if s != nil {
-				results[id] = s.result()
-			}
-		}
-		collector.results[k] = results
-	}
+	x.accumulate(collector, t.Rows, cells, false, func(i int) int {
+		return int(groups.rowGroup[i])*np + int(pivots.rowGroup[i])
+	})
 	out := &table.Table{Rows: len(groups.first)}
 	names := newNamer(nil)
 	for k, a := range by {

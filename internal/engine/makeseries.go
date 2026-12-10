@@ -153,36 +153,13 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 			}
 			def = d.eval(0)
 		}
-		cells := len(groups.first) * bins
-		states := make([][]aggregator, len(collector.items))
-		for k := range states {
-			states[k] = make([]aggregator, cells)
-		}
-		filled := make([]bool, cells)
-		for i := 0; i < t.Rows; i++ {
-			x.check()
-			id := cell[i]
-			if id < 0 {
-				continue
-			}
-			filled[id] = true
-			for k, item := range collector.items {
-				if states[k][id] == nil {
-					states[k][id] = item.factory()
-				}
-				states[k][id].add(int(i))
+		filled := make([]bool, len(groups.first)*bins)
+		for _, id := range cell {
+			if id >= 0 {
+				filled[id] = true
 			}
 		}
-		collector.results = make([][]any, len(states))
-		for k := range states {
-			results := make([]any, cells)
-			for id, s := range states[k] {
-				if s != nil {
-					results[id] = s.result()
-				}
-			}
-			collector.results[k] = results
-		}
+		x.accumulate(collector, t.Rows, len(filled), false, func(i int) int { return int(cell[i]) })
 		series := make(table.Slice, len(groups.first))
 		for g := range series {
 			values := make([]any, bins)

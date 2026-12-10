@@ -131,31 +131,8 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 		ngroups = 1
 		groups.first = []int32{-1}
 	}
-	// Accumulate.
-	states := make([][]aggregator, len(collector.items))
-	for k, item := range collector.items {
-		states[k] = make([]aggregator, ngroups)
-		for g := range states[k] {
-			states[k][g] = item.factory()
-		}
-	}
 	x.charge(ngroups * len(collector.items))
-	for i := 0; i < t.Rows; i++ {
-		x.check()
-		g := groups.rowGroup[i]
-		for k := range states {
-			states[k][g].add(i)
-		}
-	}
-	collector.results = make([][]any, len(states))
-	for k := range states {
-		results := make([]any, ngroups)
-		for g, s := range states[k] {
-			results[g] = s.result()
-		}
-		collector.results[k] = results
-		states[k] = nil
-	}
+	x.accumulate(collector, t.Rows, ngroups, true, func(i int) int { return int(groups.rowGroup[i]) })
 	out := &table.Table{Rows: ngroups}
 	names := newNamer(nil)
 	for k, a := range by {

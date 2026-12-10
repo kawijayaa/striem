@@ -126,6 +126,46 @@ func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec 
 	return out, nil
 }
 
+// accumulate runs a collector's aggregations over rows into cells: cell
+// maps a row to its cell, or to -1 to skip it. With eager set every cell
+// has a state, so an empty one reports count() as 0; otherwise an empty
+// cell's results are null.
+func (x *executor) accumulate(c *aggCollector, rows, cells int, eager bool, cell func(i int) int) {
+	states := make([][]aggregator, len(c.items))
+	for k, item := range c.items {
+		states[k] = make([]aggregator, cells)
+		if eager {
+			for id := range states[k] {
+				states[k][id] = item.factory()
+			}
+		}
+	}
+	for i := 0; i < rows; i++ {
+		x.check()
+		id := cell(i)
+		if id < 0 {
+			continue
+		}
+		for k, item := range c.items {
+			if states[k][id] == nil {
+				states[k][id] = item.factory()
+			}
+			states[k][id].add(i)
+		}
+	}
+	c.results = make([][]any, len(states))
+	for k := range states {
+		results := make([]any, cells)
+		for id, s := range states[k] {
+			if s != nil {
+				results[id] = s.result()
+			}
+		}
+		c.results[k] = results
+		states[k] = nil
+	}
+}
+
 func aggregateName(n *syntax.CallExpression, name string, args []*cexpr) string {
 	if rule, ok := nameRules[name]; ok {
 		first := ""
