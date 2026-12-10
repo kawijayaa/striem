@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -325,14 +326,19 @@ func init() {
 		if !ok || !ok2 {
 			return nil
 		}
-		out := value.Bag{}
-		for k, v := range bag {
-			out[k] = v
-		}
 		for _, k := range keys {
-			delete(out, str(k))
+			path := []string{str(k)}
+			if strings.HasPrefix(path[0], "$") {
+				path = nil
+				for _, m := range jsonPathStep.FindAllStringSubmatch(str(k)[1:], -1) {
+					path = append(path, m[1]+m[2]+m[3])
+				}
+			}
+			if len(path) > 0 {
+				bag = withoutKey(bag, path)
+			}
 		}
-		return out
+		return bag
 	})
 	register("bag_set_key", 3, 3, ret(value.Dynamic), func(a []any) any {
 		bag, ok := a[0].(value.Bag)
@@ -615,6 +621,31 @@ func init() {
 		}
 		return value.ToString(v)
 	})
+}
+
+var jsonPathStep = regexp.MustCompile(`\.([^.\[]+)|\['([^']*)'\]|\["([^"]*)"\]`)
+
+// withoutKey copies bag without the property at path.
+func withoutKey(bag value.Bag, path []string) value.Bag {
+	inner, ok := bag[path[0]]
+	if !ok || len(path) > 1 && !isBag(inner) {
+		return bag
+	}
+	out := make(value.Bag, len(bag))
+	for k, v := range bag {
+		out[k] = v
+	}
+	if len(path) == 1 {
+		delete(out, path[0])
+	} else {
+		out[path[0]] = withoutKey(inner.(value.Bag), path[1:])
+	}
+	return out
+}
+
+func isBag(v any) bool {
+	_, ok := v.(value.Bag)
+	return ok
 }
 
 // jsonPath follows $, .name, ['name'] and [index] steps.

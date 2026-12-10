@@ -26,7 +26,6 @@ import (
 var docKnown = map[int]string{
 	3:   "todo",    // around-function.md
 	37:  "todo",    // assert-function.md
-	43:  "todo",    // bag-remove-keys-function.md
 	55:  "todo",    // base64-encode-fromarray-function.md
 	64:  "todo",    // bin-auto-function.md
 	88:  "todo",    // day-of-week-function.md
