@@ -171,34 +171,14 @@ func parseNumber(text string) (any, value.Type, bool) {
 
 func (x *executor) compileName(n *syntax.NameExpression, e *env) (*cexpr, error) {
 	name := unquoteName(n.Name)
-	if c := e.column(name); c != nil {
+	if c := e.reference(name); c != nil {
 		return c, nil
-	}
-	if b := e.scope.lookup(name); b != nil {
-		switch b.kind {
-		case bindScalar:
-			c := constant(b.value, b.typ)
-			c.name = name
-			return c, nil
-		case bindExpr:
-			return b.expr, nil
-		}
 	}
 	// A dotted name reads a dynamic path below a column: Event.System.
 	if !strings.HasPrefix(n.Name, "'") && !strings.HasPrefix(n.Name, "\"") && strings.Contains(name, ".") {
 		parts := strings.Split(name, ".")
 		for split := len(parts) - 1; split >= 1; split-- {
-			root := strings.Join(parts[:split], ".")
-			base := e.column(root)
-			if base == nil {
-				if b := e.scope.lookup(root); b != nil && (b.kind == bindScalar || b.kind == bindExpr) {
-					if b.kind == bindScalar {
-						base = constant(b.value, b.typ)
-					} else {
-						base = b.expr
-					}
-				}
-			}
+			base := e.reference(strings.Join(parts[:split], "."))
 			if base == nil {
 				continue
 			}
@@ -215,6 +195,25 @@ func (x *executor) compileName(n *syntax.NameExpression, e *env) (*cexpr, error)
 		return nil, errorAt(n, "column %s must be used inside an aggregation or listed after by", name)
 	}
 	return nil, errorAt(n, "unknown column or variable '%s'", name)
+}
+
+// reference compiles a reference to a column, a scalar variable or a bound
+// expression, or returns nil.
+func (e *env) reference(name string) *cexpr {
+	if c := e.column(name); c != nil {
+		return c
+	}
+	if b := e.scope.lookup(name); b != nil {
+		switch b.kind {
+		case bindScalar:
+			c := constant(b.value, b.typ)
+			c.name = name
+			return c
+		case bindExpr:
+			return b.expr
+		}
+	}
+	return nil
 }
 
 // column compiles a reference to an input column.

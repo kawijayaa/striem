@@ -322,51 +322,52 @@ func (s *scope) lookup(name string) *binding {
 
 func (x *executor) bindLet(s *syntax.LetStatement, sc *scope) error {
 	name := unquoteName(s.Name)
+	bind := func(b *binding) error {
+		sc.vars[name] = b
+		return nil
+	}
+	tabular := func(p *syntax.Pipeline) error {
+		return bind(&binding{kind: bindTabular, pipeline: p, defined: sc})
+	}
+	tableNamed := func(n *syntax.NameExpression) error {
+		return tabular(&syntax.Pipeline{Source: syntax.Source{Kind: "table", Name: n.Name, Span: n.Span}, Span: n.Span})
+	}
 	switch {
 	case s.Function != nil:
-		sc.vars[name] = &binding{kind: bindFunction, function: s.Function, defined: sc}
+		return bind(&binding{kind: bindFunction, function: s.Function, defined: sc})
 	case s.Pipeline != nil:
-		sc.vars[name] = &binding{kind: bindTabular, pipeline: s.Pipeline, defined: sc}
-	default:
-		if p, ok := s.Value.(*syntax.PipelineExpression); ok {
-			sc.vars[name] = &binding{kind: bindTabular, pipeline: p.Pipeline, defined: sc}
-			return nil
-		}
-		// materialize(T) binds a table.
-		if call, ok := s.Value.(*syntax.CallExpression); ok && isName(call.Function, "materialize") && len(call.Args) == 1 {
-			if p, ok := call.Args[0].(*syntax.PipelineExpression); ok {
-				sc.vars[name] = &binding{kind: bindTabular, pipeline: p.Pipeline, defined: sc}
-				return nil
-			}
-			if n, ok := call.Args[0].(*syntax.NameExpression); ok {
-				sc.vars[name] = &binding{kind: bindTabular, pipeline: &syntax.Pipeline{Source: syntax.Source{Kind: "table", Name: n.Name, Span: n.Span}, Span: n.Span}, defined: sc}
-				return nil
-			}
-		}
-		// A bare table name binds the table.
-		if n, ok := s.Value.(*syntax.NameExpression); ok {
-			if b := sc.lookup(unquoteName(n.Name)); b == nil || b.kind == bindTabular {
-				if b != nil {
-					sc.vars[name] = b
-					return nil
-				}
-				if _, found := x.catalogTable(unquoteName(n.Name)); found {
-					sc.vars[name] = &binding{kind: bindTabular, pipeline: &syntax.Pipeline{Source: syntax.Source{Kind: "table", Name: n.Name, Span: n.Span}, Span: n.Span}, defined: sc}
-					return nil
-				}
-			}
-		}
-		e, err := x.compile(s.Value, &env{x: x, scope: sc})
-		if err != nil {
-			return err
-		}
-		if e.agg != nil {
-			return errorAt(s.Value, "aggregation functions are only allowed in summarize")
-		}
-		v := e.eval(0)
-		sc.vars[name] = &binding{kind: bindScalar, value: v, typ: e.typ}
+		return tabular(s.Pipeline)
 	}
-	return nil
+	if p, ok := s.Value.(*syntax.PipelineExpression); ok {
+		return tabular(p.Pipeline)
+	}
+	// materialize(T) binds a table.
+	if call, ok := s.Value.(*syntax.CallExpression); ok && isName(call.Function, "materialize") && len(call.Args) == 1 {
+		if p, ok := call.Args[0].(*syntax.PipelineExpression); ok {
+			return tabular(p.Pipeline)
+		}
+		if n, ok := call.Args[0].(*syntax.NameExpression); ok {
+			return tableNamed(n)
+		}
+	}
+	// A bare table name binds the table.
+	if n, ok := s.Value.(*syntax.NameExpression); ok {
+		if b := sc.lookup(unquoteName(n.Name)); b != nil {
+			if b.kind == bindTabular {
+				return bind(b)
+			}
+		} else if _, found := x.catalogTable(unquoteName(n.Name)); found {
+			return tableNamed(n)
+		}
+	}
+	e, err := x.compile(s.Value, &env{x: x, scope: sc})
+	if err != nil {
+		return err
+	}
+	if e.agg != nil {
+		return errorAt(s.Value, "aggregation functions are only allowed in summarize")
+	}
+	return bind(&binding{kind: bindScalar, value: e.eval(0), typ: e.typ})
 }
 
 // catalogTable returns a catalog table limited to the time range.
