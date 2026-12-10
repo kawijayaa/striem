@@ -67,9 +67,8 @@ func init() {
 		"project": parseExpressionOperator, "project-by-names": parseExpressionOperator,
 		"project-rename": parseExpressionOperator, "extend": parseExpressionOperator,
 		"distinct": parseExpressionOperator, "serialize": parseExpressionOperator,
-		"project-away": parseColumnSelection, "project-keep": parseColumnSelection,
-		"project-reorder": parseColumnSelection,
-		"as":              parseAs, "evaluate": parseEvaluate, "invoke": parseInvoke, "join": parseJoin,
+		"project-away": parseColumnSelection, "project-keep": parseColumnSelection, "project-reorder": parseColumnSelection,
+		"as": parseAs, "evaluate": parseEvaluate, "invoke": parseInvoke, "join": parseJoin,
 		"lookup": parseJoin, "make-series": parseMakeSeries, "mv-apply": parseMvApply, "mv-expand": parseMvExpand,
 		"parse": parseParseOperator, "parse-kv": parseParseKV, "parse-where": parseParseOperator,
 		"partition": parsePartition, "render": parseRender, "sample-distinct": parseSampleDistinct,
@@ -125,16 +124,14 @@ func parseStatement(tokens []Token) (Statement, []ParseError) {
 	switch first {
 	case "let":
 		return parseLet(tokens)
-	case "declare":
-		// declare pattern and declare query_parameters are not run, so
-		// the kind keeps the second word for the engine's error.
-		if len(tokens) > 1 {
-			first += " " + lower(tokens[1])
-		}
-		return &ControlStatement{Kind: first, Span: span}, nil
 	case "set":
 		return parseSet(tokens)
-	case "alias", "restrict":
+	case "alias", "declare", "restrict":
+		// declare pattern and declare query_parameters are not run, so
+		// the kind keeps the second word for the engine's error.
+		if first == "declare" && len(tokens) > 1 {
+			first += " " + lower(tokens[1])
+		}
 		return &ControlStatement{Kind: first, Span: span}, nil
 	default:
 		pipeline, errs := parsePipeline(tokens)

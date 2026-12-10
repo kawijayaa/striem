@@ -190,7 +190,6 @@ type SampleDistinctSpec struct {
 	Column Expression
 }
 
-// SearchSpec contains the scalar term searched across the visible schema.
 // PartitionSpec is partition [hint.strategy=S] by Column (SubQuery) or, for
 // the legacy strategy, by Column { SubQueryWithSource }. Body applies to each
 // partition's rows; WithSource marks a body with its own source, which sees
