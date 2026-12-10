@@ -150,10 +150,7 @@ func init() {
 		} else {
 			parts = strings.Split(s, d)
 		}
-		out := make([]any, len(parts))
-		for k, p := range parts {
-			out[k] = p
-		}
+		out := anyStrings(parts)
 		if len(a) > 2 {
 			i, ok := toLong(a[2])
 			if !ok || i < 0 || i >= int64(len(out)) {

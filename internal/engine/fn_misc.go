@@ -118,6 +118,38 @@ var userAgents = sync.OnceValue(func() *uaparser.Parser {
 	return parser
 })
 
+// anyStrings converts strings to dynamic values.
+func anyStrings(s []string) []any {
+	out := make([]any, len(s))
+	for k, v := range s {
+		out[k] = v
+	}
+	return out
+}
+
+// lastValues keeps the last value of each URL query parameter.
+func lastValues(values url.Values) value.Bag {
+	params := value.Bag{}
+	for k, v := range values {
+		params[k] = v[len(v)-1]
+	}
+	return params
+}
+
+// mapLabels converts the labels of a domain name with convert, or
+// returns null if a label does not convert.
+func mapLabels(domain string, convert func(label string) (string, bool)) any {
+	labels := strings.Split(domain, ".")
+	for k, l := range labels {
+		s, ok := convert(l)
+		if !ok {
+			return nil
+		}
+		labels[k] = s
+	}
+	return strings.Join(labels, ".")
+}
+
 func init() {
 	register("assert", 2, 2, ret(value.Bool), func(a []any) any {
 		if a[0] != true {
@@ -128,21 +160,13 @@ func init() {
 	// typeof(long) names a type for extract() and extract_json().
 	register("typeof", 1, 1, ret(value.String), func(a []any) any { return a[0] })
 	for name, newHash := range map[string]func() hash.Hash{"hash_md5": md5.New, "hash_sha1": sha1.New, "hash_sha256": sha256.New} {
-		register(name, 1, 1, ret(value.String), func(a []any) any {
-			b, ok := hashBytes(a[0])
-			if !ok {
-				return nil
-			}
+		register(name, 1, 1, ret(value.String), typed1(hashBytes, func(b []byte) any {
 			h := newHash()
 			h.Write(b)
 			return hex.EncodeToString(h.Sum(nil))
-		})
+		}))
 	}
-	register("hash hash_xxhash64", 1, 2, ret(value.Long), func(a []any) any {
-		b, ok := hashBytes(a[0])
-		if !ok {
-			return nil
-		}
+	register("hash hash_xxhash64", 1, 2, ret(value.Long), typedRest(hashBytes, func(b []byte, a []any) any {
 		h := int64(xxhash64(b))
 		if len(a) > 1 && a[1] != nil {
 			mod, ok := toLong(a[1])
@@ -152,31 +176,32 @@ func init() {
 			return int64(uint64(h) % uint64(mod))
 		}
 		return h
-	})
-	register("hash_many", 1, 64, ret(value.Long), func(a []any) any {
-		combined := make([]byte, 0, 8*len(a))
-		for _, v := range a {
-			var h uint64
-			if b, ok := hashBytes(v); ok {
-				h = xxhash64(b)
+	}))
+	// combine hashes the 64-bit hashes of the arguments.
+	combine := func(hash func(v any) uint64) func([]any) any {
+		return func(a []any) any {
+			combined := make([]byte, 0, 8*len(a))
+			for _, v := range a {
+				combined = binary.LittleEndian.AppendUint64(combined, hash(v))
 			}
-			combined = binary.LittleEndian.AppendUint64(combined, h)
+			return int64(xxhash64(combined))
 		}
-		return int64(xxhash64(combined))
-	})
-	register("hash_combine", 2, 64, ret(value.Long), func(a []any) any {
-		combined := make([]byte, 0, 8*len(a))
-		for _, v := range a {
-			h, _ := toLong(v)
-			combined = binary.LittleEndian.AppendUint64(combined, uint64(h))
+	}
+	register("hash_many", 1, 64, ret(value.Long), combine(func(v any) uint64 {
+		if b, ok := hashBytes(v); ok {
+			return xxhash64(b)
 		}
-		return int64(xxhash64(combined))
-	})
+		return 0
+	}))
+	register("hash_combine", 2, 64, ret(value.Long), combine(func(v any) uint64 {
+		h, _ := toLong(v)
+		return uint64(h)
+	}))
 	register("base64_encode_tostring base64_encodestring", 1, 1, ret(value.String), func(a []any) any {
 		return base64.StdEncoding.EncodeToString([]byte(str(a[0])))
 	})
-	decode := func(s string) ([]byte, bool) {
-		s = strings.TrimSpace(s)
+	decode := func(v any) ([]byte, bool) {
+		s := strings.TrimSpace(str(v))
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
 			if b, err := enc.DecodeString(s); err == nil {
 				return b, true
@@ -184,29 +209,20 @@ func init() {
 		}
 		return nil, false
 	}
-	register("base64_decode_tostring base64_decodestring", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := decode(str(a[0]))
-		if !ok || !utf8.Valid(b) {
+	register("base64_decode_tostring base64_decodestring", 1, 1, ret(value.String), typed1(decode, func(b []byte) any {
+		if !utf8.Valid(b) {
 			return nil
 		}
 		return string(b)
-	})
-	register("base64_decode_toarray", 1, 1, ret(value.Dynamic), func(a []any) any {
-		b, ok := decode(str(a[0]))
-		if !ok {
-			return nil
-		}
+	}))
+	register("base64_decode_toarray", 1, 1, ret(value.Dynamic), typed1(decode, func(b []byte) any {
 		out := make([]any, len(b))
 		for k, c := range b {
 			out[k] = int64(c)
 		}
 		return out
-	})
-	register("base64_encode_fromarray", 1, 1, ret(value.String), func(a []any) any {
-		list, ok := array(a[0])
-		if !ok {
-			return nil
-		}
+	}))
+	register("base64_encode_fromarray", 1, 1, ret(value.String), typed1(array, func(list []any) any {
 		b := make([]byte, len(list))
 		for k, v := range list {
 			n, ok := toLong(v)
@@ -216,16 +232,15 @@ func init() {
 			b[k] = byte(n)
 		}
 		return base64.StdEncoding.EncodeToString(b)
-	})
-	register("base64_decode_toguid", 1, 1, ret(value.String), func(a []any) any {
-		b, ok := decode(str(a[0]))
-		if !ok || len(b) != 16 {
+	}))
+	register("base64_decode_toguid", 1, 1, ret(value.String), typed1(decode, func(b []byte) any {
+		if len(b) != 16 {
 			return nil
 		}
 		// .NET GUID byte order.
 		return hex.EncodeToString([]byte{b[3], b[2], b[1], b[0]}) + "-" + hex.EncodeToString([]byte{b[5], b[4]}) + "-" +
 			hex.EncodeToString([]byte{b[7], b[6]}) + "-" + hex.EncodeToString(b[8:10]) + "-" + hex.EncodeToString(b[10:])
-	})
+	}))
 	register("base64_encode_fromguid", 1, 1, ret(value.String), func(a []any) any {
 		s := strings.ReplaceAll(str(a[0]), "-", "")
 		b, err := hex.DecodeString(s)
@@ -257,13 +272,9 @@ func init() {
 			w.Close()
 			return base64.StdEncoding.EncodeToString(buf.Bytes())
 		})
-		register(name+"_decompress_from_base64_string", 1, 1, ret(value.String), func(a []any) any {
-			b, ok := decode(str(a[0]))
-			if !ok {
-				return nil
-			}
+		register(name+"_decompress_from_base64_string", 1, 1, ret(value.String), typed1(decode, func(b []byte) any {
 			return decompress(c.reader(bytes.NewReader(b)))
-		})
+		}))
 	}
 	register("url_encode", 1, 1, ret(value.String), func(a []any) any { return urlEncode(str(a[0]), "+") })
 	register("url_encode_component", 1, 1, ret(value.String), func(a []any) any { return urlEncode(str(a[0]), "%20") })
@@ -279,35 +290,23 @@ func init() {
 		if err != nil || u.Scheme == "" {
 			return value.Bag{}
 		}
-		params := value.Bag{}
-		for k, v := range u.Query() {
-			params[k] = v[len(v)-1]
-		}
 		password, _ := u.User.Password()
 		return value.Bag{
 			"Scheme": u.Scheme, "Host": u.Hostname(), "Port": u.Port(), "Path": u.EscapedPath(),
-			"Username": u.User.Username(), "Password": password, "Query Parameters": params, "Fragment": u.Fragment,
+			"Username": u.User.Username(), "Password": password, "Fragment": u.Fragment,
+			"Query Parameters": lastValues(u.Query()),
 		}
 	})
 	register("parse_urlquery parseurlquery", 1, 1, ret(value.Dynamic), func(a []any) any {
-		s := strings.TrimPrefix(str(a[0]), "?")
-		values, err := url.ParseQuery(s)
-		params := value.Bag{}
-		if err == nil {
-			for k, v := range values {
-				params[k] = v[len(v)-1]
-			}
+		values, err := url.ParseQuery(strings.TrimPrefix(str(a[0]), "?"))
+		if err != nil {
+			values = nil
 		}
-		return value.Bag{"Query Parameters": params}
+		return value.Bag{"Query Parameters": lastValues(values)}
 	})
 	register("parse_path", 1, 1, ret(value.Dynamic), func(a []any) any { return parsePath(str(a[0])) })
 	register("parse_command_line", 2, 2, ret(value.Dynamic), func(a []any) any {
-		args := windowsArguments(str(a[0]))
-		out := make([]any, len(args))
-		for k, s := range args {
-			out[k] = s
-		}
-		return out
+		return anyStrings(windowsArguments(str(a[0])))
 	})
 	register("parse_csv", 1, 1, ret(value.Dynamic), func(a []any) any {
 		r := csv.NewReader(strings.NewReader(str(a[0])))
@@ -317,11 +316,7 @@ func init() {
 		if err != nil {
 			return []any{""}
 		}
-		out := make([]any, len(record))
-		for k, s := range record {
-			out[k] = s
-		}
-		return out
+		return anyStrings(record)
 	})
 	register("parse_version", 1, 1, ret(value.String), func(a []any) any {
 		parts := strings.Split(strings.TrimSpace(str(a[0])), ".")
@@ -382,31 +377,21 @@ func init() {
 		})
 	}
 	register("punycode_domain_from_string", 1, 1, ret(value.String), func(a []any) any {
-		labels := strings.Split(str(a[0]), ".")
-		for k, l := range labels {
-			if isASCII(l) {
-				continue
+		return mapLabels(str(a[0]), func(label string) (string, bool) {
+			if isASCII(label) {
+				return label, true
 			}
-			s, ok := punyEncode(l)
-			if !ok {
-				return nil
-			}
-			labels[k] = "xn--" + s
-		}
-		return strings.Join(labels, ".")
+			s, ok := punyEncode(label)
+			return "xn--" + s, ok
+		})
 	})
 	register("punycode_domain_to_string", 1, 1, ret(value.String), func(a []any) any {
-		labels := strings.Split(str(a[0]), ".")
-		for k, l := range labels {
-			if rest, ok := strings.CutPrefix(strings.ToLower(l), "xn--"); ok {
-				s, ok := punyDecode(rest)
-				if !ok {
-					return nil
-				}
-				labels[k] = s
+		return mapLabels(str(a[0]), func(label string) (string, bool) {
+			if rest, ok := strings.CutPrefix(strings.ToLower(label), "xn--"); ok {
+				return punyDecode(rest)
 			}
-		}
-		return strings.Join(labels, ".")
+			return label, true
+		})
 	})
 }
 
@@ -571,12 +556,7 @@ func punyEncode(s string) (string, bool) {
 			if int(r) == n {
 				q := delta
 				for k := punyBase; ; k += punyBase {
-					t := k - bias
-					if t < punyTMin {
-						t = punyTMin
-					} else if t > punyTMax {
-						t = punyTMax
-					}
+					t := min(max(k-bias, punyTMin), punyTMax)
 					if q < t {
 						break
 					}
@@ -636,12 +616,7 @@ func punyDecode(s string) (string, bool) {
 				return "", false
 			}
 			i += digit * w
-			t := k - bias
-			if t < punyTMin {
-				t = punyTMin
-			} else if t > punyTMax {
-				t = punyTMax
-			}
+			t := min(max(k-bias, punyTMin), punyTMax)
 			if digit < t {
 				break
 			}
