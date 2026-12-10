@@ -16,14 +16,19 @@ type aggregator interface {
 	result() any
 }
 
+// aggBuilder returns a factory for one group's state. It may check its
+// arguments.
+type aggBuilder func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error)
+
 type aggSpec struct {
 	min, max int
 	ret      func(args []*cexpr) value.Type
-	// build returns a factory for one group's state. It may check its
-	// arguments.
-	build func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error)
+	build    aggBuilder
 	// star allows * among the arguments (arg_max, take_any).
 	star bool
+	// cond marks an *if aggregation: argument 1 is a predicate that picks
+	// the rows, and build sees the other arguments.
+	cond bool
 }
 
 var aggregateFns = map[string]*aggSpec{}
@@ -89,12 +94,22 @@ func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec 
 		}
 		args = append(args, c)
 	}
-	factory, err := spec.build(x, n, args)
+	buildArgs := args
+	var pred evalFn
+	if spec.cond {
+		pred = args[1].eval
+		buildArgs = append(args[:1:1], args[2:]...)
+	}
+	factory, err := spec.build(x, n, buildArgs)
 	if err != nil {
 		if qe, ok := err.(*Error); ok {
 			return nil, qe
 		}
 		return nil, errorAt(n, "%s(): %v", name, err)
+	}
+	if pred != nil {
+		inner := factory
+		factory = func() aggregator { return &ifAgg{pred: pred, aggregator: inner()} }
 	}
 	item := &aggItem{name: name, factory: factory, typ: spec.ret(args), call: n}
 	if spec.star {
@@ -168,28 +183,30 @@ func itoa(n int) string {
 
 // Aggregators.
 
-type countAgg struct {
-	n    int64
+// ifAgg passes on the rows where pred holds, for the *if aggregations.
+type ifAgg struct {
 	pred evalFn
+	aggregator
 }
 
-func (a *countAgg) add(i int) {
-	if a.pred == nil || truthy(a.pred(i)) {
-		a.n++
+func (a *ifAgg) add(i int) {
+	if truthy(a.pred(i)) {
+		a.aggregator.add(i)
 	}
 }
+
+type countAgg struct{ n int64 }
+
+func (a *countAgg) add(int)     { a.n++ }
 func (a *countAgg) result() any { return a.n }
 
 type sumAgg struct {
-	f, pred evalFn
-	sum     any
-	typ     value.Type
+	f   evalFn
+	sum any
+	typ value.Type
 }
 
 func (a *sumAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	v := a.f(i)
 	if v == nil {
 		return
@@ -227,15 +244,12 @@ func (a *sumAgg) result() any {
 }
 
 type avgAgg struct {
-	f, pred evalFn
-	sum     float64
-	n       int64
+	f   evalFn
+	sum float64
+	n   int64
 }
 
 func (a *avgAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	if v, ok := toReal(a.f(i)); ok {
 		a.sum += v
 		a.n++
@@ -249,16 +263,13 @@ func (a *avgAgg) result() any {
 }
 
 type avgSpanAgg struct {
-	f, pred evalFn
-	sum     float64
-	n       int64
-	date    bool
+	f    evalFn
+	sum  float64
+	n    int64
+	date bool
 }
 
 func (a *avgSpanAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	switch v := a.f(i).(type) {
 	case value.TimespanValue:
 		a.sum += float64(v)
@@ -279,16 +290,13 @@ func (a *avgSpanAgg) result() any {
 }
 
 type extremeAgg struct {
-	f, pred evalFn
-	best    any
-	max     bool
-	str     bool
+	f    evalFn
+	best any
+	max  bool
+	str  bool
 }
 
 func (a *extremeAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	v := a.f(i)
 	if v == nil || (a.str && v == "") {
 		return
@@ -308,16 +316,13 @@ func (a *extremeAgg) add(i int) {
 func (a *extremeAgg) result() any { return a.best }
 
 type dcountAgg struct {
-	f, pred evalFn
-	seen    map[string]struct{}
-	key     []byte
-	x       *executor
+	f    evalFn
+	seen map[string]struct{}
+	key  []byte
+	x    *executor
 }
 
 func (a *dcountAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	v := a.f(i)
 	if v == nil {
 		return
@@ -338,21 +343,18 @@ func (a *dcountAgg) result() any { return int64(len(a.seen)) }
 const DefaultMaxListSize = 1048576
 
 type listAgg struct {
-	f, pred evalFn
-	items   []any
-	limit   int
-	set     bool
-	nulls   bool
-	seen    map[string]struct{}
-	key     []byte
-	x       *executor
-	expand  bool
+	f      evalFn
+	items  []any
+	limit  int
+	set    bool
+	nulls  bool
+	seen   map[string]struct{}
+	key    []byte
+	x      *executor
+	expand bool
 }
 
 func (a *listAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	if len(a.items) >= a.limit {
 		return
 	}
@@ -399,16 +401,13 @@ func (a *listAgg) result() any {
 }
 
 type bagAgg struct {
-	f, pred evalFn
-	bag     value.Bag
-	limit   int
-	x       *executor
+	f     evalFn
+	bag   value.Bag
+	limit int
+	x     *executor
 }
 
 func (a *bagAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	bag, ok := a.f(i).(value.Bag)
 	if !ok {
 		return
@@ -474,16 +473,12 @@ func (a *argAgg) result() any {
 
 type anyAgg struct {
 	cols  []evalFn
-	pred  evalFn
 	row   int
 	found bool
 }
 
 func (a *anyAgg) add(i int) {
 	if a.found {
-		return
-	}
-	if a.pred != nil && !truthy(a.pred(i)) {
 		return
 	}
 	// take_any prefers a row whose first value is not null.
@@ -507,16 +502,13 @@ func (a *anyAgg) result() any {
 }
 
 type valuesAgg struct {
-	f, pred evalFn
-	values  []float64
-	x       *executor
-	finish  func(values []float64) any
+	f      evalFn
+	values []float64
+	x      *executor
+	finish func(values []float64) any
 }
 
 func (a *valuesAgg) add(i int) {
-	if a.pred != nil && !truthy(a.pred(i)) {
-		return
-	}
 	if v, ok := toReal(a.f(i)); ok && !math.IsNaN(v) {
 		a.values = append(a.values, v)
 		a.x.charge(1)
@@ -654,7 +646,7 @@ func init() {
 	}})
 	registerAgg([]string{"countif"}, &aggSpec{min: 1, max: 1, ret: ret(value.Long), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 		pred := args[0].eval
-		return func() aggregator { return &countAgg{pred: pred} }, nil
+		return func() aggregator { return &ifAgg{pred: pred, aggregator: &countAgg{}} }, nil
 	}})
 	sumType := func(args []*cexpr) value.Type {
 		switch t := args[0].typ; t {
@@ -667,21 +659,15 @@ func init() {
 		}
 		return value.Real
 	}
-	sumBuild := func(conditional bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-			f, typ := args[0].eval, sumType(args)
-			if t := args[0].typ; !t.Numeric() && t != value.Timespan && t != value.Dynamic && t != value.String {
-				return nil, errorAt(n, "sum() needs a number or timespan")
-			}
-			var pred evalFn
-			if conditional {
-				pred = args[1].eval
-			}
-			return func() aggregator { return &sumAgg{f: f, pred: pred, typ: typ} }, nil
+	sum := func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+		f, typ := args[0].eval, sumType(args)
+		if t := args[0].typ; !t.Numeric() && t != value.Timespan && t != value.Dynamic && t != value.String {
+			return nil, errorAt(n, "sum() needs a number or timespan")
 		}
+		return func() aggregator { return &sumAgg{f: f, typ: typ} }, nil
 	}
-	registerAgg([]string{"sum"}, &aggSpec{min: 1, max: 1, ret: sumType, build: sumBuild(false)})
-	registerAgg([]string{"sumif"}, &aggSpec{min: 2, max: 2, ret: sumType, build: sumBuild(true)})
+	registerAgg([]string{"sum"}, &aggSpec{min: 1, max: 1, ret: sumType, build: sum})
+	registerAgg([]string{"sumif"}, &aggSpec{min: 2, max: 2, ret: sumType, build: sum, cond: true})
 	avgType := func(args []*cexpr) value.Type {
 		switch args[0].typ {
 		case value.Timespan:
@@ -691,92 +677,62 @@ func init() {
 		}
 		return value.Real
 	}
-	avgBuild := func(conditional bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+	avg := func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+		f := args[0].eval
+		switch args[0].typ {
+		case value.Timespan, value.Datetime:
+			date := args[0].typ == value.Datetime
+			return func() aggregator { return &avgSpanAgg{f: f, date: date} }, nil
+		}
+		return func() aggregator { return &avgAgg{f: f} }, nil
+	}
+	registerAgg([]string{"avg"}, &aggSpec{min: 1, max: 1, ret: avgType, build: avg})
+	registerAgg([]string{"avgif"}, &aggSpec{min: 2, max: 2, ret: avgType, build: avg, cond: true})
+	extreme := func(max bool) aggBuilder {
 		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-			f := args[0].eval
-			var pred evalFn
-			if conditional {
-				pred = args[1].eval
-			}
-			switch args[0].typ {
-			case value.Timespan, value.Datetime:
-				date := args[0].typ == value.Datetime
-				return func() aggregator { return &avgSpanAgg{f: f, pred: pred, date: date} }, nil
-			}
-			return func() aggregator { return &avgAgg{f: f, pred: pred} }, nil
+			f, str := args[0].eval, args[0].typ == value.String
+			return func() aggregator { return &extremeAgg{f: f, max: max, str: str} }, nil
 		}
 	}
-	registerAgg([]string{"avg"}, &aggSpec{min: 1, max: 1, ret: avgType, build: avgBuild(false)})
-	registerAgg([]string{"avgif"}, &aggSpec{min: 2, max: 2, ret: avgType, build: avgBuild(true)})
-	extreme := func(max, conditional bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-			f := args[0].eval
-			var pred evalFn
-			if conditional {
-				pred = args[1].eval
-			}
-			str := args[0].typ == value.String
-			return func() aggregator { return &extremeAgg{f: f, pred: pred, max: max, str: str} }, nil
-		}
-	}
-	registerAgg([]string{"max"}, &aggSpec{min: 1, max: 1, ret: retArg(0), build: extreme(true, false)})
-	registerAgg([]string{"min"}, &aggSpec{min: 1, max: 1, ret: retArg(0), build: extreme(false, false)})
-	registerAgg([]string{"maxif"}, &aggSpec{min: 2, max: 2, ret: retArg(0), build: extreme(true, true)})
-	registerAgg([]string{"minif"}, &aggSpec{min: 2, max: 2, ret: retArg(0), build: extreme(false, true)})
-	dcount := func(conditional bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-			f := args[0].eval
-			var pred evalFn
-			if conditional {
-				pred = args[1].eval
-			}
-			return func() aggregator { return &dcountAgg{f: f, pred: pred, x: x} }, nil
-		}
+	registerAgg([]string{"max"}, &aggSpec{min: 1, max: 1, ret: retArg(0), build: extreme(true)})
+	registerAgg([]string{"min"}, &aggSpec{min: 1, max: 1, ret: retArg(0), build: extreme(false)})
+	registerAgg([]string{"maxif"}, &aggSpec{min: 2, max: 2, ret: retArg(0), build: extreme(true), cond: true})
+	registerAgg([]string{"minif"}, &aggSpec{min: 2, max: 2, ret: retArg(0), build: extreme(false), cond: true})
+	dcount := func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+		f := args[0].eval
+		return func() aggregator { return &dcountAgg{f: f, x: x} }, nil
 	}
 	// dcount's accuracy argument is accepted; counts are exact.
-	registerAgg([]string{"dcount", "count_distinct"}, &aggSpec{min: 1, max: 2, ret: ret(value.Long), build: dcount(false)})
-	registerAgg([]string{"dcountif", "count_distinctif"}, &aggSpec{min: 2, max: 3, ret: ret(value.Long), build: dcount(true)})
-	list := func(set, conditional, nulls bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+	registerAgg([]string{"dcount", "count_distinct"}, &aggSpec{min: 1, max: 2, ret: ret(value.Long), build: dcount})
+	registerAgg([]string{"dcountif", "count_distinctif"}, &aggSpec{min: 2, max: 3, ret: ret(value.Long), build: dcount, cond: true})
+	list := func(set, nulls bool) aggBuilder {
 		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-			f := args[0].eval
-			var pred evalFn
-			limitAt := 1
-			if conditional {
-				pred, limitAt = args[1].eval, 2
-			}
-			limit, err := limitArg(args, limitAt)
+			limit, err := limitArg(args, 1)
 			if err != nil {
 				return nil, err
 			}
-			expand := args[0].typ == value.Dynamic && set
+			f, expand := args[0].eval, args[0].typ == value.Dynamic && set
 			return func() aggregator {
-				return &listAgg{f: f, pred: pred, limit: limit, set: set, nulls: nulls, x: x, expand: expand}
+				return &listAgg{f: f, limit: limit, set: set, nulls: nulls, x: x, expand: expand}
 			}, nil
 		}
 	}
-	registerAgg([]string{"make_list", "makelist"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: list(false, false, false)})
-	registerAgg([]string{"make_list_if"}, &aggSpec{min: 2, max: 3, ret: ret(value.Dynamic), build: list(false, true, false)})
-	registerAgg([]string{"make_list_with_nulls"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: list(false, false, true)})
-	registerAgg([]string{"make_set", "makeset"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: list(true, false, false)})
-	registerAgg([]string{"make_set_if"}, &aggSpec{min: 2, max: 3, ret: ret(value.Dynamic), build: list(true, true, false)})
-	bag := func(conditional bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-			f := args[0].eval
-			var pred evalFn
-			limitAt := 1
-			if conditional {
-				pred, limitAt = args[1].eval, 2
-			}
-			limit, err := limitArg(args, limitAt)
-			if err != nil {
-				return nil, err
-			}
-			return func() aggregator { return &bagAgg{f: f, pred: pred, limit: limit, x: x} }, nil
+	registerAgg([]string{"make_list", "makelist"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: list(false, false)})
+	registerAgg([]string{"make_list_if"}, &aggSpec{min: 2, max: 3, ret: ret(value.Dynamic), build: list(false, false), cond: true})
+	registerAgg([]string{"make_list_with_nulls"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: list(false, true)})
+	registerAgg([]string{"make_set", "makeset"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: list(true, false)})
+	registerAgg([]string{"make_set_if"}, &aggSpec{min: 2, max: 3, ret: ret(value.Dynamic), build: list(true, false), cond: true})
+	bag := func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+		limit, err := limitArg(args, 1)
+		if err != nil {
+			return nil, err
 		}
+		f := args[0].eval
+		return func() aggregator { return &bagAgg{f: f, limit: limit, x: x} }, nil
 	}
-	registerAgg([]string{"make_bag", "make_dictionary"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: bag(false)})
-	registerAgg([]string{"make_bag_if"}, &aggSpec{min: 2, max: 3, ret: ret(value.Dynamic), build: bag(true)})
-	arg := func(max bool) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+	registerAgg([]string{"make_bag", "make_dictionary"}, &aggSpec{min: 1, max: 2, ret: ret(value.Dynamic), build: bag})
+	registerAgg([]string{"make_bag_if"}, &aggSpec{min: 2, max: 3, ret: ret(value.Dynamic), build: bag, cond: true})
+	arg := func(max bool) aggBuilder {
 		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 			by := args[0].eval
 			cols := make([]evalFn, len(args)-1)
@@ -795,10 +751,9 @@ func init() {
 		}
 		return func() aggregator { return &anyAgg{cols: cols, row: -1} }, nil
 	}})
-	registerAgg([]string{"take_anyif", "anyif"}, &aggSpec{min: 2, max: 2, ret: ret(value.Dynamic), star: true, build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+	registerAgg([]string{"take_anyif", "anyif"}, &aggSpec{min: 2, max: 2, ret: ret(value.Dynamic), star: true, cond: true, build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 		cols := []evalFn{args[0].eval}
-		pred := args[1].eval
-		return func() aggregator { return &anyAgg{cols: cols, pred: pred, row: -1} }, nil
+		return func() aggregator { return &anyAgg{cols: cols, row: -1} }, nil
 	}})
 	percentileArgs := func(n *syntax.CallExpression, args []*cexpr, from int) ([]float64, error) {
 		var ps []float64
@@ -832,23 +787,7 @@ func init() {
 		}, nil
 	}})
 	// percentiles(x, p1, p2, ...) returns one column per percentile.
-	registerAgg([]string{"percentiles"}, &aggSpec{min: 2, max: -1, ret: ret(value.Dynamic), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
-		ps, err := percentileArgs(n, args, 1)
-		if err != nil {
-			return nil, err
-		}
-		f := args[0].eval
-		return func() aggregator {
-			return &orderedAgg{f: f, x: x, finish: func(values []any) any {
-				out := make([]any, len(ps))
-				for k, p := range ps {
-					out[k] = nearestRank(values, p)
-				}
-				return out
-			}}
-		}, nil
-	}})
-	registerAgg([]string{"percentiles_array"}, &aggSpec{min: 2, max: -1, ret: ret(value.Dynamic), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+	registerAgg([]string{"percentiles", "percentiles_array"}, &aggSpec{min: 2, max: -1, ret: ret(value.Dynamic), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 		ps, err := percentileArgs(n, args, 1)
 		if err != nil {
 			return nil, err
@@ -873,14 +812,10 @@ func init() {
 		return func() aggregator { return &weightedAgg{f: args[0].eval, w: args[1].eval, x: x, ps: ps} }, nil
 	}
 	registerAgg([]string{"percentilesw", "percentilesw_array"}, &aggSpec{min: 3, max: -1, ret: ret(value.Dynamic), build: weightedPercentiles})
-	stats := func(conditional bool, finish func(values []float64) any) func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
+	stats := func(finish func(values []float64) any) aggBuilder {
 		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 			f := args[0].eval
-			var pred evalFn
-			if conditional {
-				pred = args[1].eval
-			}
-			return func() aggregator { return &valuesAgg{f: f, pred: pred, x: x, finish: finish} }, nil
+			return func() aggregator { return &valuesAgg{f: f, x: x, finish: finish} }, nil
 		}
 	}
 	variance := func(sample bool) func(values []float64) any {
@@ -915,14 +850,13 @@ func init() {
 			return nil
 		}
 	}
-	registerAgg([]string{"variance"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(false, variance(true))})
-	registerAgg([]string{"varianceif"}, &aggSpec{min: 2, max: 2, ret: ret(value.Real), build: stats(true, variance(true))})
-	registerAgg([]string{"variancep"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(false, variance(false))})
-	registerAgg([]string{"stdev"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(false, sqrt(variance(true)))})
-	registerAgg([]string{"stdevif"}, &aggSpec{min: 2, max: 2, ret: ret(value.Real), build: stats(true, sqrt(variance(true)))})
-	registerAgg([]string{"stdevp"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(false, sqrt(variance(false)))})
+	registerAgg([]string{"variance"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(variance(true))})
+	registerAgg([]string{"varianceif"}, &aggSpec{min: 2, max: 2, ret: ret(value.Real), build: stats(variance(true)), cond: true})
+	registerAgg([]string{"variancep"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(variance(false))})
+	registerAgg([]string{"stdev"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(sqrt(variance(true)))})
+	registerAgg([]string{"stdevif"}, &aggSpec{min: 2, max: 2, ret: ret(value.Real), build: stats(sqrt(variance(true))), cond: true})
+	registerAgg([]string{"stdevp"}, &aggSpec{min: 1, max: 1, ret: ret(value.Real), build: stats(sqrt(variance(false)))})
 	for _, op := range []string{"and", "or", "xor"} {
-		op := op
 		registerAgg([]string{"binary_all_" + op}, &aggSpec{min: 1, max: 1, ret: ret(value.Long), build: func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 			f := args[0].eval
 			return func() aggregator { return &bitAgg{f: f, op: op} }, nil
