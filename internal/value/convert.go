@@ -18,10 +18,7 @@ func ToLong(v any) (int64, bool) {
 		}
 		return int64(x), true
 	case bool:
-		if x {
-			return 1, true
-		}
-		return 0, true
+		return int64(b2i(x)), true
 	case string:
 		s := strings.TrimSpace(x)
 		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
@@ -52,10 +49,7 @@ func ToReal(v any) (float64, bool) {
 	case float64:
 		return x, true
 	case bool:
-		if x {
-			return 1, true
-		}
-		return 0, true
+		return float64(b2i(x)), true
 	case string:
 		s := strings.TrimSpace(x)
 		switch strings.ToLower(s) {
@@ -103,37 +97,26 @@ func ToBool(v any) (bool, bool) {
 }
 
 // ToDatetime converts v as todatetime() does.
-func ToDatetime(v any) (DatetimeValue, bool) {
-	switch x := v.(type) {
-	case DatetimeValue:
-		return x, true
-	case string:
-		return ParseDatetime(x)
-	case int64:
-		return DatetimeValue(x - unixTicks), true
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return 0, false
-		}
-		return DatetimeValue(int64(x) - unixTicks), true
-	}
-	return 0, false
-}
+func ToDatetime(v any) (DatetimeValue, bool) { return toTicks(v, ParseDatetime, unixTicks) }
 
 // ToTimespan converts v as totimespan() does.
-func ToTimespan(v any) (TimespanValue, bool) {
+func ToTimespan(v any) (TimespanValue, bool) { return toTicks(v, ParseTimespan, 0) }
+
+// toTicks converts v to a datetime or timespan: T itself, text that parse
+// reads, or a number of ticks less offset.
+func toTicks[T DatetimeValue | TimespanValue](v any, parse func(string) (T, bool), offset int64) (T, bool) {
 	switch x := v.(type) {
-	case TimespanValue:
+	case T:
 		return x, true
 	case string:
-		return ParseTimespan(x)
+		return parse(x)
 	case int64:
-		return TimespanValue(x), true
+		return T(x - offset), true
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return 0, false
 		}
-		return TimespanValue(int64(x)), true
+		return T(int64(x) - offset), true
 	}
 	return 0, false
 }
@@ -270,44 +253,14 @@ func b2i(b bool) int {
 }
 
 // Equal reports whether two non-null values are equal, comparing numbers
-// across int64 and float64.
+// across int64 and float64. NaN equals nothing.
 func Equal(a, b any) bool {
-	switch x := a.(type) {
-	case int64:
-		switch y := b.(type) {
-		case int64:
-			return x == y
-		case float64:
-			return float64(x) == y
-		}
-		return false
-	case float64:
-		switch y := b.(type) {
-		case float64:
-			return x == y
-		case int64:
-			return x == float64(y)
-		}
-		return false
-	case string:
-		y, ok := b.(string)
-		return ok && x == y
-	case bool:
-		y, ok := b.(bool)
-		return ok && x == y
-	case DatetimeValue:
-		y, ok := b.(DatetimeValue)
-		return ok && x == y
-	case TimespanValue:
-		y, ok := b.(TimespanValue)
-		return ok && x == y
-	case Bag, []any:
-		switch b.(type) {
-		case Bag, []any:
-			return JSON(a) == JSON(b)
-		}
-	}
-	return false
+	return a != nil && b != nil && !isNaN(a) && !isNaN(b) && Compare(a, b) == 0
+}
+
+func isNaN(v any) bool {
+	f, ok := v.(float64)
+	return ok && math.IsNaN(f)
 }
 
 // HashKey returns a string that is equal for values Equal treats as equal
