@@ -129,18 +129,6 @@ func (s *Server) Handler() http.Handler {
 }
 
 // staticHandler serves the interface; hashed assets are cached for a year.
-func staticHandler(static fs.FS) http.Handler {
-	files := http.FileServerFS(static)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/assets/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		files.ServeHTTP(w, r)
-	})
-}
-
 // contentSecurityPolicy allows only the bundled scripts, fonts and API.
 // CodeMirror injects its editor styles at run time, so styles may be inline.
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
