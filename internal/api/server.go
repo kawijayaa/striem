@@ -58,7 +58,6 @@ type Server struct {
 	mu             sync.RWMutex
 	deployment     *Deployment
 	empty          *catalog.Catalog
-	startupError   string
 	challengeName  string
 	clientIPHeader string
 	accessKeyHash  []byte
@@ -106,14 +105,6 @@ func (s *Server) SetDeployment(d *Deployment) {
 	s.deployment = d
 	s.empty = d.Catalog.Empty()
 	s.challengeName = d.ChallengeName
-	s.startupError = ""
-	s.mu.Unlock()
-}
-
-// SetStartupError reports a failed load without stopping the server.
-func (s *Server) SetStartupError(message string) {
-	s.mu.Lock()
-	s.startupError = message
 	s.mu.Unlock()
 }
 
@@ -171,34 +162,27 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) readiness(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
-	ready, startupError, name := s.deployment != nil, s.startupError, s.challengeName
+	ready, name := s.deployment != nil, s.challengeName
 	s.mu.RUnlock()
 	if !hasAccess(r.Context()) {
 		// Readiness stays open to health checkers, but only visitors with
 		// the access key learn what the deployment is.
 		name = ""
 	}
-	switch {
-	case startupError != "":
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "error", "error": startupError, "challengeName": name})
-	case !ready:
+	if !ready {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "loading", "challengeName": name})
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "challengeName": name})
+		return
 	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "challengeName": name})
 }
 
 func (s *Server) whenReady(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.mu.RLock()
-		ready, startupError := s.deployment != nil, s.startupError
+		ready := s.deployment != nil
 		s.mu.RUnlock()
 		if !ready {
-			message := "deployment is still loading"
-			if startupError != "" {
-				message = startupError
-			}
-			writeError(w, http.StatusServiceUnavailable, message, nil)
+			writeError(w, http.StatusServiceUnavailable, "deployment is still loading", nil)
 			return
 		}
 		next(w, r)

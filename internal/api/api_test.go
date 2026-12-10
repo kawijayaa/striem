@@ -212,10 +212,6 @@ func TestLoading(t *testing.T) {
 	if w := post(h, "/api/query", `{"query":"print 1"}`); w.Code != 503 {
 		t.Fatalf("query while loading: %d", w.Code)
 	}
-	s.SetStartupError("boom")
-	if w := get(h, "/api/ready"); !strings.Contains(w.Body.String(), "boom") {
-		t.Fatalf("%s", w.Body)
-	}
 }
 
 func TestAccessKey(t *testing.T) {
