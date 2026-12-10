@@ -99,19 +99,14 @@ func init() {
 		if !ok {
 			return nil
 		}
-		start := int64(0)
-		if len(a) > 2 {
-			start, _ = toLong(a[2])
-			if start < 0 {
-				start += int64(len(x))
+		return nthIndex(a[2:], len(x), true, func(from, to int) (int, int) {
+			for k := from; k < to; k++ {
+				if x[k] != nil && a[1] != nil && value.Equal(x[k], a[1]) {
+					return k, k + 1
+				}
 			}
-		}
-		for k := max(start, 0); k < int64(len(x)); k++ {
-			if x[k] != nil && a[1] != nil && value.Equal(x[k], a[1]) {
-				return k
-			}
-		}
-		return int64(-1)
+			return -1, 0
+		})
 	})
 	register("array_reverse", 1, 1, ret(value.Dynamic), func(a []any) any {
 		x, ok := array(a[0])

@@ -136,6 +136,7 @@ func TestQueries(t *testing.T) {
 		{`print bin(datetime(2026-08-05), 7d)`, "print_0:datetime\n\"2026-07-30T00:00:00Z\""},
 		{`print strlen(strrep("", 1000000000000)), strrep("ab", 3, "-")`, "print_0:long,print_1:string\n0|ab-ab-ab"},
 		{`print url_encode("a b/c"), url_encode_component("a b")`, "print_0:string,print_1:string\na+b%2fc|a%20b"},
+		{`print indexof("héllo wörld", "wö"), indexof("aXbXc", "X", 0, -1, 2), indexof_regex("a1b22", @"\d+", 0, -1, 2), array_index_of(dynamic([1,2,1]), 1, -1)`, "print_0:long,print_1:long,print_2:long,print_3:long\n6|3|3|2"},
 		{`print gettype(dynamic(5)), gettype(5), gettype(dynamic(5000000000))`, "print_0:string,print_1:string,print_2:string\nint|long|long"},
 		{`datatable(d:dynamic)[dynamic(1), dynamic("1")] | where d == 1 | count`, "Count:long\n1"},
 		{`Logs | summarize arg_min(Bytes, *) by User | where User == "alice" | getschema | project ColumnName`, "ColumnName:string\nUser\nBytes\nTimeGenerated\nAction\nData"},

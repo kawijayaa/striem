@@ -25,7 +25,6 @@ import (
 // match, so the list stays accurate.
 var docKnown = map[int]string{
 	3:   "todo",    // around-function.md
-	7:   "todo",    // array-index-of-function.md
 	23:  "todo",    // array-sort-asc-function.md
 	25:  "todo",    // array-sort-asc-function.md
 	27:  "todo",    // array-sort-asc-function.md
@@ -47,8 +46,6 @@ var docKnown = map[int]string{
 	112: "todo",    // hash-sha1-function.md
 	113: "todo",    // hash-sha256-function.md
 	114: "dropped", // hll-merge-function.md
-	115: "todo",    // indexof-function.md
-	116: "todo",    // indexof-regex-function.md
 	131: "todo",    // ipv4-range-to-cidr-list-function.md
 	179: "dropped", // merge-tdigest-function.md
 	195: "todo",    // pack-all-function.md

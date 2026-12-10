@@ -290,61 +290,28 @@ func init() {
 		}
 		return func(a []any) any {
 			re := regexArg(fixed, a[1])
+			s := str(a[0])
 			if re == nil {
 				return nil
 			}
-			s := str(a[0])
-			start := int64(0)
-			if len(a) > 2 {
-				start, _ = toLong(a[2])
-			}
-			if start < 0 || start > int64(len(s)) {
-				return nil
-			}
-			loc := re.FindStringIndex(s[start:])
-			if loc == nil {
-				return int64(-1)
-			}
-			return start + int64(loc[0])
+			// Matches do not overlap.
+			return nthIndex(a[2:], len(s), false, func(from, to int) (int, int) {
+				if loc := re.FindStringIndex(s[from:to]); loc != nil {
+					return from + loc[0], from + max(loc[1], loc[0]+1)
+				}
+				return -1, 0
+			})
 		}, nil
 	})
 	register("indexof", 2, 5, ret(value.Long), func(a []any) any {
 		s, lookup := runes(str(a[0])), str(a[1])
-		start, length, occurrence := int64(0), int64(-1), int64(1)
-		if len(a) > 2 && a[2] != nil {
-			start, _ = toLong(a[2])
-		}
-		if len(a) > 3 && a[3] != nil {
-			length, _ = toLong(a[3])
-		}
-		if len(a) > 4 && a[4] != nil {
-			occurrence, _ = toLong(a[4])
-		}
-		if start < 0 {
-			start += int64(len(s))
-		}
-		if start < 0 || start > int64(len(s)) || occurrence <= 0 {
-			return nil
-		}
-		end := int64(len(s))
-		if length >= 0 {
-			end = min(end, start+length)
-		}
-		hay := string(s[start:end])
-		offset := 0
-		for k := int64(1); ; k++ {
-			i := strings.Index(hay[offset:], lookup)
-			if i < 0 {
-				return int64(-1)
+		return nthIndex(a[2:], len(s), true, func(from, to int) (int, int) {
+			if i := strings.Index(string(s[from:to]), lookup); i >= 0 {
+				at := from + utf8.RuneCountInString(string(s[from:to])[:i])
+				return at, at + max(1, utf8.RuneCountInString(lookup))
 			}
-			if k == occurrence {
-				return start + int64(utf8.RuneCountInString(hay[:offset+i]))
-			}
-			offset += i + max(1, len(lookup))
-			if offset > len(hay) {
-				return int64(-1)
-			}
-		}
+			return -1, 0
+		})
 	})
 	register("countof", 2, 3, ret(value.Long), func(a []any) any {
 		s, search := str(a[0]), str(a[1])
@@ -522,4 +489,41 @@ func kustoReplacement(s string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
+}
+
+// nthIndex runs the indexof family's search: opts are the optional start,
+// length and occurrence. A negative start counts from the end when
+// fromEnd is set. Each further occurrence is searched for after the
+// previous match, in a window of the same length.
+func nthIndex(opts []any, n int, fromEnd bool, find func(from, to int) (at, next int)) any {
+	start, length, occurrence := int64(0), int64(-1), int64(1)
+	for k, p := range []*int64{&start, &length, &occurrence} {
+		if k < len(opts) && opts[k] != nil {
+			var ok bool
+			if *p, ok = toLong(opts[k]); !ok {
+				return nil
+			}
+		}
+	}
+	if start < 0 && fromEnd {
+		start += int64(n)
+	}
+	if start < 0 || start > int64(n) || length < -1 || occurrence <= 0 {
+		return nil
+	}
+	for from := int(start); from <= n; {
+		to := n
+		if length >= 0 {
+			to = min(n, from+int(length))
+		}
+		at, next := find(from, to)
+		if at < 0 {
+			break
+		}
+		if occurrence--; occurrence == 0 {
+			return int64(at)
+		}
+		from = next
+	}
+	return int64(-1)
 }
