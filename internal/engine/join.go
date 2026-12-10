@@ -299,6 +299,12 @@ func (x *executor) union(first *table.Table, spec *syntax.UnionSpec, node syntax
 		if p.Source.Kind == "table" {
 			name = unquoteName(p.Source.Name)
 		}
+		// A trailing "as T" names the input for withsource.
+		for _, op := range p.Operators {
+			if spec, ok := op.Body.(syntax.AsSpec); ok {
+				name = unquoteName(spec.Name)
+			}
+		}
 		inputs = append(inputs, input{name: name, t: t})
 	}
 	if len(inputs) == 0 {
