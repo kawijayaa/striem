@@ -440,3 +440,29 @@ func newTable(columns []table.Column, vectors []table.Vector, rows int) *table.T
 func cloneTable(t *table.Table) *table.Table {
 	return &table.Table{Columns: slices.Clone(t.Columns), Vectors: slices.Clone(t.Vectors), Rows: t.Rows}
 }
+
+// iota32 lists the indexes 0 to n-1.
+func iota32(n int) []int32 {
+	out := make([]int32, n)
+	for i := range out {
+		out[i] = int32(i)
+	}
+	return out
+}
+
+// sliceOf collects f(0) to f(n-1).
+func sliceOf(n int, f func(i int) any) table.Slice {
+	out := make(table.Slice, n)
+	for i := range out {
+		out[i] = f(i)
+	}
+	return out
+}
+
+// orEmpty returns s, or an empty slice for nil, as columns need.
+func orEmpty(s table.Slice) table.Slice {
+	if s == nil {
+		return table.Slice{}
+	}
+	return s
+}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 
@@ -38,11 +39,7 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 	if !ok1 || !ok2 {
 		return nil, errorAt(op, "sequence_detect's windows must be timespans")
 	}
-	type part struct {
-		name string
-		expr *cexpr
-	}
-	var steps, dims []part
+	var steps, dims []assignment
 	for k, arg := range spec.Args[3:] {
 		name, node := "", arg
 		if named, ok := arg.(*syntax.NamedExpression); ok {
@@ -56,7 +53,7 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 			if name == "" {
 				name = "Expr" + strconv.Itoa(k+1)
 			}
-			steps = append(steps, part{name, c})
+			steps = append(steps, assignment{name: name, expr: c})
 			continue
 		}
 		if name == "" {
@@ -65,24 +62,17 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 		if name == "" {
 			return nil, errorAt(arg, "sequence_detect dimensions must be columns or named expressions")
 		}
-		dims = append(dims, part{name, c})
+		dims = append(dims, assignment{name: name, expr: c})
 	}
 	if len(steps) == 0 || len(steps) > maxSequenceSteps {
 		return nil, errorAt(op, "sequence_detect needs 1 to %d step predicates", maxSequenceSteps)
 	}
-	var dimKeys []assignment
-	for _, d := range dims {
-		dimKeys = append(dimKeys, assignment{name: d.name, expr: d.expr})
-	}
-	groups := x.group(t, dimKeys)
-	// Rows matching each step, per dimension group, in time order.
-	type event struct {
-		time value.DatetimeValue
-		row  int32
-	}
-	matches := make([]map[int32][]event, len(steps))
+	groups := x.group(t, dims)
+	// The times of the rows matching each step, per dimension group, in
+	// order.
+	matches := make([]map[int32][]value.DatetimeValue, len(steps))
 	for k := range matches {
-		matches[k] = map[int32][]event{}
+		matches[k] = map[int32][]value.DatetimeValue{}
 	}
 	tf := timeline.eval
 	for i := 0; i < t.Rows; i++ {
@@ -94,77 +84,66 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 		g := groups.rowGroup[i]
 		for k, s := range steps {
 			if truthy(s.expr.eval(i)) {
-				matches[k][g] = append(matches[k][g], event{at, int32(i)})
+				matches[k][g] = append(matches[k][g], at)
 			}
 		}
 	}
 	for k := range matches {
-		for g := range matches[k] {
-			list := matches[k][g]
-			sort.SliceStable(list, func(a, b int) bool { return list[a].time < list[b].time })
+		for _, list := range matches[k] {
+			slices.Sort(list)
 		}
 	}
-	var groupOut []int32
-	times := make([]table.Slice, len(steps))
-	var durations table.Slice
+	type found struct {
+		group int32
+		times []value.DatetimeValue
+	}
+	var chains []found
 	chain := make([]value.DatetimeValue, len(steps))
-	var walk func(g int32, step int) bool
-	walk = func(g int32, step int) bool {
+	var walk func(g int32, step int)
+	walk = func(g int32, step int) {
 		if step == len(steps) {
-			groupOut = append(groupOut, g)
-			for k := range steps {
-				times[k] = append(times[k], chain[k])
-			}
-			durations = append(durations, value.TimespanValue(int64(chain[len(steps)-1])-int64(chain[0])))
-			x.rowLimit(len(groupOut))
-			if len(groupOut)%4096 == 0 {
+			chains = append(chains, found{g, slices.Clone(chain)})
+			x.rowLimit(len(chains))
+			if len(chains)%4096 == 0 {
 				x.charge(4096 * (len(steps) + 2))
 			}
-			return true
+			return
 		}
-		for _, ev := range matches[step][g] {
+		for _, at := range matches[step][g] {
 			x.check()
 			if step > 0 {
 				previous := chain[step-1]
-				if ev.time <= previous || int64(ev.time)-int64(previous) > int64(window) || int64(ev.time)-int64(chain[0]) > int64(span) {
+				if at <= previous || int64(at)-int64(previous) > int64(window) || int64(at)-int64(chain[0]) > int64(span) {
 					continue
 				}
 			}
-			chain[step] = ev.time
+			chain[step] = at
 			walk(g, step+1)
 		}
-		return true
 	}
 	for g := range groups.first {
 		walk(int32(g), 0)
 	}
-	out := &table.Table{Rows: len(groupOut)}
-	timelineName := t.Columns[timeline.column].Name
-	for k, d := range dims {
-		out.Add(table.Column{Name: d.name, Type: d.expr.typ}, table.Select(groups.keys[k], groupOut))
-	}
-	for k, s := range steps {
-		if times[k] == nil {
-			times[k] = table.Slice{}
-		}
-		values := make(table.Slice, len(times[k]))
-		copy(values, times[k])
-		out.Add(table.Column{Name: s.name + "_" + timelineName, Type: value.Datetime}, values)
-	}
-	if durations == nil {
-		durations = table.Slice{}
-	}
-	out.Add(table.Column{Name: "Duration", Type: value.Timespan}, durations)
 	// Order by the first step's time.
-	order := make([]int32, out.Rows)
-	for i := range order {
-		order[i] = int32(i)
+	sort.SliceStable(chains, func(a, b int) bool { return chains[a].times[0] < chains[b].times[0] })
+	rows := make([]int32, len(chains))
+	for i, c := range chains {
+		rows[i] = c.group
 	}
-	first := len(dims)
-	sort.SliceStable(order, func(a, b int) bool {
-		return value.Compare(out.Vectors[first].Get(int(order[a])), out.Vectors[first].Get(int(order[b]))) < 0
+	out := &table.Table{Rows: len(chains)}
+	for k, d := range dims {
+		out.Add(table.Column{Name: d.name, Type: d.expr.typ}, table.Select(groups.keys[k], rows))
+	}
+	timelineName := t.Columns[timeline.column].Name
+	for k, s := range steps {
+		times := sliceOf(len(chains), func(i int) any { return chains[i].times[k] })
+		out.Add(table.Column{Name: s.name + "_" + timelineName, Type: value.Datetime}, times)
+	}
+	durations := sliceOf(len(chains), func(i int) any {
+		return value.TimespanValue(chains[i].times[len(steps)-1] - chains[i].times[0])
 	})
-	return table.SelectTable(out, order), nil
+	out.Add(table.Column{Name: "Duration", Type: value.Timespan}, durations)
+	return out, nil
 }
 
 // topNested ranks values level by level.
@@ -172,7 +151,8 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 	type level struct {
 		count    int64
 		hasN     bool
-		value    *cexpr
+		value    syntax.Expression
+		typ      value.Type
 		name     string
 		others   any
 		hasOther bool
@@ -180,26 +160,25 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 		aggName  string
 		asc      bool
 	}
-	var levels []level
+	levels := make([]level, len(spec.Levels))
 	for k, l := range spec.Levels {
-		lv := level{asc: l.Ascending}
+		lv := level{value: l.Value, agg: l.Aggregation, asc: l.Ascending}
 		if l.Count != nil {
-			c, err := x.scalar(l.Count, e)
+			v, err := x.scalar(l.Count, e)
 			if err != nil {
 				return nil, err
 			}
-			lv.count, _ = toLong(c)
+			lv.count, _ = toLong(v)
 			lv.hasN = true
 		}
-		valueNode := l.Value
-		if named, ok := valueNode.(*syntax.NamedExpression); ok {
-			lv.name, valueNode = unquoteName(named.Name), named.Value
+		if named, ok := lv.value.(*syntax.NamedExpression); ok {
+			lv.name, lv.value = unquoteName(named.Name), named.Value
 		}
-		c, err := x.compile(valueNode, e)
+		c, err := x.compile(lv.value, e)
 		if err != nil {
 			return nil, err
 		}
-		lv.value = c
+		lv.typ = c.typ
 		if lv.name == "" {
 			lv.name = c.name
 		}
@@ -212,57 +191,59 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			}
 			lv.hasOther = true
 		}
-		aggNode := l.Aggregation
-		if named, ok := aggNode.(*syntax.NamedExpression); ok {
-			lv.aggName, aggNode = unquoteName(named.Name), named.Value
+		if named, ok := lv.agg.(*syntax.NamedExpression); ok {
+			lv.aggName, lv.agg = unquoteName(named.Name), named.Value
 		}
-		lv.agg = aggNode
 		if lv.aggName == "" {
 			lv.aggName = "aggregated_" + lv.name
 		}
-		levels = append(levels, lv)
+		levels[k] = lv
+	}
+	// aggregate computes a level's aggregation over rows for n groups.
+	aggregate := func(lv level, rows *table.Table, n int, group func(i int) int) (*cexpr, error) {
+		collector := &aggCollector{}
+		agg, err := x.compile(lv.agg, &env{x: x, scope: e.scope, aggs: collector, inner: rows})
+		if err != nil {
+			return nil, err
+		}
+		if agg.agg == nil {
+			return nil, errorAt(lv.agg, "top-nested needs an aggregation")
+		}
+		x.accumulate(collector, rows.Rows, n, true, group)
+		return agg, nil
 	}
 	outValues := make([]table.Slice, len(levels)*2)
+	emit := func(row []any) {
+		for k, v := range row {
+			outValues[k] = append(outValues[k], v)
+		}
+		x.rowLimit(len(outValues[0]))
+	}
 	var recurse func(rows []int32, depth int, prefix []any) error
 	recurse = func(rows []int32, depth int, prefix []any) error {
 		if depth == len(levels) {
-			for k, v := range prefix {
-				outValues[k] = append(outValues[k], v)
-			}
-			x.rowLimit(len(outValues[0]))
+			emit(prefix)
 			return nil
 		}
 		lv := levels[depth]
 		sub := table.SelectTable(t, rows)
-		subEnv := e.with(sub)
-		keyExpr, err := x.compile(spec.Levels[depth].Value, subEnv)
-		if named, ok := spec.Levels[depth].Value.(*syntax.NamedExpression); ok {
-			keyExpr, err = x.compile(named.Value, subEnv)
-		}
+		keyExpr, err := x.compile(lv.value, e.with(sub))
 		if err != nil {
 			return err
 		}
 		groups := x.group(sub, []assignment{{expr: keyExpr}})
-		collector := &aggCollector{}
-		agg, err := x.compile(lv.agg, &env{x: x, scope: e.scope, aggs: collector, inner: sub})
+		ng := len(groups.first)
+		agg, err := aggregate(lv, sub, ng, func(i int) int { return int(groups.rowGroup[i]) })
 		if err != nil {
 			return err
 		}
-		if agg.agg == nil {
-			return errorAt(lv.agg, "top-nested needs an aggregation")
-		}
-		ng := len(groups.first)
-		x.accumulate(collector, sub.Rows, ng, true, func(i int) int { return int(groups.rowGroup[i]) })
 		members := make([][]int32, ng)
 		for i, g := range groups.rowGroup {
 			members[g] = append(members[g], rows[i])
 		}
-		order := make([]int, ng)
-		for g := range order {
-			order[g] = g
-		}
+		order := iota32(ng)
 		sort.SliceStable(order, func(a, b int) bool {
-			c := value.Compare(agg.eval(order[a]), agg.eval(order[b]))
+			c := value.Compare(agg.eval(int(order[a])), agg.eval(int(order[b])))
 			if lv.asc {
 				return c < 0
 			}
@@ -273,7 +254,7 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			limit = int(lv.count)
 		}
 		for _, g := range order[:limit] {
-			next := append(append([]any(nil), prefix...), groups.keys[0].Get(g), agg.eval(g))
+			next := append(slices.Clone(prefix), groups.keys[0].Get(int(g)), agg.eval(int(g)))
 			if err := recurse(members[g], depth+1, next); err != nil {
 				return err
 			}
@@ -283,49 +264,28 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 			for _, g := range order[limit:] {
 				rest = append(rest, members[g]...)
 			}
-			sort.Slice(rest, func(a, b int) bool { return rest[a] < rest[b] })
-			restTable := table.SelectTable(t, rest)
-			collector2 := &aggCollector{}
-			agg2, err := x.compile(lv.agg, &env{x: x, scope: e.scope, aggs: collector2, inner: restTable})
+			slices.Sort(rest)
+			agg, err := aggregate(lv, table.SelectTable(t, rest), 1, func(int) int { return 0 })
 			if err != nil {
 				return err
 			}
-			x.accumulate(collector2, restTable.Rows, 1, true, func(int) int { return 0 })
-			next := append(append([]any(nil), prefix...), lv.others, agg2.eval(0))
-			for depthRest := depth + 1; depthRest < len(levels); depthRest++ {
-				next = append(next, nil, nil)
-			}
-			for k, v := range next {
-				outValues[k] = append(outValues[k], v)
-			}
+			// The deeper levels of the others row are null.
+			emit(append(append(slices.Clone(prefix), lv.others, agg.eval(0)), make([]any, 2*(len(levels)-depth-1))...))
 		}
 		return nil
 	}
-	all := make([]int32, t.Rows)
-	for i := range all {
-		all[i] = int32(i)
-	}
-	if err := recurse(all, 0, nil); err != nil {
+	if err := recurse(iota32(t.Rows), 0, nil); err != nil {
 		return nil, err
 	}
-	out := &table.Table{}
-	if len(outValues) > 0 {
-		out.Rows = len(outValues[0])
-	}
+	out := &table.Table{Rows: len(outValues[0])}
 	names := newNamer(nil)
 	for k, lv := range levels {
 		aggType := value.Dynamic
-		collector := &aggCollector{}
-		if c, err := x.compile(lv.agg, &env{x: x, scope: e.scope, aggs: collector, inner: t}); err == nil {
+		if c, err := x.compile(lv.agg, &env{x: x, scope: e.scope, aggs: &aggCollector{}, inner: t}); err == nil {
 			aggType = outputType(c.typ)
 		}
-		for j, column := range []table.Column{{Name: lv.name, Type: outputType(lv.value.typ)}, {Name: lv.aggName, Type: aggType}} {
-			values := outValues[k*2+j]
-			if values == nil {
-				values = table.Slice{}
-			}
-			out.Add(table.Column{Name: names.unique(column.Name), Type: column.Type}, values)
-		}
+		out.Add(table.Column{Name: names.unique(lv.name), Type: outputType(lv.typ)}, orEmpty(outValues[2*k]))
+		out.Add(table.Column{Name: names.unique(lv.aggName), Type: aggType}, orEmpty(outValues[2*k+1]))
 	}
 	return out, nil
 }
