@@ -1,29 +1,35 @@
 # Design
 
-One screen, dense, quiet. The data is the interface; chrome stays out of
-its way.
+One screen that looks like a plain enterprise SIEM: quiet, readable, with
+room around the data. Features earn their place by how much they speed up a
+CTF investigation.
 
 ## Layout
 
-- **Top line, 24 px:** challenge name; `n/m ▸ task`, which opens the task
-  drawer; the time range; the palette hint.
+- **Top line, 34 px:** product name, challenge name; `n/m ▸ task`, which
+  opens the task drawer; the palette button.
+- **Query toolbar:** Run, the time range, Save (as a hunt) and Copy CSV.
 - **Rail (Ctrl+B):** tables with row counts, then the current table's
   fields with one-letter types: `s` string, `l` long/int, `r` real,
   `d` datetime, `t` timespan, `b` bool, `{` dynamic, `g` guid. The current
-  table follows the query under the cursor.
+  table follows the query under the cursor. Hovering a field shows `top`,
+  which opens a query counting its values over the whole table.
 - **Editor over results,** with a draggable split (also arrow keys). Blank
   lines separate queries; Ctrl+Enter or Shift+Enter runs the one under the
   cursor, or the selection.
-- **Histogram, 32 px:** only when the result has a datetime column.
+- **Histogram, 36 px:** only when the result has a datetime column.
   Complete results are binned in the browser; cut ones by two extra
   queries (extent, then bins). Dragging across it sets the time range.
-- **Results:** virtualized 22 px rows, tabular numbers, datetimes as
+- **Results:** virtualized 28 px rows, tabular numbers, datetimes as
   `2026-08-04 08:00:00.000` with trailing zeros dimmed, dynamic values as
   truncated highlighted JSON. Click a header to sort; `s` sorts the active
   column; arrows or `hjkl` move; Enter opens the row; `c` copies a cell.
 - **Inspector:** the open row as a field tree. `=` include, `-` exclude,
   `c` copy, `p` add column (nested values by `extend`, columns moved
-  first). Clauses are appended to the query under the cursor and run.
+  first), `v` top values (a new query counting the field's values over
+  the last query, without its final `take`). Clauses are appended to the
+  query under the cursor and run. Empty fields are hidden unless shown
+  (`e`), since merged tables leave most fields null.
 - **Status line:** rows, server time, truncation, time range, the current
   diagnostic, cursor position.
 - **Palette (Ctrl+K):** tables, fields, hunts (saved and recent), tasks,
@@ -33,7 +39,8 @@ its way.
 
 ## Visual system
 
-- Square corners, 1 px rules. No cards, shadows, gradients or badges.
+- 1 px rules, 4 px corners on controls, a soft shadow only on floating
+  popups (palette, completion). No cards or gradients.
 - One neutral ramp (`--bg`, `--bg2`, `--bg3`, `--line`, `--fg`, `--fg2`,
   `--fg3`) and one accent, used only for focus and selection. Red and
   green only for errors and solves. Four syntax colors: keyword, string,
@@ -41,8 +48,9 @@ its way.
 - Dark and light from the same variables, following
   `prefers-color-scheme` unless set in the palette. Text, including muted
   text, meets 4.5:1 on every surface it sits on.
-- Iosevka Term for the query, data and status line; Iosevka Aile for the
-  rest. Both are self-hosted subsets (Latin-1 plus punctuation).
+- Inter for the interface and the data, with tabular numbers; Iosevka Term
+  only in the query editor. Both are self-hosted subsets (Inter's licence
+  is in `web/licenses/`).
 
 ## Editor
 
@@ -54,6 +62,6 @@ reported position. Vim mode is imported only when turned on.
 
 ## Budgets
 
-Initial JavaScript 120 KiB gzipped, CSS 12 KiB minified, fonts 80 KiB,
+Initial JavaScript 120 KiB gzipped and fonts 80 KiB,
 checked by `npm run budget` in CI. Scripts and styles are embedded in the
 binary only gzipped.

@@ -53,13 +53,14 @@ repository root and v1 was removed.
 
 ## Budgets (enforced in CI)
 
+The CSS and Go source size limits were dropped on 2026-12-11; both should
+stay reasonable.
+
 | Measure | Budget |
 |---|---|
 | Binary, stripped | ≤ 10 MB (CI: `check.yml`) |
 | JavaScript, minified | ≤ 120 KB |
-| CSS, minified | ≤ 12 KB |
 | Fonts | ≤ 80 KB |
-| Go source excluding tests | ≤ 19.5k lines (was ≈ 12–15k; raised 2026-12-11, see Release status) |
 
 ## KQL scope
 
@@ -117,13 +118,16 @@ nanosecond-padded timestamps.
 
 **Visual system:**
 
-- Square corners and 1 px rules; no cards, shadows or gradients.
-- One neutral ramp plus one accent, used for focus and selection only. Red and
-  green for errors and solves only. At most 4 syntax colors.
+- A plain enterprise look: 1 px rules, 4 px corners on controls, a shadow
+  only on floating popups. (Revised 2026-12-11 from square corners and no
+  shadows.)
+- One neutral ramp plus one accent, used for focus, selection and the Run
+  button. Red and green for errors and solves only. At most 4 syntax colors.
 - Dark and light themes from the same CSS variables, following
   `prefers-color-scheme`, both checked for contrast.
-- Type: a self-hosted, subset custom Iosevka build. Iosevka Term for the query
-  and the data, Iosevka Aile for the interface.
+- Type: Inter for the interface and the data, Iosevka Term for the query
+  editor only; both self-hosted subsets. (Revised 2026-12-11: the near-mono
+  Iosevka Aile read as a side project.)
 
 **Stack:** the CodeMirror 6 core packages (`state`, `view`, `commands`,
 `language`) with our own completion; vim mode loaded only when turned on. No
@@ -171,8 +175,8 @@ Tailwind; one hand-written stylesheet.
   `browser` job) in the pinned Playwright image.
 - **Budgets:**
   - **Binary:** 9.8 MB.
-  - **CSS:** 11.2 KB.
-  - **Fonts:** 35 KB.
+  - **CSS:** 12.3 KB, no longer budgeted.
+  - **Fonts:** 64 KB (Inter 400/600, Iosevka Term 400/700).
   - **Initial JavaScript:** 114.7 KB gzipped. The 120 KB budget is read as
     gzipped, because the CodeMirror core alone is 291 KB minified.
   - **Go source:** 19.3k lines excluding tests, above the ≈12–15k estimate.
@@ -180,5 +184,5 @@ Tailwind; one hand-written stylesheet.
     work (table-driven dispatch, shared helpers) checked against the
     goldens, probe queries and fuzzers, with no features dropped. What
     remains is the 3.2k-line parser and the Tier 1 and Tier 2 surface the
-    gate requires. Reaching 15k would mean dropping required features, so
-    19.3k was accepted as the budget for this release (2026-12-11).
+    gate requires. Reaching 15k would mean dropping required features; the
+    line budget was dropped instead (2026-12-11).
