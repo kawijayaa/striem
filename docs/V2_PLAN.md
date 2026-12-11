@@ -59,7 +59,7 @@ repository root and v1 was removed.
 | JavaScript, minified | ≤ 120 KB |
 | CSS, minified | ≤ 12 KB |
 | Fonts | ≤ 80 KB |
-| Go source excluding tests | ≈ 12–15k lines |
+| Go source excluding tests | ≤ 19.5k lines (was ≈ 12–15k; raised 2026-12-11, see Release status) |
 
 ## KQL scope
 
