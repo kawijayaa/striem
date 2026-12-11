@@ -175,7 +175,9 @@ Tailwind; one hand-written stylesheet.
   - **Fonts:** 35 KB.
   - **Initial JavaScript:** 114.7 KB gzipped. The 120 KB budget is read as
     gzipped, because the CodeMirror core alone is 291 KB minified.
-  - **Go source:** about 20.7k lines excluding tests, above the ≈12–15k
-    estimate. It was cut from 21.6k by removing dead code and duplication
-    without dropping features. The rest is the 4.4k-line parser and the
-    Tier 1 and Tier 2 surface the corpus requires.
+  - **Go source:** 19.3k lines excluding tests, above the ≈12–15k estimate.
+    Two passes took it down from 21.6k: dead code first, then structural
+    work (table-driven dispatch, shared helpers) checked against the
+    goldens, probe queries and fuzzers, with no features dropped. What
+    remains is the 3.2k-line parser and the Tier 1 and Tier 2 surface the
+    gate requires. Reaching 15k would mean dropping required features.
