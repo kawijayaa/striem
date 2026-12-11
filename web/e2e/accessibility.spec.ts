@@ -19,6 +19,13 @@ for (const scheme of ['dark', 'light'] as const) {
     await page.keyboard.press('Control+k');
     expect(await violations(page), 'palette').toEqual([]);
     await page.keyboard.press('Escape');
+    await page.locator('.toolbar .range').click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    expect(await violations(page), 'time menu').toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab', { name: 'Queries' }).click();
+    expect(await violations(page), 'queries tab').toEqual([]);
+    await page.getByRole('tab', { name: 'Schema' }).click();
     await page.locator('.top .task').click();
     expect(await violations(page), 'tasks').toEqual([]);
     await page.keyboard.press('Escape');

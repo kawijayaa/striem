@@ -1,8 +1,9 @@
 // The inspector pane: the selected row as a field tree, with include (=),
-// exclude (-), copy (c) and add column (p).
+// exclude (-), copy (c), add column (p) and top values (v). Empty fields are
+// hidden unless shown (e), since merged tables leave most fields null.
 
 import type { Column } from './api';
-import { h } from './dom';
+import { h, store } from './dom';
 import { datetimeParts, isNumeric, kqlName, kqlPath, kqlString, plain, renderJSON } from './format';
 
 type Node = {
@@ -18,6 +19,7 @@ export type InspectorActions = {
   filter: (clause: string) => void;
   addColumn: (clause: string) => void;
   copy: (text: string) => void;
+  topValues: (by: string) => void;
 };
 
 export class Inspector {
@@ -28,11 +30,15 @@ export class Inspector {
   private active = 0;
   private row: unknown[] | null = null;
   private columns: Column[] = [];
+  private showEmpty = store.get('showEmpty', false);
+  private emptyButton: HTMLElement;
 
   constructor(private actions: InspectorActions) {
     this.list = h('div', { class: 'tree', role: 'tree', tabindex: 0, 'aria-label': 'Selected row' });
+    this.emptyButton = h('button', { type: 'button', class: 'iempty', title: 'Show or hide empty fields (e)', onclick: () => this.toggleEmpty() });
     this.el = h('aside', { class: 'inspector', 'aria-label': 'Inspector' },
-      h('div', { class: 'ihead' }, h('span', {}, 'Row'), h('span', { class: 'keys' }, '= include  - exclude  c copy  p column')),
+      h('div', { class: 'ihead' }, h('span', {}, 'Details'), this.emptyButton, h('span', { class: 'fill' }),
+        h('span', { class: 'keys', title: 'include, exclude, copy, add column, top values' }, '= - c p v')),
       this.list);
     this.list.addEventListener('keydown', e => this.key(e));
     this.list.addEventListener('click', e => {
@@ -64,9 +70,16 @@ export class Inspector {
     if (this.visible) this.list.focus();
   }
 
+  private toggleEmpty(): void {
+    this.showEmpty = !this.showEmpty;
+    store.set('showEmpty', this.showEmpty);
+    this.render();
+  }
+
   private build(): void {
     this.nodes = [];
     if (!this.row) return;
+    let hidden = 0;
     const walk = (node: Node) => {
       this.nodes.push(node);
       const v = node.value;
@@ -76,7 +89,13 @@ export class Inspector {
         walk({ column: node.column, type: 'dynamic', keys: [...node.keys, k], label: typeof k === 'number' ? `[${k}]` : k, value: x, depth: node.depth + 1 });
       }
     };
-    this.columns.forEach((c, k) => walk({ column: c.name, type: c.type, keys: [], label: c.name, value: this.row![k], depth: 0 }));
+    this.columns.forEach((c, k) => {
+      const v = this.row![k];
+      if (!this.showEmpty && (v === null || v === undefined || v === '')) hidden++;
+      else walk({ column: c.name, type: c.type, keys: [], label: c.name, value: v, depth: 0 });
+    });
+    this.emptyButton.textContent = this.showEmpty ? 'hide empty' : hidden ? `${hidden} empty hidden` : '';
+    this.emptyButton.hidden = !this.showEmpty && !hidden;
   }
 
   private render(): void {
@@ -103,8 +122,9 @@ export class Inspector {
         h('button', { 'data-act': '=', title: 'Include (=)', tabindex: -1 }, '='),
         h('button', { 'data-act': '-', title: 'Exclude (-)', tabindex: -1 }, '−'),
         h('button', { 'data-act': 'c', title: 'Copy (c)', tabindex: -1 }, 'c'),
-        h('button', { 'data-act': 'p', title: 'Add column (p)', tabindex: -1 }, 'p')));
-      item.style.paddingLeft = `${4 + n.depth * 14}px`;
+        h('button', { 'data-act': 'p', title: 'Add column (p)', tabindex: -1 }, 'p'),
+        h('button', { 'data-act': 'v', title: 'Top values (v)', tabindex: -1 }, 'v')));
+      item.style.paddingLeft = `${12 + n.depth * 14}px`;
       return item;
     }));
     const active = this.list.children[this.active] as HTMLElement | undefined;
@@ -128,6 +148,7 @@ export class Inspector {
     if (action === 'c') this.actions.copy(plain(n.value));
     else if (action === '=' || action === '-') this.actions.filter(filterClause(n, action === '-'));
     else if (action === 'p') this.actions.addColumn(columnClause(n));
+    else if (action === 'v') this.actions.topValues(groupBy(n));
   }
 
   private key(e: KeyboardEvent): void {
@@ -144,7 +165,8 @@ export class Inspector {
         }
         break;
       case 'Enter': this.toggle(); break;
-      case '=': case '-': case 'c': case 'p': this.act(e.key); break;
+      case '=': case '-': case 'c': case 'p': case 'v': this.act(e.key); break;
+      case 'e': this.toggleEmpty(); return e.preventDefault();
       default: return;
     }
     e.preventDefault();
@@ -200,6 +222,13 @@ function literalNumber(v: unknown): string {
   if (s === 'Infinity') return 'real(+inf)';
   if (s === '-Infinity') return 'real(-inf)';
   return `real(${s})`;
+}
+
+/** The summarize-by expression grouping rows by this node's value. */
+export function groupBy(n: Node): string {
+  if (!n.keys.length && n.type !== 'dynamic') return kqlName(n.column);
+  const last = String(n.keys.length ? n.keys[n.keys.length - 1] : n.column);
+  return `${/^[A-Za-z_]\w*$/.test(last) ? last : 'value'} = tostring(${path(n)})`;
 }
 
 /** Adds the node as a column: nested values by extend, columns moved first. */

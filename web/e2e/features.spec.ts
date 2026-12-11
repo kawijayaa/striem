@@ -117,11 +117,11 @@ test('histogram drag sets the time range', async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.4, box.y + 10, { steps: 4 });
   await page.mouse.up();
-  await expect(page.locator('.top .range')).not.toHaveText('All time');
+  await expect(page.locator('.toolbar .range')).not.toHaveText('Time range: All time');
   await expect(page.locator('.status .smsg')).toContainText('range');
-  await page.locator('.top .range').click();
+  await page.locator('.toolbar .range').click();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.top .range')).toHaveText('All time');
+  await expect(page.locator('.toolbar .range')).toHaveText('Time range: All time');
 });
 
 test('answers tasks and reveals the flag', async ({ page }) => {
@@ -143,4 +143,39 @@ test('answers tasks and reveals the flag', async ({ page }) => {
   await page.getByRole('textbox', { name: /Answer to/ }).press('Enter');
   await expect(page.locator('.flag')).toHaveText('flag{v2_browser}');
   await expect(page.locator('.top .task')).toContainText('2/2');
+});
+
+test('menus, saved queries and top values work without the palette', async ({ page }) => {
+  await open(page);
+  // Time range from the toolbar menu.
+  await page.locator('.toolbar .range').click();
+  await page.getByRole('menuitemradio', { name: /Last hour/ }).click();
+  await expect(page.locator('.toolbar .range')).not.toHaveText('Time range: All time');
+  await page.locator('.toolbar .range').click();
+  await page.getByRole('menuitemradio', { name: /All time/ }).click();
+  await expect(page.locator('.toolbar .range')).toHaveText('Time range: All time');
+  // Save, then reopen from the Queries tab.
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('tab', { name: 'Queries' }).click();
+  await expect(page.getByRole('list', { name: 'Saved queries' }).locator('.ritem')).toHaveCount(1);
+  await expect(page.getByRole('list', { name: 'Recent queries' }).locator('.ritem').first()).toBeVisible();
+  await page.getByRole('button', { name: /^Delete / }).click({ force: true });
+  await expect(page.getByRole('list', { name: 'Saved queries' })).toHaveCount(0);
+  // Export from the toolbar.
+  await page.getByRole('button', { name: 'Export ▾' }).click();
+  await page.getByRole('menuitem', { name: 'Copy as CSV' }).click();
+  await expect(page.locator('.status .smsg')).toHaveText(/Copied|Could not copy/);
+  // Top values from a rail field count over the whole table.
+  await page.getByRole('tab', { name: 'Schema' }).click();
+  await page.getByRole('button', { name: 'Top values of host' }).click({ force: true });
+  await expect(page.locator('.ghead .hname')).toHaveText(['host', 'count_']);
+  await expect(page.locator('.grow')).toHaveCount(3);
+  // The inspector hides empty fields until asked.
+  await setQuery(page, 'Telemetry | where host == "alpha"');
+  await page.keyboard.press('Control+Enter');
+  await page.locator('.grow[data-r="0"] .gcell').first().click();
+  await expect(page.locator('.node .ikey', { hasText: /^user$/ })).toHaveCount(0);
+  await page.locator('.iempty').click();
+  await expect(page.locator('.node .ikey', { hasText: /^user$/ })).toHaveCount(1);
+  await page.locator('.iempty').click();
 });

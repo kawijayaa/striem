@@ -4,7 +4,7 @@ import type { Column, QueryResult } from './api';
 import { h } from './dom';
 import { isNumeric, plain, renderCell } from './format';
 
-const rowHeight = 22;
+const rowHeight = 28;
 const overscan = 8;
 
 export type Sort = { column: number; desc: boolean } | null;
@@ -84,7 +84,7 @@ export class Results {
   }
 
   private measure(): void {
-    const probe = h('span', { class: 'mono' }, '0000000000');
+    const probe = h('span', {}, '0000000000');
     probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
     this.scroller.append(probe);
     this.charWidth = probe.getBoundingClientRect().width / 10 || 7;
@@ -92,7 +92,7 @@ export class Results {
   }
 
   private width(column: Column, k: number): number {
-    if (column.type === 'datetime') return Math.ceil(23 * this.charWidth + 18);
+    if (column.type === 'datetime') return Math.ceil(23 * this.charWidth + 26);
     let longest = column.name.length + 2;
     const sample = Math.min(this.rows.length, 200);
     for (let i = 0; i < sample; i++) {
@@ -100,7 +100,7 @@ export class Results {
       const n = typeof v === 'string' ? v.length : v === null || v === undefined ? 0 : typeof v === 'object' ? 60 : String(v).length;
       if (n > longest) longest = n;
     }
-    return Math.round(Math.min(Math.max(longest * this.charWidth + 18, 56), 460));
+    return Math.round(Math.min(Math.max(longest * this.charWidth + 26, 64), 460));
   }
 
   private renderHead(): void {

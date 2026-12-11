@@ -1,0 +1,83 @@
+// Drop-down menus for the toolbar and top line: a button that opens a list
+// of actions under it. Arrow keys move, Enter or Space runs, Escape closes.
+
+import { h } from './dom';
+
+export type MenuItem = { label: string; detail?: string; checked?: boolean; run: () => void } | 'separator';
+
+let openMenu: { close: (refocus: boolean) => void } | null = null;
+
+export function menuButton(label: string, attrs: Record<string, string>, items: () => MenuItem[]): HTMLButtonElement {
+  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', ...attrs }, label) as HTMLButtonElement;
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-expanded') === 'true') openMenu?.close(true);
+    else open(button, items());
+  });
+  button.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      open(button, items());
+    }
+  });
+  return button;
+}
+
+function open(button: HTMLButtonElement, items: MenuItem[]): void {
+  openMenu?.close(false);
+  const entries: HTMLButtonElement[] = [];
+  let first = 0;
+  const menu = h('div', { class: 'menu', role: 'menu', 'aria-label': button.title || button.textContent || 'Menu' });
+  for (const item of items) {
+    if (item === 'separator') {
+      menu.append(h('div', { class: 'msep', role: 'separator' }));
+      continue;
+    }
+    const radio = item.checked !== undefined;
+    const entry = h('button', {
+      type: 'button', class: 'mitem', role: radio ? 'menuitemradio' : 'menuitem', tabindex: -1,
+      'aria-checked': radio ? String(item.checked) : false,
+    }, h('span', { class: 'mcheck', 'aria-hidden': 'true' }, item.checked ? '✓' : ''), h('span', { class: 'mlabel' }, item.label),
+    item.detail ? h('span', { class: 'mdetail' }, item.detail) : '') as HTMLButtonElement;
+    entry.addEventListener('click', () => {
+      close(true);
+      item.run();
+    });
+    if (item.checked) first = entries.length;
+    entries.push(entry);
+    menu.append(entry);
+  }
+  const r = button.getBoundingClientRect();
+  menu.style.top = `${r.bottom + 4}px`;
+  document.body.append(menu);
+  const left = Math.min(r.left, window.innerWidth - menu.offsetWidth - 8);
+  menu.style.left = `${Math.max(8, left)}px`;
+  button.setAttribute('aria-expanded', 'true');
+
+  const focusAt = (i: number) => entries[(i + entries.length) % entries.length]?.focus();
+  menu.addEventListener('keydown', e => {
+    const i = entries.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown') focusAt(i + 1);
+    else if (e.key === 'ArrowUp') focusAt(i - 1);
+    else if (e.key === 'Home') focusAt(0);
+    else if (e.key === 'End') focusAt(-1);
+    else if (e.key === 'Escape') close(true);
+    else if (e.key === 'Tab') return close(false);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  const outside = (e: MouseEvent) => {
+    if (!menu.contains(e.target as Node) && !button.contains(e.target as Node)) close(false);
+  };
+  document.addEventListener('mousedown', outside);
+  function close(refocus: boolean): void {
+    if (!menu.isConnected) return;
+    menu.remove();
+    document.removeEventListener('mousedown', outside);
+    button.setAttribute('aria-expanded', 'false');
+    if (refocus) button.focus();
+    openMenu = null;
+  }
+  openMenu = { close };
+  focusAt(first);
+}

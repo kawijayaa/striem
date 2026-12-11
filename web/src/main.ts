@@ -5,6 +5,7 @@ import { Editor, type Diagnostic } from './editor';
 import { count, kqlName } from './format';
 import { binTimes, Histogram, stepFor, stepLiteral } from './histogram';
 import { Inspector } from './inspector';
+import { menuButton, type MenuItem } from './menu';
 import { blockAt, type Block } from './kql';
 import { Palette, type Command } from './palette';
 import { Rail } from './rail';
@@ -22,11 +23,14 @@ window.addEventListener(accessRequired, () => {
   screen('Access link required', 'Open the access link the organizers shared to use this Striem.');
 });
 
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
 applyTheme(store.get<string>('theme', 'auto'));
+systemDark.addEventListener('change', () => applyTheme(store.get<string>('theme', 'auto')));
 
+/** Sets data-theme to dark or light; "auto" follows the system. */
 function applyTheme(theme: string): void {
-  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  const dark = theme === 'dark' || (theme !== 'light' && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
 
 function screen(title: string, text: string, error = false): void {
@@ -73,10 +77,20 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   // Top line.
   const taskButton = h('button', { type: 'button', class: 'task', title: 'Tasks (t)', 'aria-haspopup': 'true' });
-  const rangeButton = h('button', { type: 'button', class: 'range', title: 'Time range' });
+  const rangeButton = menuButton('', { class: 'btn range', title: 'Time range' }, () => rangeItems());
   const top = h('header', { class: 'top' },
-    h('span', { class: 'name' }, schema.challengeName), taskButton, h('span', { class: 'fill' }), rangeButton,
-    h('button', { type: 'button', class: 'kbd', title: 'Command palette (Ctrl+K)', onclick: () => palette.open() }, 'Ctrl K'));
+    h('span', { class: 'brand' }, 'Striem'), h('span', { class: 'sep' }),
+    h('span', { class: 'name' }, schema.challengeName), taskButton, h('span', { class: 'fill' }),
+    h('button', { type: 'button', class: 'kbd', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() }, 'Search  Ctrl K'),
+    menuButton('Settings ▾', { class: 'kbd', title: 'Settings' }, () => settingsItems()));
+  const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
+    h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => ed.runCurrent() }, '▶ Run'),
+    rangeButton, h('span', { class: 'fill' }),
+    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
+    menuButton('Export ▾', { class: 'btn', title: 'Export the results' }, () => [
+      { label: 'Copy as CSV', run: copyCSV },
+      { label: 'Copy as JSON', run: copyJSON },
+    ]));
 
   // Status line.
   const statusLeft = h('span', { class: 'smsg', role: 'status', 'aria-live': 'polite' });
@@ -111,15 +125,23 @@ function start(schema: Schema, initial: ChallengeState): void {
     filter: clause => refine(clause),
     addColumn: clause => refine(clause),
     copy: text => void copy(text),
+    topValues: by => topValues((lastBlock ?? ed.current()).text, by),
   });
   const results = new Results((row, columns) => {
     inspector.show(row, columns);
     main.classList.toggle('inspecting', !!row);
   }, text => void copy(text));
-  const main = h('main', { class: 'main' }, editorWrap, split, histogram.el, results.el);
+  const main = h('main', { class: 'main' }, toolbar, editorWrap, split, histogram.el, results.el);
 
   const tasks = new Tasks(state => renderTask(state), text => void copy(text));
-  const rail = new Rail(schema, { openTable: name => openQuery(`${kqlName(name)}\n| take 100`), insert: text => editor?.insert(text) });
+  const rail = new Rail(schema, {
+    openTable: name => openQuery(`${kqlName(name)}\n| take 100`),
+    insert: text => editor?.insert(text),
+    queries: () => ({ saved: hunts(), recent: store.get<string[]>(key('history'), []) }),
+    openQuery: q => openQuery(q),
+    deleteSaved: q => store.set(key('hunts'), hunts().filter(y => y.query !== q)),
+    topValues: (table, c) => topValues(kqlName(table.name), c.type === 'dynamic' ? `${kqlName(c.name)} = tostring(${kqlName(c.name)})` : kqlName(c.name)),
+  });
   const body = h('div', { class: 'body' }, rail.el, main, inspector.el);
   const palette = new Palette(commands);
   root.replaceChildren(h('div', { class: 'app' }, top, tasks.el, body, status, palette.el));
@@ -183,7 +205,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   split.addEventListener('keydown', e => {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      resizeEditor(editorWrap.offsetHeight + (e.key === 'ArrowUp' ? -22 : 22));
+      resizeEditor(editorWrap.offsetHeight + (e.key === 'ArrowUp' ? -26 : 26));
     }
   });
   function resizeEditor(height: number): void {
@@ -211,10 +233,9 @@ function start(schema: Schema, initial: ChallengeState): void {
   tasks.set(initial);
 
   function renderRange(): void {
-    rangeButton.textContent = timeRange ? `${short(timeRange.start)} – ${short(timeRange.end)}` : 'All time';
+    rangeButton.textContent = `Time range: ${timeRange ? `${short(timeRange.start)} – ${short(timeRange.end)}` : 'All time'}`;
     rangeButton.classList.toggle('on', !!timeRange);
   }
-  rangeButton.addEventListener('click', () => palette.open('time: '));
   renderRange();
 
   function setRange(range: TimeRange | null, rerun: boolean): void {
@@ -236,6 +257,13 @@ function start(schema: Schema, initial: ChallengeState): void {
     });
     ed.focus();
     ed.runCurrent();
+  }
+
+  /** Opens a query counting the values of by over query's rows, ignoring
+   * a final take or limit, which only trims the preview. */
+  function topValues(query: string, by: string): void {
+    const base = query.trim().replace(/\s*\|\s*(take|limit)\s+\d+$/i, '');
+    openQuery(`${base}\n| summarize count() by ${by}\n| sort by count_ desc`);
   }
 
   /** Adds a clause to the query under the cursor and runs it. */
@@ -317,6 +345,63 @@ function start(schema: Schema, initial: ChallengeState): void {
     const history = store.get<string[]>(key('history'), []).filter(q => q !== query);
     history.unshift(query);
     store.set(key('history'), history.slice(0, 50));
+    rail.refreshQueries();
+  }
+
+  function copyCSV(): void {
+    const r = results.result;
+    if (r.columns.length) void copy(toCSV(r.columns, r.rows));
+  }
+
+  function saveHunt(): void {
+    const query = ed.current().text.trim();
+    if (!query) return;
+    const name = query.replace(/\s*\n\s*/g, ' ').slice(0, 80);
+    store.set(key('hunts'), [{ name, query }, ...hunts().filter(x => x.query !== query)]);
+    say('Saved. Find it under Queries in the left rail.');
+    rail.refreshQueries();
+  }
+
+  function copyJSON(): void {
+    const r = results.result;
+    if (r.columns.length) void copy(toJSON(r.columns, r.rows));
+  }
+
+  /** The time ranges, ending at the deployment's last event. */
+  function rangeItems(): MenuItem[] {
+    const items: MenuItem[] = [{ label: 'All time', checked: !timeRange, run: () => setRange(null, true) }];
+    if (!schema.timeSpan) return items;
+    const end = Date.parse(schema.timeSpan.end) + 1;
+    for (const [label, ms] of [['Last hour', 3600e3], ['Last 6 hours', 6 * 3600e3], ['Last 24 hours', 24 * 3600e3], ['Last 7 days', 7 * 24 * 3600e3]] as const) {
+      const start = new Date(end - ms).toISOString();
+      items.push({ label, detail: 'before the last event', checked: timeRange?.start === start, run: () => setRange({ start, end: new Date(end).toISOString() }, true) });
+    }
+    items.push('separator', { label: 'Drag across the histogram for a custom range', run: () => {} });
+    return items;
+  }
+
+  function settingsItems(): MenuItem[] {
+    const theme = store.get<string>('theme', 'auto');
+    const setTheme = (next: string) => {
+      store.set('theme', next);
+      applyTheme(next);
+      histogram.draw();
+    };
+    const vim = store.get('vim', false);
+    return [
+      { label: 'Theme: follow the system', checked: theme === 'auto', run: () => setTheme('auto') },
+      { label: 'Theme: dark', checked: theme === 'dark', run: () => setTheme('dark') },
+      { label: 'Theme: light', checked: theme === 'light', run: () => setTheme('light') },
+      'separator',
+      { label: 'Vim keys in the editor', checked: vim, run: () => {
+        store.set('vim', !vim);
+        void ed.setVim(!vim);
+        ed.focus();
+      } },
+      { label: 'Show the left rail', detail: 'Ctrl+B', checked: !body.classList.contains('norail'), run: toggleRail },
+      'separator',
+      { label: 'Search tables, fields and queries', detail: 'Ctrl+K', run: () => palette.open() },
+    ];
   }
 
   function hunts(): Hunt[] {
@@ -327,21 +412,9 @@ function start(schema: Schema, initial: ChallengeState): void {
     const out: Command[] = [];
     const action = (label: string, run: () => void, detail?: string) => out.push({ group: 'Actions', label, run, detail });
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
-    action('Copy results as CSV', () => {
-      const r = results.result;
-      if (r.columns.length) void copy(toCSV(r.columns, r.rows));
-    });
-    action('Copy results as JSON', () => {
-      const r = results.result;
-      if (r.columns.length) void copy(toJSON(r.columns, r.rows));
-    });
-    action('Save query as hunt', () => {
-      const query = ed.current().text.trim();
-      if (!query) return;
-      const name = query.split('\n').find(l => l.trim())!.trim().slice(0, 60);
-      store.set(key('hunts'), [{ name, query }, ...hunts().filter(x => x.query !== query)]);
-      say('Saved.');
-    });
+    action('Copy results as CSV', copyCSV);
+    action('Copy results as JSON', copyJSON);
+    action('Save query as hunt', saveHunt);
     action('Open tasks', () => tasks.open(), 't');
     action('Toggle rail', toggleRail, 'Ctrl+B');
     const theme = store.get('theme', 'auto');
@@ -359,16 +432,10 @@ function start(schema: Schema, initial: ChallengeState): void {
     });
     action('Focus editor', () => ed.focus(), 'Alt+1');
     action('Focus results', () => results.focus(), 'Alt+2');
-    const time = (label: string, ms: number) => {
-      if (!schema.timeSpan) return;
-      const end = Date.parse(schema.timeSpan.end) + 1;
-      out.push({ group: 'Time', label: `time: ${label}`, run: () => setRange({ start: new Date(end - ms).toISOString(), end: new Date(end).toISOString() }, true), detail: 'before the last event' });
-    };
+    for (const x of rangeItems()) {
+      if (x !== 'separator' && x.detail) out.push({ group: 'Time', label: `time: ${x.label.toLowerCase()}`, detail: x.detail, run: x.run });
+    }
     out.push({ group: 'Time', label: 'time: all', run: () => setRange(null, true), detail: timeRange ? 'clear the range' : 'current' });
-    time('last hour', 3600e3);
-    time('last 6 hours', 6 * 3600e3);
-    time('last 24 hours', 24 * 3600e3);
-    time('last 7 days', 7 * 24 * 3600e3);
     for (const t of schema.tables) {
       out.push({ group: 'Tables', label: t.name, detail: `${count(t.rows)} rows`, run: () => openQuery(`${kqlName(t.name)}\n| take 100`) });
     }
