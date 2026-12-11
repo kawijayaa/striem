@@ -171,6 +171,11 @@ function start(schema: Schema, initial: ChallengeState): void {
       updateDiag();
     },
     onDiagnostic: () => updateDiag(),
+    // Samples the table: enough rows to find the usual keys, fast on big tables.
+    keys: async (table, path) => {
+      const r = await api.query(`${kqlName(table)}\n| take 50000\n| project _k = bag_keys(${path})\n| mv-expand _k\n| summarize _n = count() by _k = tostring(_k)\n| top 300 by _n`, null);
+      return r.rows.map(row => String(row[0])).filter(Boolean);
+    },
     validate: async (block, signal) => {
       try {
         await api.validate(block.text, signal);

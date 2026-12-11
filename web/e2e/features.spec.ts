@@ -179,3 +179,15 @@ test('menus, saved queries and top values work without the palette', async ({ pa
   await expect(page.locator('.node .ikey', { hasText: /^user$/ })).toHaveCount(1);
   await page.locator('.iempty').click();
 });
+
+test('completes keys inside dynamic columns', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry | where details.');
+  await expect(page.locator('.complete .opt')).toContainText(['action', 'nested']);
+  await page.keyboard.type('ne');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('.');
+  await expect(page.locator('.complete .opt')).toHaveText([/ok/]);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.cm-content')).toHaveText('Telemetry | where details.nested.ok');
+});

@@ -56,7 +56,11 @@ CTF investigation.
 
 CodeMirror 6 core packages only. KQL highlighting is a stream parser; the
 completion popup is our own, fed by the schema's tables, columns,
-functions, aggregates and operators, plus names the query assigns.
+functions, aggregates and operators, plus names the query assigns. After
+a dynamic column, `.` completes the keys at that path (`Event.EventData.`
+offers `Image`, `CommandLine`, …), most common first. They come from a
+background query over the table's first 50,000 rows, cached for the
+session; keys that are not plain names are inserted as `['#attributes']`.
 Validation runs on the server 450 ms after typing stops and underlines the
 reported position. Vim mode is imported only when turned on.
 

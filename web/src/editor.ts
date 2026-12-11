@@ -42,9 +42,9 @@ const highlight = HighlightStyle.define([
   { tag: tags.comment, class: 'tc' },
 ]);
 
-type Item = { label: string; kind: string; apply: string; caret: number };
+type Item = { label: string; kind: string; apply: string; caret: number; from?: number };
 
-const kindLetter: Record<string, string> = { table: 'T', column: 'c', function: 'ƒ', aggregate: 'Σ', operator: '|', keyword: 'k' };
+const kindLetter: Record<string, string> = { table: 'T', column: 'c', key: '.', function: 'ƒ', aggregate: 'Σ', operator: '|', keyword: 'k' };
 
 export type EditorOptions = {
   doc: string;
@@ -54,6 +54,8 @@ export type EditorOptions = {
   onCursor: (line: number, column: number) => void;
   validate: (block: Block, signal: AbortSignal) => Promise<Diagnostic | null>;
   onDiagnostic: () => void;
+  /** The keys found under path (a column, then .key or ['key'] steps) in table. */
+  keys: (table: string, path: string) => Promise<string[]>;
 };
 
 export class Editor {
@@ -64,7 +66,7 @@ export class Editor {
   private timer = 0;
 
   constructor(parent: HTMLElement, private options: EditorOptions) {
-    this.completer = new Completer(options.schema);
+    this.completer = new Completer(options.schema, options.keys);
     const completer = this.completer;
     const self = this;
     const extensions: Extension[] = [
@@ -249,8 +251,9 @@ class Completer {
   private selected = 0;
   private from = 0;
   private explicit = false;
+  private keyCache = new Map<string, string[] | Promise<string[]>>();
 
-  constructor(private schema: () => Schema | null) {}
+  constructor(private schema: () => Schema | null, private fetchKeys: EditorOptions['keys']) {}
 
   attach(view: EditorView): void {
     this.view = view;
@@ -280,13 +283,20 @@ class Completer {
     const tableNames = new Set(schema.tables.map(t => t.name));
     const start = Math.min(block.from, pos);
     const ctx = context(state.sliceDoc(start, pos), start, tableNames);
-    if (ctx.quiet || (!ctx.word && !explicit && !ctx.operator)) return void this.close();
-    const items = this.candidates(schema, ctx, block.text);
+    if (ctx.quiet) return void this.close();
+    const nested = this.nested(view, schema, ctx.tables, state.sliceDoc(start, pos), pos);
+    if (nested === 'pending') return void this.close();
+    if (nested) {
+      ctx.word = nested.word;
+      ctx.from = nested.from;
+    } else if (!ctx.word && !explicit && !ctx.operator) return void this.close();
+    const items = nested ? nested.items : this.candidates(schema, ctx, block.text);
     const word = ctx.word.toLowerCase();
     const ranked = items
-      .map(item => ({ item, score: rank(item.label.toLowerCase(), word) }))
+      .map((item, i) => ({ item, i, score: rank(item.label.toLowerCase(), word) }))
       .filter(x => x.score >= 0)
-      .sort((a, b) => a.score - b.score || a.item.label.length - b.item.label.length || a.item.label.localeCompare(b.item.label))
+      // Keys arrive most common first; other names rank shorter first.
+      .sort((a, b) => a.score - b.score || (nested ? a.i - b.i : a.item.label.length - b.item.label.length || a.item.label.localeCompare(b.item.label)))
       .slice(0, 60)
       .map(x => x.item);
     if (!ranked.length || (ranked.length === 1 && ranked[0].label === ctx.word)) return void this.close();
@@ -295,6 +305,37 @@ class Completer {
     this.explicit = explicit;
     this.selected = 0;
     this.render();
+  }
+
+  /** Keys for a path being typed after a dynamic column, as in
+   * Event.EventData.Ima: null when the cursor is not in such a path,
+   * 'pending' while the keys load (the popup reopens when they arrive). */
+  private nested(view: EditorView, schema: Schema, inScope: string[], before: string, pos: number):
+    { items: Item[]; word: string; from: number } | 'pending' | null {
+    const m = /([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*|\['[^']*'\]|\["[^"]*"\])*)\.([A-Za-z_]\w*)?$/.exec(before);
+    if (!m || /[\w.\]]$/.test(before.slice(0, m.index))) return null;
+    const [, root, steps, partial = ''] = m;
+    const candidates = schema.tables.filter(t => t.columns.some(c => c.name === root && c.type === 'dynamic'));
+    const table = candidates.find(t => inScope.includes(t.name)) ?? (inScope.length ? undefined : candidates[0]);
+    if (!table) return null;
+    const path = root + steps;
+    const id = `${table.name}\u0000${path}`;
+    let keys = this.keyCache.get(id);
+    if (!keys) {
+      keys = this.fetchKeys(table.name, path).catch(() => []);
+      this.keyCache.set(id, keys);
+      void keys.then(k => {
+        this.keyCache.set(id, k);
+        if (this.view === view && view.state.selection.main.head === pos && k.length) this.open(view, true);
+      });
+    }
+    if (keys instanceof Promise) return 'pending';
+    const dot = pos - partial.length - 1;
+    // Keys that are not plain names replace the dot with ['key'].
+    const items = keys.map(k => /^[A-Za-z_]\w*$/.test(k)
+      ? { label: k, kind: 'key', apply: k, caret: k.length }
+      : { label: k, kind: 'key', apply: `['${k.replace(/'/g, "\\'")}']`, caret: k.length + 4, from: dot });
+    return { items, word: partial, from: pos - partial.length };
   }
 
   private candidates(schema: Schema, ctx: ReturnType<typeof context>, blockText: string): Item[] {
@@ -396,9 +437,10 @@ class Completer {
       caret = apply.length + 1;
     }
     this.close();
+    const from = item.from ?? this.from;
     view.dispatch({
-      changes: { from: this.from, to: end, insert: apply },
-      selection: { anchor: this.from + caret },
+      changes: { from, to: end, insert: apply },
+      selection: { anchor: from + caret },
       userEvent: 'input.complete',
     });
     return true;
