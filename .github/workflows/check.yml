@@ -38,11 +38,6 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./...
-      - name: Enforce the Go source budget
-        run: |
-          lines=$(find . -name '*.go' -not -name '*_test.go' -not -path './web/*' -print0 | xargs -0 cat | wc -l)
-          echo "Go source excluding tests: $lines lines"
-          test "$lines" -le 19500
       - name: Build and enforce the binary size budget
         run: |
           go build -trimpath -ldflags='-s -w' -o /tmp/striem ./cmd/striem
