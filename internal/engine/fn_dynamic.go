@@ -212,34 +212,30 @@ func init() {
 	register("array_rotate_right", 2, 2, ret(value.Dynamic), typed2(array, toLong, func(x []any, n int64) any {
 		return rotate(x, -n)
 	}))
-	shift := func(left bool) func([]any) any {
-		return func(a []any) any {
-			x, ok := array(a[0])
-			n, ok2 := toLong(a[1])
-			if !ok || !ok2 {
+	// shift moves the elements back by sign times n, filling the vacated
+	// places with the optional third argument.
+	shift := func(sign int64) func([]any) any {
+		return typedRest(array, func(x []any, a []any) any {
+			n, ok := toLong(a[1])
+			if !ok {
 				return nil
 			}
 			var fill any
 			if len(a) > 2 {
 				fill = a[2]
 			}
-			if !left {
-				n = -n
-			}
 			out := make([]any, len(x))
 			for k := range out {
-				j := int64(k) + n
-				if j >= 0 && j < int64(len(x)) {
+				out[k] = fill
+				if j := int64(k) + sign*n; j >= 0 && j < int64(len(x)) {
 					out[k] = x[j]
-				} else {
-					out[k] = fill
 				}
 			}
 			return out
-		}
+		})
 	}
-	register("array_shift_left", 2, 3, ret(value.Dynamic), shift(true))
-	register("array_shift_right", 2, 3, ret(value.Dynamic), shift(false))
+	register("array_shift_left", 2, 3, ret(value.Dynamic), shift(1))
+	register("array_shift_right", 2, 3, ret(value.Dynamic), shift(-1))
 	register("array_split", 2, 2, ret(value.Dynamic), typedRest(array, func(x []any, a []any) any {
 		var indexes []int64
 		if list, ok := array(a[1]); ok {

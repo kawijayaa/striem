@@ -1,6 +1,6 @@
 package engine
 
-import "sort"
+import "slices"
 
 // specialNames are functions compiled outside the scalar registry.
 var specialNames = []string{
@@ -38,12 +38,6 @@ func AggregateNames() []string {
 }
 
 func sortedUnique(names []string) []string {
-	sort.Strings(names)
-	out := names[:0]
-	for k, n := range names {
-		if k == 0 || n != names[k-1] {
-			out = append(out, n)
-		}
-	}
-	return out
+	slices.Sort(names)
+	return slices.Compact(names)
 }

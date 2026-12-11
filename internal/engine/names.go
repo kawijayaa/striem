@@ -25,30 +25,20 @@ type nameRule struct {
 	prefix string
 }
 
-var nameRules = map[string]nameRule{
-	"buildschema":          {namePrefixFirst, "schema"},
-	"gettype":              {namePrefixFirst, "type"},
-	"make_bag":             {namePrefixFirst, "bag"},
-	"make_bag_if":          {namePrefixFirst, "bag"},
-	"make_datetime":        {nameOnly, ""},
-	"make_dictionary":      {namePrefixFirst, "dictionary"},
-	"make_list":            {namePrefixFirst, "list"},
-	"make_list_if":         {namePrefixFirst, "list"},
-	"make_list_with_nulls": {namePrefixFirst, "list"},
-	"make_set":             {namePrefixFirst, "set"},
-	"make_set_if":          {namePrefixFirst, "set"},
-	"make_timespan":        {nameOnly, ""},
-	"makelist":             {namePrefixFirst, "list"},
-	"makeset":              {namePrefixFirst, "set"},
-	"string_size":          {nameFunctionFirst, ""},
-	"strlen":               {nameFunctionFirst, ""},
-	"treepath":             {namePrefixFirst, "tree"},
-}
+var nameRules = map[string]nameRule{}
+
+// conversionNames keep the first argument's bound name, so
+// tostring(Event.System.EventID) is named Event_System_EventID.
+var conversionNames = map[string]bool{}
 
 func init() {
+	add := func(names string, rule nameRule) {
+		for _, name := range strings.Fields(names) {
+			nameRules[name] = rule
+		}
+	}
 	// These functions name their result after their first argument.
-	for _, name := range strings.Fields(`
-		abs acos asin atan atan2 bin bin_at bin_auto binary_all_and
+	add(`abs acos asin atan atan2 bin bin_at bin_auto binary_all_and
 		binary_all_or binary_all_xor binary_and binary_not binary_or
 		binary_shift_left binary_shift_right binary_xor bitset_count_ones
 		ceiling column_ifexists columnifexists cos erf erfc exp exp10 exp2
@@ -56,9 +46,7 @@ func init() {
 		parse_csv parse_json parse_xml parsejson passthrough pow rand round
 		sin split sqrt startofday take_anyif tan tobool toboolean todatetime
 		todecimal todouble todynamic toguid tohex toint tolong toobject toreal
-		tostring totime totimespan`) {
-		nameRules[name] = nameRule{kind: nameFirst}
-	}
+		tostring totime totimespan`, nameRule{kind: nameFirst})
 	// These prefix it with their own name, as sum_x.
 	for _, name := range strings.Fields(`
 		anyif avg avgif count count_distinct count_distinctif countif dcount
@@ -66,14 +54,21 @@ func init() {
 		variance varianceif variancep variancepif`) {
 		nameRules[name] = nameRule{namePrefixFirst, name}
 	}
-}
-
-// conversionNames keep the first argument's bound name, so
-// tostring(Event.System.EventID) is named Event_System_EventID.
-var conversionNames = map[string]bool{
-	"parse_json": true, "parsejson": true, "todynamic": true, "toobject": true, "parse_csv": true, "parse_xml": true,
-	"tostring": true, "tohex": true, "tolong": true, "toint": true, "toreal": true, "todouble": true, "todatetime": true,
-	"totimespan": true, "totime": true, "tobool": true, "toboolean": true, "todecimal": true, "toguid": true,
+	// These prefix it with a fixed word, as list_x.
+	add("make_list make_list_if make_list_with_nulls makelist", nameRule{namePrefixFirst, "list"})
+	add("make_set make_set_if makeset", nameRule{namePrefixFirst, "set"})
+	add("make_bag make_bag_if", nameRule{namePrefixFirst, "bag"})
+	add("make_dictionary", nameRule{namePrefixFirst, "dictionary"})
+	add("buildschema", nameRule{namePrefixFirst, "schema"})
+	add("gettype", nameRule{namePrefixFirst, "type"})
+	add("treepath", nameRule{namePrefixFirst, "tree"})
+	add("make_datetime make_timespan", nameRule{kind: nameOnly})
+	add("string_size strlen", nameRule{kind: nameFunctionFirst})
+	for _, name := range strings.Fields(`
+		parse_json parsejson todynamic toobject parse_csv parse_xml tostring tohex tolong toint
+		toreal todouble todatetime totimespan totime tobool toboolean todecimal toguid`) {
+		conversionNames[name] = true
+	}
 }
 
 // lastName is the last member of a dotted name.

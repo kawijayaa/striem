@@ -48,21 +48,21 @@ func binValue(v, size any) any {
 		}
 		return math.Floor(x/s) * s
 	case value.DatetimeValue:
-		s, ok := size.(value.TimespanValue)
-		if !ok || s <= 0 {
-			return nil
-		}
 		// Bins are aligned to the Unix epoch, so 7d bins start on
 		// Thursdays, as in Kusto.
-		return value.DatetimeValue(floorDiv(int64(x), int64(s)) * int64(s))
+		return binTicks(x, size)
 	case value.TimespanValue:
-		s, ok := size.(value.TimespanValue)
-		if !ok || s <= 0 {
-			return nil
-		}
-		return value.TimespanValue(floorDiv(int64(x), int64(s)) * int64(s))
+		return binTicks(x, size)
 	}
 	return nil
+}
+
+func binTicks[T value.DatetimeValue | value.TimespanValue](x T, size any) any {
+	s, ok := size.(value.TimespanValue)
+	if !ok || s <= 0 {
+		return nil
+	}
+	return T(floorDiv(int64(x), int64(s)) * int64(s))
 }
 
 func init() {
