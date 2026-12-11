@@ -180,4 +180,5 @@ Tailwind; one hand-written stylesheet.
     work (table-driven dispatch, shared helpers) checked against the
     goldens, probe queries and fuzzers, with no features dropped. What
     remains is the 3.2k-line parser and the Tier 1 and Tier 2 surface the
-    gate requires. Reaching 15k would mean dropping required features.
+    gate requires. Reaching 15k would mean dropping required features, so
+    19.3k was accepted as the budget for this release (2026-12-11).
