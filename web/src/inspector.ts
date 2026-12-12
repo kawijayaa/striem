@@ -196,6 +196,10 @@ export function filterClause(n: Node, negate: boolean): string {
   const p = path(n);
   const v = n.value;
   if (v === null || v === undefined) return `| where ${negate ? 'isnotnull' : 'isnull'}(${p})`;
+  // NaN equals nothing, itself included.
+  if ((typeof v === 'number' && Number.isNaN(v)) || (v === 'NaN' && isNumeric(n.type))) {
+    return `| where ${negate ? 'not(isnan(toreal(' + p + ')))' : 'isnan(toreal(' + p + '))'}`;
+  }
   const op = negate ? '!=' : '==';
   const nested = n.keys.length > 0;
   if (!nested) {
