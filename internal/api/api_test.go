@@ -252,6 +252,9 @@ func TestAccessKey(t *testing.T) {
 	if w := get(h, "/api/schema", "Cookie", cookie.Name+"="+cookie.Value); w.Code != 200 {
 		t.Fatalf("cookie access: %d", w.Code)
 	}
+	if w := get(h, "/api/schema", "Authorization", "bearer "+key); w.Code != 200 {
+		t.Fatalf("the bearer scheme is case-insensitive: %d", w.Code)
+	}
 	if w := get(h, "/api/schema", "Authorization", "Bearer "+key); w.Code != 200 {
 		t.Fatalf("bearer access: %d", w.Code)
 	}
@@ -281,5 +284,11 @@ func TestClientKey(t *testing.T) {
 	r.Header.Set("X-Forwarded-For", "6.6.6.6, 1.2.3.4")
 	if got := s.clientKey(r); got != "1.2.3.4" {
 		t.Fatalf("trusted header: %s", got)
+	}
+	// A proxy that adds its own line: the client's forged first line is ignored.
+	r.Header.Set("X-Forwarded-For", "6.6.6.6")
+	r.Header.Add("X-Forwarded-For", "10.0.0.5")
+	if got := s.clientKey(r); got != "10.0.0.5" {
+		t.Fatalf("forged first line used: %s", got)
 	}
 }

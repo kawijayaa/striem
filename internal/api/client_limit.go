@@ -177,7 +177,7 @@ func (s *Server) clientKey(r *http.Request) string {
 	if header != "" {
 		// A proxy appends to X-Forwarded-For, so the last entry is the one
 		// the trusted proxy wrote.
-		address = strings.TrimSpace(lastHeaderValue(r.Header.Get(header)))
+		address = strings.TrimSpace(lastHeaderValue(r.Header, header))
 	}
 	if address == "" {
 		address = r.RemoteAddr

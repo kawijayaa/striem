@@ -61,11 +61,18 @@ func (s *Server) requestIsHTTPS(r *http.Request) bool {
 	s.mu.RLock()
 	trustProxy := s.clientIPHeader != "" || s.secureCookies
 	s.mu.RUnlock()
-	return trustProxy && strings.EqualFold(strings.TrimSpace(lastHeaderValue(r.Header.Get("X-Forwarded-Proto"))), "https")
+	return trustProxy && strings.EqualFold(strings.TrimSpace(lastHeaderValue(r.Header, "X-Forwarded-Proto")), "https")
 }
 
-func lastHeaderValue(value string) string {
-	values := strings.Split(value, ",")
+// lastHeaderValue is the last comma-separated entry of the last line of
+// header name: the one a trusted proxy appended, whether it extended the
+// client's line or added a line of its own.
+func lastHeaderValue(h http.Header, name string) string {
+	lines := h.Values(name)
+	if len(lines) == 0 {
+		return ""
+	}
+	values := strings.Split(lines[len(lines)-1], ",")
 	return values[len(values)-1]
 }
 
@@ -142,7 +149,7 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 			}
 		}
 		if !granted {
-			if token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); found && matchesAccessKey(keyHash, token) {
+			if token, found := bearerToken(r.Header.Get("Authorization")); found && matchesAccessKey(keyHash, token) {
 				granted = true
 			}
 		}
@@ -182,4 +189,13 @@ func denyAccess(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
 	w.Write([]byte("This Striem deployment requires its access link. Open the link your organizers provided.\n"))
+}
+
+// bearerToken reads an Authorization header; the scheme is case-insensitive.
+func bearerToken(header string) (string, bool) {
+	scheme, token, found := strings.Cut(header, " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	return strings.TrimSpace(token), true
 }
