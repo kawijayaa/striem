@@ -32,14 +32,16 @@ const (
 
 // FormatVersion changes whenever the segment layout does, so cached
 // segments from older builds are rebuilt.
-const FormatVersion = 5
+const FormatVersion = 6
 
 // MaxColumns bounds the columns of one dataset. Further keys are kept in
 // the overflow column, so a hostile file cannot exhaust file descriptors.
 const MaxColumns = 512
 
-// OverflowColumn holds keys past MaxColumns as one bag.
-const OverflowColumn = "AdditionalFields"
+// OverflowColumn holds keys past MaxColumns as one bag. Like other
+// internal columns its name starts with a NUL, which ingest never lets a
+// record's own keys do.
+const OverflowColumn = "\x00Overflow"
 
 // ColumnMeta describes one stored column.
 type ColumnMeta struct {
@@ -153,7 +155,10 @@ func (w *Writer) Append(row Row) error {
 			if overflow == nil {
 				overflow = value.Bag{}
 			}
-			overflow[field.Name], _ = Decode(field.Encoded, value.Dynamic)
+			// A repeated key keeps its first value, as columns do.
+			if _, seen := overflow[field.Name]; !seen {
+				overflow[field.Name], _ = Decode(field.Encoded, value.Dynamic)
+			}
 			continue
 		}
 		if err := w.put(field.Name, field.Encoded); err != nil {

@@ -36,9 +36,19 @@ const MaxRecordSize = 4 << 20
 // DefaultMaxInputBytes bounds a file's size after decompression.
 const DefaultMaxInputBytes int64 = 4 << 30
 
-// SourceColumn stores per-record sources when SourcePath is set. Its name
-// cannot collide with a JSON key Striem shows, since those are identifiers.
+// SourceColumn stores per-record sources when SourcePath is set. Internal
+// column names start with a NUL; recordKey keeps a record's keys from
+// doing so, so data cannot set or hide them.
 const SourceColumn = "\x00Source"
+
+// recordKey returns a record's key as stored. A key starting with a NUL,
+// which only a \u0000 escape can write, gets U+FFFD in front.
+func recordKey(key string) string {
+	if strings.HasPrefix(key, "\x00") {
+		return "\uFFFD" + key
+	}
+	return key
+}
 
 // Mapping says how to read one file.
 type Mapping struct {
@@ -106,7 +116,7 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 			start := len(arena)
 			var decoded any
 			arena, decoded = encodeField(arena, rawValue)
-			fields = append(fields, store.Field{Name: key, Encoded: arena[start:len(arena):len(arena)]})
+			fields = append(fields, store.Field{Name: recordKey(key), Encoded: arena[start:len(arena):len(arena)]})
 			// A repeated key keeps its first value, as the stored column does.
 			if len(timestampPath) > 0 && key == timestampPath[0] && !timeFound {
 				timeValue, timeFound = lookup(decoded, rawValue, timestampPath[1:])
@@ -301,8 +311,16 @@ func parseTimestamp(v any, found bool, mapping Mapping) (int64, error) {
 		case float64:
 			n, isNumber = x, true
 		case string:
-			// CSV cells and quoted JSON numbers hold Unix time as text.
-			if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil && unixText.MatchString(strings.TrimSpace(x)) {
+			// CSV cells and quoted JSON numbers hold Unix time as text,
+			// but eight or four digits that read as a date, as 20231105
+			// or 2023, are the date.
+			trimmed := strings.TrimSpace(x)
+			if len(trimmed) == 8 || len(trimmed) == 4 {
+				if d, ok := value.ParseDatetime(trimmed); ok {
+					return int64(d), nil
+				}
+			}
+			if f, err := strconv.ParseFloat(trimmed, 64); err == nil && unixText.MatchString(trimmed) {
 				n, isNumber = f, true
 			}
 		}
@@ -316,25 +334,33 @@ func parseTimestamp(v any, found bool, mapping Mapping) (int64, error) {
 		return 0, fmt.Errorf("timestamp %q is not a recognized datetime or Unix time", text)
 	case "rfc3339":
 		t, err = time.Parse(time.RFC3339Nano, text)
-	case "unix":
-		seconds, parseErr := strconv.ParseFloat(text, 64)
-		if parseErr != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || math.Abs(seconds) > 2.5e11 {
-			return 0, fmt.Errorf("timestamp %q is not Unix seconds", text)
+	case "unix", "unix_ms":
+		unit, name := float64(value.TicksPerSecond), "Unix seconds"
+		if strings.EqualFold(format, "unix_ms") {
+			unit, name = value.TicksPerMillisecond, "Unix milliseconds"
 		}
-		return int64(math.Round(seconds * value.TicksPerSecond)), nil
-	case "unix_ms":
-		ms, parseErr := strconv.ParseInt(text, 10, 64)
-		if parseErr != nil || ms > 2.5e14 || ms < -2.5e14 {
-			return 0, fmt.Errorf("timestamp %q is not Unix milliseconds", text)
+		n, parseErr := strconv.ParseFloat(text, 64)
+		ticks := n * unit
+		if parseErr != nil || !inDatetimeRange(ticks) {
+			return 0, fmt.Errorf("timestamp %q is not %s within years 1 to 9999", text, name)
 		}
-		return ms * value.TicksPerMillisecond, nil
+		return int64(math.Round(ticks)), nil
 	default:
 		t, err = time.Parse(format, text)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("timestamp %q does not match %q", text, format)
 	}
+	if t.Year() < 1 || t.Year() > 9999 {
+		return 0, fmt.Errorf("timestamp %q is outside years 1 to 9999", text)
+	}
 	return int64(value.FromTime(t)), nil
+}
+
+// inDatetimeRange reports whether ticks since the Unix epoch fall within
+// KQL's datetime range. NaN and infinities do not.
+func inDatetimeRange(ticks float64) bool {
+	return ticks >= float64(value.MinDatetime) && ticks <= float64(value.MaxDatetime)
 }
 
 // unixTicks reads auto Unix time as seconds, milliseconds, microseconds or
@@ -356,7 +382,7 @@ func unixTicks(n float64) (int64, bool) {
 	default:
 		ticks = n / 100
 	}
-	if math.Abs(ticks) > maxUnixTicks {
+	if !inDatetimeRange(ticks) {
 		return 0, false
 	}
 	return int64(math.Round(ticks)), true
@@ -364,24 +390,28 @@ func unixTicks(n float64) (int64, bool) {
 
 // unixIntTicks is unixTicks for integers, exact for nanoseconds.
 func unixIntTicks(n int64) (int64, bool) {
-	a := n
-	if a < 0 {
-		a = -a
+	if n == math.MinInt64 {
+		return 0, false
 	}
+	a := max(n, -n)
+	var ticks int64
 	switch {
 	case a < 1e11:
-		return n * value.TicksPerSecond, true
+		ticks = n * value.TicksPerSecond
 	case a < 1e14:
-		return n * value.TicksPerMillisecond, true
+		ticks = n * value.TicksPerMillisecond
 	case a < 1e17:
-		return n * value.TicksPerMicrosecond, true
+		ticks = n * value.TicksPerMicrosecond
 	default:
-		return n / 100, true
+		ticks = n / 100
 	}
+	// Each scale keeps the product within int64; the range check rejects
+	// years before 1 or after 9999.
+	if ticks < int64(value.MinDatetime) || ticks > int64(value.MaxDatetime) {
+		return 0, false
+	}
+	return ticks, true
 }
-
-// maxUnixTicks keeps Unix times within KQL's datetime range.
-const maxUnixTicks = 2.5e18
 
 // unixText is a number written as text, such as a CSV epoch column.
 var unixText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)

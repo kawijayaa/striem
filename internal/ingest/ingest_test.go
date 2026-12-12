@@ -182,3 +182,47 @@ func TestSplitPath(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedNamesAndTimestamps(t *testing.T) {
+	// A key starting with a NUL cannot set the per-record source.
+	s, _, err := importText(t, []byte(`{"\u0000Source":"evil","x":1}`), Mapping{Format: FormatJSON, Source: "def", SourcePath: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := column(s, SourceColumn); c == nil || c.GetAs(0, value.Dynamic) == "evil" {
+		t.Errorf("source column: %v", c)
+	}
+	if column(s, "�\x00Source") == nil {
+		t.Error("the record's own key is kept, escaped")
+	}
+	cases := map[string]string{
+		`{"t":"20231105"}`:               "2023-11-05T00:00:00Z",
+		`{"t":1700000000}`:               "2023-11-14T22:13:20Z",
+		`{"t":-9223372036854775808}`:     "",
+		`{"t":-90000000000}`:             "",
+		`{"t":"0000-06-01T00:00:00Z"}`:   "",
+		`{"t":"2016-12-31T23:59:59.5Z"}`: "2016-12-31T23:59:59.5000000Z",
+	}
+	for input, want := range cases {
+		s, _, err := importText(t, []byte(input), Mapping{Format: FormatJSON, TimestampPath: "t"})
+		if want == "" {
+			if err == nil {
+				t.Errorf("%s: imported, want an error", input)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", input, err)
+			continue
+		}
+		if got := value.FormatDatetime(value.DatetimeValue(s.Time(0))); got != want {
+			t.Errorf("%s: %s, want %s", input, got, want)
+		}
+	}
+	if _, _, err := importText(t, []byte(`{"t":"0000-06-01T00:00:00Z"}`), Mapping{Format: FormatJSON, TimestampPath: "t", TimestampFormat: "rfc3339"}); err == nil {
+		t.Error("rfc3339 accepted year 0")
+	}
+	if _, _, err := importText(t, []byte(`{"t":1700000000000.5}`), Mapping{Format: FormatJSON, TimestampPath: "t", TimestampFormat: "unix_ms"}); err != nil {
+		t.Errorf("unix_ms fraction: %v", err)
+	}
+}
