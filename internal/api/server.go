@@ -135,7 +135,7 @@ func (s *Server) Handler() http.Handler {
 	if s.static != nil {
 		mux.Handle("/", staticHandler(s.static))
 	}
-	return s.logRequests(securityHeaders(s.requireAccessKey(mux)))
+	return s.logRequests(securityHeaders(blockAIAgents(s.requireAccessKey(mux))))
 }
 
 // staticHandler serves the interface; hashed assets are cached for a year.

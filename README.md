@@ -62,6 +62,13 @@ an HttpOnly session cookie and drops the key from the address bar; scripts can
 send `Authorization: Bearer <key>`. Without the key every route except
 `/api/health` and `/api/ready` returns 401. Serve over HTTPS.
 
+**AI agents.** Requests whose user agent names a known AI crawler or
+assistant fetcher (GPTBot, ChatGPT-User, ClaudeBot, Claude-User,
+PerplexityBot, CCBot and others) get 403 before the access check, and
+`/robots.txt` disallows everything. A user agent is easy to change, and
+agents driving a real browser look like a person, so this keeps out
+well-behaved agents and casual use rather than a determined player.
+
 **Limits.** Queries stop after 5 seconds, at 32 KiB of text and at a memory
 budget; results show the first 1,000 rows or 4 MiB and say when they are
 cut. Each client receives at most `STRIEM_RESULT_BUDGET_MB` (50) MiB of
