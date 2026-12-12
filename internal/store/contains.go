@@ -37,7 +37,7 @@ func EncodedMayContainFold(raw []byte, lowerNeedle string) bool {
 		var buf [24]byte
 		return IndexFold(strconv.AppendInt(buf[:0], n, 10), lowerNeedle) >= 0
 	case tagReal:
-		if !onlyChars(lowerNeedle, "0123456789-+.enaify") {
+		if !onlyChars(lowerNeedle, "0123456789-+.enaifty") {
 			return false
 		}
 		v, err := Decode(raw, value.Real)
@@ -143,7 +143,7 @@ func EncodedMatchText(raw []byte, match func(string) bool) bool {
 	if err != nil {
 		return false
 	}
-	return match(value.ToString(v))
+	return value.MatchLeaves(v, match)
 }
 
 func onlyChars(s, chars string) bool {

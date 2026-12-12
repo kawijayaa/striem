@@ -191,6 +191,9 @@ func TestQueries(t *testing.T) {
 		{`print isnan(real(nan)), real(+inf), real(-inf) < 0`, "print_0:bool,print_1:real,print_2:bool\ntrue|\"Infinity\"|true"},
 		{`print round(1.234, 400), round(1234.5, -400), round(1234, -400)`, "print_0:real,print_1:real,print_2:long\n1.234|0|0"},
 		{`Logs | where * has "failed" | project User`, "User:string\ncarol"},
+		{`print "İstanbul" contains "İstanbul", "İstanbul" has "İst", "x KELVIN" has "kelvin"`, "print_0:bool,print_1:bool,print_2:bool\ntrue|false|true"},
+		{`print d = dynamic({"p": "C:\\Windows\\System32", "c": "whoami\npowershell -enc"}) | project a = d has "powershell", b = d contains @"C:\Windows", c = d !contains @"C:\Windows", e = d startswith "C:"`, "a:bool,b:bool,c:bool,e:bool\ntrue|true|false|false"},
+		{`print x = 5 | where x<-1 or 2--1 == 3 | count`, "Count:long\n1"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

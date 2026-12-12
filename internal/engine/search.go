@@ -103,7 +103,7 @@ func (x *executor) compileSearch(node syntax.Expression, e *env, caseSensitive b
 			// token by token in place. Typed columns whose text cannot
 			// hold the run are skipped.
 			core := strings.ToLower(literalCore(term))
-			safe := value.SafeNeedle(core)
+			safe := value.SafeNeedle(core) && isASCII(literalCore(term))
 			inner := strings.Contains(strings.Trim(term, "*"), "*")
 			// A term without wildcards matches as has does, at term
 			// boundaries; wildcards free the edge they sit on.
@@ -151,12 +151,10 @@ func (x *executor) compileSearch(node syntax.Expression, e *env, caseSensitive b
 						continue
 					}
 					if c.Type == value.Dynamic {
-						if s, ok := v.(string); ok {
-							if match(s) {
-								return true
-							}
-							continue
+						if value.MatchLeaves(v, match) {
+							return true
 						}
+						continue
 					}
 					if match(value.ToString(v)) {
 						return true
@@ -205,7 +203,7 @@ func (x *executor) compileSearch(node syntax.Expression, e *env, caseSensitive b
 				t := e.t
 				return dynamicExpr(value.Bool, func(i int) any {
 					for k := range t.Columns {
-						if v := t.Vectors[k].Get(i); v != nil && match(toStr(v)) {
+						if v := t.Vectors[k].Get(i); v != nil && value.MatchLeaves(v, match) {
 							return !negated
 						}
 					}

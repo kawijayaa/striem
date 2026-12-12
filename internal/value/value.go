@@ -107,3 +107,37 @@ func StaticType(v any) Type {
 	}
 	return Null
 }
+
+// MatchLeaves applies match to each key and scalar inside a dynamic value,
+// decoded, then to its JSON text. Text operators find C:\Windows in
+// {"p":"C:\\Windows"} this way, and needles spanning the structure still
+// match the JSON.
+func MatchLeaves(v any, match func(string) bool) bool {
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		switch x := v.(type) {
+		case Bag:
+			for k, e := range x {
+				if match(k) || walk(e) {
+					return true
+				}
+			}
+			return false
+		case []any:
+			for _, e := range x {
+				if walk(e) {
+					return true
+				}
+			}
+			return false
+		case nil:
+			return false
+		}
+		return match(ToString(v))
+	}
+	switch v.(type) {
+	case Bag, []any:
+		return walk(v) || match(ToString(v))
+	}
+	return match(ToString(v))
+}

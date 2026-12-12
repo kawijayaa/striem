@@ -104,7 +104,8 @@ func prefilter(c *cexpr, op, term string, negated bool, match func(string) bool,
 		return out
 	}
 	lower := strings.ToLower(term)
-	if !value.SafeNeedle(lower) {
+	// Some non-ASCII letters lower to ASCII ones the stored text lacks.
+	if !isASCII(term) || !value.SafeNeedle(lower) {
 		return out
 	}
 	base := strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(op), "!"), "not")
@@ -121,7 +122,10 @@ func prefilter(c *cexpr, op, term string, negated bool, match func(string) bool,
 	full := out.eval
 	// Dynamic bags are matched token by token in place rather than
 	// decoded and written out as JSON.
-	if text := textMatcher(c.vector); text != nil && c.typ == value.Dynamic {
+	// That is the same as matching the whole JSON text only for
+	// operators that look inside it, not at its ends.
+	inside := insideOperator(op)
+	if text := textMatcher(c.vector); text != nil && c.typ == value.Dynamic && inside {
 		full = func(i int) any { return text(i, match) != negated }
 	}
 	out.eval = func(i int) any {
@@ -156,7 +160,7 @@ func typeCanHold(t value.Type, lowerNeedle string) bool {
 	case value.Long, value.Int:
 		chars = "0123456789-"
 	case value.Real, value.Decimal:
-		chars = "0123456789-+.enaify"
+		chars = "0123456789-+.enaifty"
 	case value.Bool:
 		chars = "truefals"
 	default:

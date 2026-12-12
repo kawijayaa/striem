@@ -81,10 +81,16 @@ func (x *executor) compileBinary(n *syntax.BinaryExpression, e *env) (*cexpr, er
 			if right.isConst {
 				term := toStr(right.eval(0))
 				match := pred(term)
+				// Operators that look inside the text match a dynamic
+				// value's decoded keys and values too.
+				leaves := left.typ == value.Dynamic && insideOperator(op)
 				out = prefilter(left, op, term, negated, match, dynamicExpr(value.Bool, func(i int) any {
 					v := lf(i)
 					if v == nil && left.typ != value.String && left.typ != value.Dynamic {
 						return nil
+					}
+					if leaves {
+						return value.MatchLeaves(v, match) != negated
 					}
 					return match(toStr(v)) != negated
 				}))
@@ -131,6 +137,13 @@ var stringMatchers = map[string]func(term string) func(string) bool{
 	"endswith_cs":   func(t string) func(string) bool { return func(s string) bool { return strings.HasSuffix(s, t) } },
 }
 
+// insideOperator reports whether op matches within text, not at its ends.
+func insideOperator(op string) bool {
+	base := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(op), "!"), "not"), "_cs")
+	base = strings.TrimSuffix(base, "cs")
+	return base == "contains" || base == "has" || base == "hasprefix" || base == "hassuffix"
+}
+
 // stringOperator returns a matcher factory for the string operators.
 func stringOperator(op string) (func(term string) func(string) bool, bool, bool) {
 	negated := strings.HasPrefix(op, "!") || strings.HasPrefix(op, "not")
@@ -140,6 +153,11 @@ func stringOperator(op string) (func(term string) func(string) bool, bool, bool)
 
 func containsMatcher(term string) func(string) bool {
 	lower := strings.ToLower(term)
+	if !isASCII(term) {
+		// Some letters, as İ and the Kelvin sign, lower to ASCII; the
+		// ASCII fold would then look for bytes the text does not hold.
+		return func(s string) bool { return strings.Contains(strings.ToLower(s), lower) }
+	}
 	return func(s string) bool { return containsFold(s, lower) }
 }
 
@@ -246,7 +264,12 @@ func termSearch(s, term string, caseSensitive bool, needStart, needEnd bool) boo
 // boundaries, as has, hasprefix and hassuffix do.
 func termMatcher(term string, caseSensitive, start, end bool) func(string) bool {
 	if !caseSensitive {
+		ascii := isASCII(term)
 		term = strings.ToLower(term)
+		if !ascii {
+			// As in containsMatcher: compare lowered text.
+			return func(s string) bool { return termSearch(strings.ToLower(s), term, true, start, end) }
+		}
 	}
 	return func(s string) bool { return termSearch(s, term, caseSensitive, start, end) }
 }
