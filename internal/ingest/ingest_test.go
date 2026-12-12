@@ -85,9 +85,22 @@ func TestTimestamps(t *testing.T) {
 		{"unix_ms", `{"t":1700000000123}`, "2023-11-14T22:13:20.1230000Z"},
 		{"2/01/2006 3:04:05 PM", `{"t":"4/08/2026 8:11:00 AM"}`, "2026-08-04T08:11:00Z"},
 		{"auto", `{"t":"2026-08-04 08:00:00"}`, "2026-08-04T08:00:00Z"},
+		// Auto Unix time by magnitude: seconds, ms (also before 2001), µs, ns.
+		{"auto", `{"t":1700000000}`, "2023-11-14T22:13:20Z"},
+		{"auto", `{"t":946684800000}`, "2000-01-01T00:00:00Z"},
+		{"auto", `{"t":1700000000123456}`, "2023-11-14T22:13:20.1234560Z"},
+		{"auto", `{"t":1700000000123456789}`, "2023-11-14T22:13:20.1234567Z"},
+		{"auto", `{"t":"1700000000"}`, "2023-11-14T22:13:20Z"},
+		// A repeated key keeps its first value, like the stored column.
+		{"auto", `{"t":"2024-01-01T00:00:00Z","t":"2025-01-01T00:00:00Z"}`, "2024-01-01T00:00:00Z"},
+		{"csv", "t,a\n1700000000,x\n", "2023-11-14T22:13:20Z"},
 	}
 	for _, c := range cases {
-		s, _, err := importText(t, []byte(c.input), Mapping{TimestampPath: "t", TimestampFormat: c.format})
+		mapping := Mapping{TimestampPath: "t", TimestampFormat: c.format}
+		if c.format == "csv" {
+			mapping = Mapping{TimestampPath: "t", Format: FormatCSV}
+		}
+		s, _, err := importText(t, []byte(c.input), mapping)
 		if err != nil {
 			t.Fatalf("%s: %v", c.format, err)
 		}
@@ -126,6 +139,8 @@ func TestRejectsBadInput(t *testing.T) {
 		"not object":  `[1, 2]`,
 		"broken json": `{"a":`,
 		"bad csv":     "a,b\n1,2,3\n",
+		"after array": `[{"a":1}] [{"a":2}]`,
+		"array, line": "[{\"a\":1}]\n{\"a\":2}\n",
 	} {
 		format := FormatJSON
 		if strings.Contains(name, "csv") {
