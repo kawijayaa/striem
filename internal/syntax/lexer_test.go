@@ -19,7 +19,7 @@ func TestLexKQLForms(t *testing.T) {
 	}
 }
 
-func TestLexMultilineAndGraphTokens(t *testing.T) {
+func TestLexMultilineAndHyphenatedOperators(t *testing.T) {
 	tokens, errs := Lex("print s=```a\nb```; Edges | make-graph source --> target")
 	if len(errs) != 0 {
 		t.Fatalf("Lex() errors = %v", errs)
@@ -28,7 +28,7 @@ func TestLexMultilineAndGraphTokens(t *testing.T) {
 	for _, token := range tokens {
 		found[token.Text] = true
 	}
-	for _, text := range []string{"```a\nb```", "make-graph", "-->"} {
+	for _, text := range []string{"```a\nb```", "make-graph"} {
 		if !found[text] {
 			t.Errorf("missing token %q", text)
 		}

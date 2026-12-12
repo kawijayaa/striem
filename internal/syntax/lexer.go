@@ -25,8 +25,9 @@ var wordOperators = map[string]struct{}{
 	"!startswith_cs": {},
 }
 
+// Graph edge tokens such as -> and -- are left out: no graph operator
+// runs here, and they split x<-1 and 2--1 wrongly.
 var symbolicTokens = []string{
-	"<-[", "-->", "<--", "-[", "]->", "]-", "->", "<-", "--",
 	"!in~", "!~", "=~", "==", "!=", "<>", "<=", ">=", "..",
 }
 

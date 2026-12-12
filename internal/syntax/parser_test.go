@@ -291,3 +291,18 @@ func TestDanglingPipeErrorPointsAtThePipe(t *testing.T) {
 		t.Fatalf("errors = %+v, want one at 3:1", errs)
 	}
 }
+
+func TestMissingOperandErrorPointsAtTheOperator(t *testing.T) {
+	_, errs := Parse("T | where x ==")
+	if len(errs) != 1 || errs[0].Span.Line != 1 || errs[0].Span.Column != 13 {
+		t.Fatalf("errors = %+v, want one at 1:13", errs)
+	}
+}
+
+func TestMinusBeforeNegativeNumber(t *testing.T) {
+	for _, q := range []string{"print 2--1", "print x<-1"} {
+		if _, errs := Parse(q); len(errs) != 0 {
+			t.Errorf("%s: %+v", q, errs)
+		}
+	}
+}

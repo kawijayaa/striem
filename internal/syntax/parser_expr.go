@@ -57,6 +57,7 @@ func (p *expressionParser) parse(minPrecedence int) Expression {
 			break
 		}
 		p.position += width
+		opSpan := p.tokens[p.position-1].Span
 
 		var right Expression
 		if isListOperator(op) && p.match("(") {
@@ -67,7 +68,8 @@ func (p *expressionParser) parse(minPrecedence int) Expression {
 			right = p.parse(precedence + 1)
 		}
 		if right == nil {
-			p.errors.add("KQLP0403", "missing right operand for "+op, left.NodeSpan())
+			// Point at the operator, which is what lacks an operand.
+			p.errors.add("KQLP0403", "missing right operand for "+op, opSpan)
 			return left
 		}
 		left = &BinaryExpression{Left: left, Operator: op, Right: right, Span: joinSpan(left.NodeSpan(), right.NodeSpan())}
