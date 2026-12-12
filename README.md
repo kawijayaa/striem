@@ -104,7 +104,7 @@ datasets:
     table: Sysmon
     path: workstation-01.evtx
     source: workstation-01
-    timestampPath: System.TimeCreated.SystemTime
+    timestampPath: Event.System.TimeCreated.SystemTime
 ```
 
 - Paths are relative to the manifest and may not leave its directory.
