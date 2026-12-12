@@ -117,6 +117,10 @@ datasets:
   key as `\.`, as in `host\.name`. A record without a valid
   timestamp fails the import unless the dataset sets
   `invalidTimestamps: skip`.
+- `timestampFormat` is `auto` (the default), `rfc3339`, `unix`, `unix_ms` or
+  a Go layout. `auto` reads common datetime text and Unix time, as a number
+  or as text, in seconds, milliseconds, microseconds or nanoseconds, told
+  apart by magnitude.
 - Imports are cached by content hash; unchanged files are not read again
   beyond hashing, and segments no dataset uses are removed. Records are at
   most 4 MiB.
