@@ -8,7 +8,7 @@ import { Inspector } from './inspector';
 import { menuButton, type MenuItem } from './menu';
 import { blockAt, type Block } from './kql';
 import { Palette, type Command } from './palette';
-import { Rail } from './rail';
+import { Rail, type NestedKey } from './rail';
 import { Results, toCSV, toJSON } from './results';
 import { Tasks } from './tasks';
 
@@ -134,6 +134,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   }, text => void copy(text));
   const main = h('main', { class: 'main' }, toolbar, editorWrap, split, histogram.el, results.el);
 
+  const keyCache = new Map<string, Promise<NestedKey[]>>();
   const tasks = new Tasks(state => renderTask(state), text => void copy(text));
   const rail = new Rail(schema, {
     openTable: name => openQuery(`${kqlName(name)}\n| take 100`),
@@ -141,7 +142,8 @@ function start(schema: Schema, initial: ChallengeState): void {
     queries: () => ({ saved: hunts(), recent: store.get<string[]>(key('history'), []) }),
     openQuery: q => openQuery(q),
     deleteSaved: q => store.set(key('hunts'), hunts().filter(y => y.query !== q)),
-    topValues: (table, c) => topValues(kqlName(table.name), c.type === 'dynamic' ? `${kqlName(c.name)} = tostring(${kqlName(c.name)})` : kqlName(c.name)),
+    topValues: (table, by) => topValues(kqlName(table.name), by),
+    keys: nestedKeys,
   });
   const body = h('div', { class: 'body' }, rail.el, main, inspector.el);
   const palette = new Palette(commands);
@@ -164,19 +166,12 @@ function start(schema: Schema, initial: ChallengeState): void {
     },
     onCursor: (line, col) => {
       cursor = `Ln ${line}, Col ${col}`;
-      if (editor) {
-        const block = blockAt(editor.text, editor.view.state.selection.main.head);
-        const table = schema.tables.find(t => new RegExp(`(^|[^\\w.])${t.name.replace(/[^\w]/g, '\\$&')}($|[^\\w])`).test(block.text));
-        if (table) rail.setTable(table.name);
-      }
+      if (editor) followTable(editor);
       updateDiag();
     },
     onDiagnostic: () => updateDiag(),
     // Samples the table: enough rows to find the usual keys, fast on big tables.
-    keys: async (table, path) => {
-      const r = await api.query(`${kqlName(table)}\n| take 50000\n| project _k = bag_keys(${path})\n| mv-expand _k\n| summarize _n = count() by _k = tostring(_k)\n| top 300 by _n`, null);
-      return r.rows.map(row => String(row[0])).filter(Boolean);
-    },
+    keys: async (table, path) => (await nestedKeys(table, path)).map(k => k.name),
     validate: async (block, signal) => {
       try {
         await api.validate(block.text, signal);
@@ -189,6 +184,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     },
   });
   editor = ed;
+  followTable(ed);
   const diagnosticFor = (block: Block, e: APIError): Diagnostic => {
     const r = ed.rangeIn(block, e.position!.line, e.position!.column);
     return { ...r, message: e.message };
@@ -268,6 +264,28 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   /** Opens a query counting the values of by over query's rows, ignoring
    * a final take or limit, which only trims the preview. */
+  /** The keys under a dynamic path, with the type of their first value,
+   * from a sample of the table: enough rows to find the usual keys, fast
+   * on big tables. Shared by the rail and editor completion. */
+  function nestedKeys(table: string, path: string): Promise<NestedKey[]> {
+    const id = `${table}\u0000${path}`;
+    let keys = keyCache.get(id);
+    if (!keys) {
+      keys = api.query(`${kqlName(table)}\n| take 50000\n| project _b = ${path}\n| mv-apply _k = bag_keys(_b) to typeof(string) on (extend _t = gettype(_b[_k]))\n| summarize _n = count(), _t = take_any(_t) by _k\n| top 300 by _n`, null)
+        .then(r => r.rows.filter(row => row[0]).map(row => ({ name: String(row[0]), type: String(row[2]) })));
+      keys.catch(() => keyCache.delete(id));
+      keyCache.set(id, keys);
+    }
+    return keys;
+  }
+
+  /** Shows the fields of the table the query under the cursor reads. */
+  function followTable(e: Editor): void {
+    const block = blockAt(e.text, e.view.state.selection.main.head);
+    const table = schema.tables.find(t => new RegExp(`(^|[^\\w.])${t.name.replace(/[^\w]/g, '\\$&')}($|[^\\w])`).test(block.text));
+    if (table) rail.setTable(table.name);
+  }
+
   function topValues(query: string, by: string): void {
     const base = query.trim().replace(/\s*\|\s*(take|limit)\s+\d+$/i, '');
     openQuery(`${base}\n| summarize count() by ${by}\n| sort by count_ desc`);

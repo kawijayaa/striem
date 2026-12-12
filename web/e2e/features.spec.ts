@@ -212,3 +212,27 @@ test('completes keys inside dynamic columns', async ({ page }) => {
   await page.keyboard.press('Tab');
   await expect(page.locator('.cm-content')).toHaveText('Telemetry | where details.nested.ok');
 });
+
+test('expands dynamic fields in the rail', async ({ page }) => {
+  await open(page);
+  const fields = page.getByRole('list', { name: 'Fields' });
+  const details = fields.locator('.rfield', { has: page.getByRole('button', { name: 'dynamic details', exact: true }) });
+  await expect(details.getByRole('button', { name: 'dynamic details', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  // The arrow key opens it, like a tree; keys come with their value types.
+  await details.getByRole('button', { name: 'dynamic details', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  const keys = page.getByRole('list', { name: 'Keys of details' });
+  await expect(keys.locator(':scope > li .rname')).toHaveText(['action', 'nested']);
+  await keys.locator('.rexp').last().click();
+  const ok = page.getByRole('list', { name: 'Keys of details.nested' }).getByRole('button', { name: 'bool ok', exact: true });
+  await expect(ok).toBeVisible();
+  const axe = await new AxeBuilder({ page }).include('.rail').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(axe.violations.flatMap(v => v.nodes.map(n => `${v.id}: ${n.target.join(' ')}`))).toEqual([]);
+  await setQuery(page, 'Events | where ');
+  await ok.click();
+  await expect(page.locator('.cm-content')).toHaveText('Events | where details.nested.ok');
+  // Top values of a key count over the whole table.
+  await page.getByRole('button', { name: 'Top values of details.action' }).click({ force: true });
+  await expect(page.locator('.ghead .hname')).toHaveText(['action', 'count_']);
+  await expect(page.locator('.grow')).toHaveCount(3);
+});

@@ -17,7 +17,10 @@ CTF investigation.
   fields with one-letter types: `s` string, `l` long/int, `r` real,
   `d` datetime, `t` timespan, `b` bool, `{` dynamic, `g` guid. The current
   table follows the query under the cursor. Hovering a field shows `top`,
-  which opens a query counting its values over the whole table.
+  which opens a query counting its values over the whole table. Dynamic
+  fields expand (the arrow, or →) into their keys, sampled from the first
+  50,000 rows with the type of each value; objects expand again. Clicking
+  a key inserts its path, as in `Event.EventData.Image`.
 - **Editor over results,** with a draggable split (also arrow keys). Blank
   lines separate queries; Ctrl+Enter or Shift+Enter runs the one under the
   cursor, or the selection.

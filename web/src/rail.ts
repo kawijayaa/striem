@@ -1,15 +1,21 @@
 // The left rail, with two tabs: Schema (tables with row counts, then the
 // current table's fields) and Queries (saved hunts and recent queries).
 
-import type { Column, Schema, TableInfo } from './api';
+import type { Schema, TableInfo } from './api';
 import { h } from './dom';
-import { count, kqlName } from './format';
+import { count, kqlName, kqlPath } from './format';
 
 const typeLetter: Record<string, string> = {
   string: 's', long: 'l', int: 'l', real: 'r', decimal: 'r', datetime: 'd', timespan: 't', bool: 'b', dynamic: '{', guid: 'g',
 };
 
+// Value types from gettype(), for keys inside dynamic columns.
+const valueLetter: Record<string, string> = {
+  string: 's', long: 'l', int: 'l', real: 'r', decimal: 'r', datetime: 'd', timespan: 't', bool: 'b', dictionary: '{', array: '[', guid: 'g',
+};
+
 export type SavedQuery = { name: string; query: string };
+export type NestedKey = { name: string; type: string };
 
 export class Rail {
   readonly el: HTMLElement;
@@ -20,11 +26,16 @@ export class Rail {
   private fields: HTMLElement;
   private fieldHead: HTMLElement;
   private current = '';
+  // Expanded dynamic paths, by table then path expression.
+  private open = new Set<string>();
 
   constructor(private schema: Schema, private actions: {
     openTable: (name: string) => void;
     insert: (text: string) => void;
-    topValues: (table: TableInfo, column: Column) => void;
+    /** Counts the values of the expression by (with its column name) over table. */
+    topValues: (table: TableInfo, by: string) => void;
+    /** The keys under a dynamic path in table, most common first. */
+    keys: (table: string, path: string) => Promise<NestedKey[]>;
     queries: () => { saved: SavedQuery[]; recent: string[] };
     openQuery: (query: string) => void;
     deleteSaved: (query: string) => void;
@@ -108,14 +119,65 @@ export class Rail {
 
   private renderFields(t: TableInfo): void {
     this.fieldHead.textContent = `${t.name} fields`;
-    this.fields.replaceChildren(...t.columns.map(c => {
-      const b = h('button', { type: 'button', class: 'ritem field', title: `${c.name}: ${c.type}` },
-        h('span', { class: 'rtype', 'aria-label': c.type }, typeLetter[c.type] ?? '?'), h('span', { class: 'rname' }, c.name));
-      b.addEventListener('click', () => this.actions.insert(kqlName(c.name)));
-      const top = h('button', { type: 'button', class: 'rtop', title: `Top values of ${c.name}`, 'aria-label': `Top values of ${c.name}` }, 'top');
-      top.addEventListener('click', () => this.actions.topValues(t, c));
-      return h('li', { class: 'rfield' }, b, top);
-    }));
+    this.fields.replaceChildren(...t.columns.map(c => this.field(t, c.name, [], c.type, typeLetter[c.type] ?? '?', c.type === 'dynamic')));
+  }
+
+  /** One field row: a column (no keys) or a key path below one. Dynamic
+   * values expand into their keys, loaded on first open. */
+  private field(t: TableInfo, column: string, keys: string[], type: string, letter: string, expandable: boolean): HTMLElement {
+    const name = keys.length ? keys[keys.length - 1] : column;
+    const path = kqlPath(column, keys);
+    const id = `${t.name}\u0000${path}`;
+    const li = h('li', { class: 'rfield', style: `--depth:${keys.length}` });
+    const row = h('div', { class: 'rrow' });
+    const chevron = h('button', { type: 'button', class: 'rexp', tabindex: '-1', 'aria-hidden': 'true' }) as HTMLButtonElement;
+    const b = h('button', { type: 'button', class: 'ritem field', title: `${path}: ${type}` },
+      h('span', { class: 'rtype', 'aria-label': type }, letter), h('span', { class: 'rname' }, name));
+    b.addEventListener('click', () => this.actions.insert(path));
+    const by = type === 'dynamic' || keys.length ? `${kqlName(name)} = tostring(${path})` : path;
+    const top = h('button', { type: 'button', class: 'rtop', title: `Top values of ${path}`, 'aria-label': `Top values of ${path}` }, 'top');
+    top.addEventListener('click', () => this.actions.topValues(t, by));
+    row.append(chevron, b, top);
+    li.append(row);
+    if (!expandable) return li;
+
+    const children = h('ul', { 'aria-label': `Keys of ${path}` });
+    const set = (open: boolean) => {
+      chevron.textContent = open ? '▾' : '▸';
+      b.setAttribute('aria-expanded', String(open));
+      children.hidden = !open;
+      if (open) this.open.add(id);
+      else this.open.delete(id);
+    };
+    let loaded = false;
+    const expand = () => {
+      set(true);
+      if (loaded) return;
+      loaded = true;
+      children.replaceChildren(h('li', { class: 'rnone' }, 'Loading keys…'));
+      void this.actions.keys(t.name, path).then(found => {
+        children.replaceChildren(...(found.length
+          ? found.map(k => this.field(t, column, [...keys, k.name], k.type, valueLetter[k.type] ?? '?', k.type === 'dictionary'))
+          : [h('li', { class: 'rnone' }, 'No keys in the sample.')]));
+      }, () => {
+        loaded = false;
+        children.replaceChildren(h('li', { class: 'rnone' }, 'Could not load keys.'));
+      });
+    };
+    const toggle = () => children.hidden ? expand() : set(false);
+    chevron.addEventListener('click', toggle);
+    // Arrow keys open and close, as in a tree; Enter still inserts the path.
+    b.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' && children.hidden) expand();
+      else if (e.key === 'ArrowLeft' && !children.hidden) set(false);
+      else return;
+      e.preventDefault();
+    });
+    b.title += ' (click the arrow or press → for its keys)';
+    li.append(children);
+    if (this.open.has(id)) expand();
+    else set(false);
+    return li;
   }
 }
 
