@@ -761,10 +761,8 @@ func init() {
 		finish := func(values []float64) any {
 			n := float64(len(values))
 			if n == 0 || (sample && n < 2) {
-				if sample && n == 1 {
-					return 0.0
-				}
-				return nil
+				// Like count() and sum(), no values give 0.
+				return 0.0
 			}
 			mean := 0.0
 			for _, v := range values {

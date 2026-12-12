@@ -27,7 +27,7 @@ func (x *executor) evaluate(t *table.Table, op *syntax.Operator, e *env) (*table
 	case "pivot":
 		out, err = x.pivot(t, spec, op, e)
 	case "narrow":
-		out, err = narrow(t), nil
+		out, err = narrow(x, t), nil
 	case "sequence_detect":
 		out, err = x.sequenceDetect(t, spec, op, e)
 	case "rows_near":
@@ -382,14 +382,18 @@ func collectNames(node syntax.Expression, names map[string]bool) {
 	}
 }
 
-func narrow(t *table.Table) *table.Table {
+func narrow(x *executor, t *table.Table) *table.Table {
 	n := t.Rows * len(t.Columns)
+	x.rowLimit(n)
+	x.charge(3 * n)
 	rows, columns, values := make(table.Slice, 0, n), make(table.Slice, 0, n), make(table.Slice, 0, n)
 	for i := 0; i < t.Rows; i++ {
 		for k, c := range t.Columns {
 			rows = append(rows, int64(i))
 			columns = append(columns, c.Name)
-			values = append(values, value.ToString(t.Vectors[k].Get(i)))
+			text := value.ToString(t.Vectors[k].Get(i))
+			x.chargeBytes(len(text))
+			values = append(values, text)
 		}
 	}
 	return newTable([]table.Column{{Name: "Row", Type: value.Long}, {Name: "Column", Type: value.String}, {Name: "Value", Type: value.String}},

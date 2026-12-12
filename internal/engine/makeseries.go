@@ -64,7 +64,8 @@ func (x *executor) makeSeries(t *table.Table, op *syntax.Operator, e *env) (*tab
 			}
 		}
 		if !found {
-			return limitTable(newTable(nil, nil, 0), 0), nil
+			// No axis values: an empty range, which keeps the columns.
+			lo, hi = 0, -stepN
 		}
 		if from == nil {
 			from = fromNumber(lo-modFloor(lo, stepN), axis.typ)

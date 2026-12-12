@@ -109,13 +109,17 @@ func (x *executor) sequenceDetect(t *table.Table, spec syntax.EvaluateSpec, op *
 			}
 			return
 		}
-		for _, at := range matches[step][g] {
+		list := matches[step][g]
+		if step > 0 {
+			// The times are sorted: start after the previous step's and
+			// stop past the window or the span.
+			previous := chain[step-1]
+			list = list[sort.Search(len(list), func(k int) bool { return list[k] > previous }):]
+		}
+		for _, at := range list {
 			x.check()
-			if step > 0 {
-				previous := chain[step-1]
-				if at <= previous || int64(at)-int64(previous) > int64(window) || int64(at)-int64(chain[0]) > int64(span) {
-					continue
-				}
+			if step > 0 && (int64(at)-int64(chain[step-1]) > int64(window) || int64(at)-int64(chain[0]) > int64(span)) {
+				break
 			}
 			chain[step] = at
 			walk(g, step+1)
@@ -318,9 +322,12 @@ func (x *executor) topHitters(t *table.Table, spec syntax.TopHittersSpec, e *env
 		if weight != nil {
 			v = weight.eval(i)
 		}
-		if totals[g] == nil {
+		switch {
+		case v == nil:
+			// Null weights add nothing, as in sum().
+		case totals[g] == nil:
 			totals[g] = v
-		} else {
+		default:
 			totals[g] = arith("+", totals[g], v)
 		}
 	}
@@ -510,7 +517,17 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 			} else {
 				continue
 			}
-			next := append([]any(nil), defaults...)
+			// A step starts from the state it inherits: the previous
+			// step's on promotion, its own on a repeat match, else the
+			// declared defaults. Its assignments then update that state.
+			base := defaults
+			switch {
+			case promote:
+				base = seq.decl[s-1]
+			case seq.decl[s] != nil:
+				base = seq.decl[s]
+			}
+			next := append([]any(nil), base...)
 			for _, a := range assigns[s] {
 				next[a.index] = a.expr.eval(i)
 			}
