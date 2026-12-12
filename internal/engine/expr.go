@@ -92,6 +92,12 @@ func (x *executor) compileNode(node syntax.Expression, e *env) (*cexpr, error) {
 		}
 		return negate(n, operand)
 	case *syntax.BinaryExpression:
+		// * has "x" tests every column, in where as in search.
+		if _, star := n.Left.(*syntax.StarExpression); star && e.t != nil {
+			if _, _, ok := stringOperator(strings.ToLower(n.Operator)); ok {
+				return x.compileSearch(n, e, false)
+			}
+		}
 		return x.compileBinary(n, e)
 	case *syntax.CallExpression:
 		return x.compileCall(n, e)

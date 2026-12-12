@@ -65,8 +65,14 @@ func init() {
 	register("dynamic_to_json", 1, 1, ret(value.String), func(a []any) any { return value.JSON(a[0]) })
 	registerPrepared("gettype", 1, 1, ret(value.String), func(_ *syntax.CallExpression, args []*cexpr) (func([]any) any, error) {
 		// Integers inside dynamic values report int when they fit 32 bits.
-		dynamic := args[0].typ == value.Dynamic
+		// Typed ints and guids are held as longs and strings, so those
+		// report their static type.
+		static := args[0].typ
+		dynamic := static == value.Dynamic
 		return func(a []any) any {
+			if a[0] != nil && (static == value.Int || static == value.Guid) {
+				return static.String()
+			}
 			switch v := a[0].(type) {
 			case value.Bag:
 				return "dictionary"
@@ -443,8 +449,9 @@ func init() {
 			if len(out) > MaxArrayBuild {
 				return nil
 			}
+			// A step that overflows wraps backwards; stop there.
 			next := arith("+", v, step)
-			if next == nil || value.Compare(next, v) == 0 {
+			if next == nil || (positive && value.Compare(next, v) <= 0) || (!positive && value.Compare(next, v) >= 0) {
 				break
 			}
 			v = next

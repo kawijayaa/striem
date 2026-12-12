@@ -90,16 +90,25 @@ func comparePrefixes(a, b netip.Prefix) int {
 	return ma.Addr().Compare(mb.Addr())
 }
 
-var ipv4Pattern = regexp.MustCompile(`(?:^|[^0-9.])((?:\d{1,3}\.){3}\d{1,3})(?:$|[^0-9.])`)
+// ipv4Token matches runs of dotted digits; ipv4sIn keeps those that are
+// exactly an address and stand apart from letters and digits.
+var ipv4Token = regexp.MustCompile(`\d+(?:\.\d+)*`)
 
 func ipv4sIn(s string) []netip.Addr {
 	var out []netip.Addr
-	for _, m := range ipv4Pattern.FindAllStringSubmatchIndex(s, -1) {
-		if a, err := netip.ParseAddr(s[m[2]:m[3]]); err == nil {
+	for _, m := range ipv4Token.FindAllStringIndex(s, -1) {
+		if m[0] > 0 && isWordByte(s[m[0]-1]) || m[1] < len(s) && isWordByte(s[m[1]]) {
+			continue
+		}
+		if a, err := netip.ParseAddr(s[m[0]:m[1]]); err == nil && a.Is4() {
 			out = append(out, a)
 		}
 	}
 	return out
+}
+
+func isWordByte(b byte) bool {
+	return b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 func ipv4Long(a netip.Addr) int64 {

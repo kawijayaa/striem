@@ -6,8 +6,8 @@ import (
 )
 
 // Row window functions read neighbouring rows of serialized input. They
-// keep state between rows, which operators evaluate in order; a repeated
-// call for the same row returns the cached result.
+// keep state between rows, so perRow evaluates them for every row in order
+// and keeps the results.
 
 func (x *executor) compileOffset(n *syntax.CallExpression, name string, e *env) (*cexpr, bool, error) {
 	if e.t == nil {
@@ -69,16 +69,16 @@ func (x *executor) windowArgs(n *syntax.CallExpression, e *env, min, max, restar
 	return args, restart, nil
 }
 
-// perRow calls f once per row and caches the result for repeated calls,
-// since f moves its state from row to row.
+// perRow runs f over every row in order, since f moves its state from row
+// to row, and keeps the results. A call skipped for some rows, as in one
+// branch of iff(), still counts them.
 func perRow(typ value.Type, f evalFn) *cexpr {
-	last := -1
-	var cached any
+	var results []any
 	return dynamicExpr(typ, func(i int) any {
-		if i != last {
-			last, cached = i, f(i)
+		for len(results) <= i {
+			results = append(results, f(len(results)))
 		}
-		return cached
+		return results[i]
 	})
 }
 

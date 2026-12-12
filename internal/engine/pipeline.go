@@ -193,15 +193,21 @@ func (x *executor) rangeSource(s *syntax.Source, sc *scope) (*table.Table, error
 	return newTable([]table.Column{{Name: unquoteName(s.Name), Type: typ}}, []table.Vector{values}, len(values)), nil
 }
 
-// rangeValues steps from from to to, failing past the row limit.
+// rangeValues steps from from to to, failing past the row limit. It
+// stops rather than wrapping when a step would overflow.
 func rangeValues[T ~int64 | ~float64](x *executor, from, to, step T) table.Slice {
-	if count := (to-from)/step + 1; count > T(x.opts.MaxRows) {
-		x.rowLimit(x.opts.MaxRows + 1)
-	}
 	var values table.Slice
-	for v := from; (step > 0 && v <= to) || (step < 0 && v >= to); v += step {
+	for v := from; (step > 0 && v <= to) || (step < 0 && v >= to); {
+		if len(values) >= x.opts.MaxRows {
+			x.rowLimit(x.opts.MaxRows + 1)
+		}
 		values = append(values, v)
 		x.check()
+		next := v + step
+		if (step > 0 && next <= v) || (step < 0 && next >= v) {
+			break
+		}
+		v = next
 	}
 	return values
 }

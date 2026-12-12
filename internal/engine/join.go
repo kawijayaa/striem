@@ -194,9 +194,6 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 				matchedRight[r] = true
 			}
 		default:
-			if lookup && len(matches) > 1 {
-				matches = matches[:1]
-			}
 			for _, r := range matches {
 				matchedRight[r] = true
 				emit(int32(i), r)

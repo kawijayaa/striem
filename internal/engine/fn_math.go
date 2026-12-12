@@ -135,10 +135,24 @@ func init() {
 			if digits >= 0 {
 				return x
 			}
+			if digits < -18 {
+				return int64(0)
+			}
 			p := math.Pow(10, float64(-digits))
 			return int64(math.Round(float64(x)/p) * p)
 		case float64:
+			// Past the range of float64 there is nothing left to round,
+			// and scaling by 10^digits would overflow to NaN.
+			if digits > 308 || math.IsInf(x, 0) || math.IsNaN(x) {
+				return x
+			}
+			if digits < -308 {
+				return 0.0
+			}
 			p := math.Pow(10, float64(digits))
+			if math.IsInf(x*p, 0) {
+				return x
+			}
 			return math.Round(x*p) / p
 		}
 		return nil

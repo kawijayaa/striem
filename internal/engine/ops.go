@@ -316,7 +316,25 @@ func arithmetic(n *syntax.BinaryExpression, op string, left, right *cexpr) (*cex
 		return nil, errorAt(n, "operator %s cannot be applied to %s and %s", op, lt, rt)
 	}
 	lf, rf := left.eval, right.eval
+	if typ == value.Int {
+		// int arithmetic wraps at 32 bits, as in Kusto.
+		return fold(dynamicExpr(typ, func(i int) any {
+			if v, ok := arith(op, lf(i), rf(i)).(int64); ok {
+				return int64(int32(v))
+			}
+			return nil
+		}), left, right), nil
+	}
 	return fold(dynamicExpr(typ, func(i int) any { return arith(op, lf(i), rf(i)) }), left, right), nil
+}
+
+// shiftDatetime adds ticks to a datetime, or returns null past the
+// datetime range.
+func shiftDatetime(x value.DatetimeValue, ticks int64) any {
+	if ticks > 0 && int64(x) > int64(value.MaxDatetime)-ticks || ticks < 0 && int64(x) < int64(value.MinDatetime)-ticks {
+		return nil
+	}
+	return x + value.DatetimeValue(ticks)
 }
 
 // arith applies an arithmetic operator to runtime values.
@@ -348,10 +366,10 @@ func arith(op string, a, b any) any {
 		switch y := b.(type) {
 		case value.TimespanValue:
 			if op == "+" {
-				return x + value.DatetimeValue(y)
+				return shiftDatetime(x, int64(y))
 			}
-			if op == "-" {
-				return x - value.DatetimeValue(y)
+			if op == "-" && y != math.MinInt64 {
+				return shiftDatetime(x, -int64(y))
 			}
 		case value.DatetimeValue:
 			if op == "-" {

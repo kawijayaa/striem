@@ -73,12 +73,8 @@ func init() {
 		if !ok {
 			return nil
 		}
-		if start < 0 {
-			start = 0
-		}
-		if start > int64(len(r)) {
-			return ""
-		}
+		// The length counts from the given start, even a negative one:
+		// substring("ABCD", -1, 2) is "A".
 		end := int64(len(r))
 		if len(a) > 2 && a[2] != nil {
 			n, ok := toLong(a[2])
@@ -88,7 +84,13 @@ func init() {
 			if n < 0 {
 				return ""
 			}
-			end = min(end, start+n)
+			if start < end-n {
+				end = start + n
+			}
+		}
+		start = max(start, 0)
+		if start >= end {
+			return ""
 		}
 		return string(r[start:end])
 	})
@@ -221,8 +223,14 @@ func init() {
 		var groups []int64
 		if len(a) == 3 {
 			if array, ok := a[1].([]any); ok {
+				// Groups are numbers or names.
 				for _, g := range array {
-					if n, ok := toLong(g); ok && n >= 0 && int(n) <= re.NumSubexp() {
+					n, ok := toLong(g)
+					if name, isName := g.(string); isName {
+						n = int64(re.SubexpIndex(name))
+						ok = n > 0
+					}
+					if ok && n >= 0 && int(n) <= re.NumSubexp() {
 						groups = append(groups, n)
 					} else {
 						return nil

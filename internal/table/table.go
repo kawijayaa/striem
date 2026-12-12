@@ -6,6 +6,8 @@
 package table
 
 import (
+	"slices"
+
 	"github.com/kawijayaa/striem/internal/value"
 )
 
@@ -98,7 +100,10 @@ func Select(base Vector, indexes []int32) Vector {
 		}
 		return &Selection{Base: b.Base, Indexes: composed}
 	case Const:
-		return Const{Value: b.Value, N: len(indexes)}
+		// A -1 index still needs a null, as from an outer join.
+		if b.Value == nil || !slices.Contains(indexes, -1) {
+			return Const{Value: b.Value, N: len(indexes)}
+		}
 	}
 	return &Selection{Base: base, Indexes: indexes}
 }

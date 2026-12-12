@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +43,9 @@ func startOfWeek(t time.Time) time.Time {
 // The units only datetime_part knows have no add and diff.
 type datePart struct {
 	get func(t time.Time) int
-	add func(t time.Time, n int64) time.Time
+	// nanos is the length of a fixed unit; calendar units use add.
+	nanos int64
+	add   func(t time.Time, n int64) time.Time
 	// diff counts the unit's boundaries between b and a.
 	diff func(a, b time.Time) int64
 }
@@ -71,15 +74,15 @@ var dateParts = map[string]datePart{
 		diff: func(a, b time.Time) int64 { return int64(months(a) - months(b)) },
 	},
 	"week": {
-		get:  isoWeek,
-		add:  func(t time.Time, n int64) time.Time { return t.AddDate(0, 0, int(n)*7) },
-		diff: func(a, b time.Time) int64 { return int64(startOfWeek(a).Sub(startOfWeek(b)).Hours() / 24 / 7) },
+		get:   isoWeek,
+		nanos: 7 * 24 * int64(time.Hour),
+		// Weeks start on Sunday; the Unix epoch is a Thursday.
+		diff: func(a, b time.Time) int64 {
+			const week, shift = 7 * value.TicksPerDay, 4 * value.TicksPerDay
+			return floorDiv(int64(value.FromTime(a))+shift, week) - floorDiv(int64(value.FromTime(b))+shift, week)
+		},
 	},
-	"day": {
-		get:  time.Time.Day,
-		add:  func(t time.Time, n int64) time.Time { return t.AddDate(0, 0, int(n)) },
-		diff: func(a, b time.Time) int64 { return int64(startOfDay(a).Sub(startOfDay(b)).Hours() / 24) },
-	},
+	"day":          clockPart(24*time.Hour, time.Time.Day),
 	"week_of_year": {get: isoWeek},
 	"weekofyear":   {get: isoWeek},
 	"dayofyear":    {get: time.Time.YearDay},
@@ -91,17 +94,32 @@ var dateParts = map[string]datePart{
 	"nanosecond":   clockPart(time.Nanosecond, time.Time.Nanosecond),
 }
 
+// checkedTime converts a time, or returns null outside the datetime range.
+func checkedTime(t time.Time) any {
+	if t.Year() < 1 || t.Year() > 9999 {
+		return nil
+	}
+	return value.FromTime(t)
+}
+
 // clockPart is a unit of fixed length.
 func clockPart(unit time.Duration, get func(time.Time) int) datePart {
 	return datePart{
-		get: get,
-		add: func(t time.Time, n int64) time.Time { return t.Add(time.Duration(n) * unit) },
+		get:   get,
+		nanos: int64(unit),
 		diff: func(a, b time.Time) int64 {
-			if unit >= time.Second {
-				s := int64(unit / time.Second)
-				return floorDiv(a.Unix(), s) - floorDiv(b.Unix(), s)
+			ta, tb := int64(value.FromTime(a)), int64(value.FromTime(b))
+			if unit >= 100 {
+				per := int64(unit) / 100
+				return floorDiv(ta, per) - floorDiv(tb, per)
 			}
-			return floorDiv(a.UnixNano(), int64(unit)) - floorDiv(b.UnixNano(), int64(unit))
+			// Nanoseconds: a tick is 100 of them. Past about 292 years
+			// the count does not fit a long.
+			d := ta - tb
+			if d > math.MaxInt64/100 || d < math.MinInt64/100 {
+				return math.MinInt64
+			}
+			return d * 100
 		},
 	}
 }
@@ -174,10 +192,26 @@ func init() {
 		n, ok1 := toLong(a[1])
 		t, ok2 := dt(a[2])
 		part := dateParts[strings.ToLower(str(a[0]))]
-		if !ok1 || !ok2 || part.add == nil || n > 1e7 || n < -1e7 {
+		if !ok1 || !ok2 || part.add == nil && part.nanos == 0 {
 			return nil
 		}
-		return value.FromTime(part.add(t, n))
+		if part.nanos > 0 {
+			// No datetime is more than 10,000 years from another.
+			if math.Abs(float64(n)*float64(part.nanos)) > 4e20 {
+				return nil
+			}
+			var ticks int64
+			if part.nanos >= 100 {
+				ticks = n * (part.nanos / 100)
+			} else {
+				ticks = n / (100 / part.nanos)
+			}
+			return shiftDatetime(value.FromTime(t), ticks)
+		}
+		if n > 12e4 || n < -12e4 {
+			return nil
+		}
+		return checkedTime(part.add(t, n))
 	})
 	register("datetime_diff", 3, 3, ret(value.Long), func(a []any) any {
 		t1, ok1 := dt(a[1])
@@ -186,7 +220,10 @@ func init() {
 		if !ok1 || !ok2 || part.diff == nil {
 			return nil
 		}
-		return part.diff(t1, t2)
+		if d := part.diff(t1, t2); d != math.MinInt64 {
+			return d
+		}
+		return nil
 	})
 	register("make_datetime", 1, 7, ret(value.Datetime), func(a []any) any {
 		parts := [7]int64{0, 1, 1, 0, 0, 0, 0}
@@ -206,7 +243,9 @@ func init() {
 			}
 			parts[k] = n
 		}
-		if parts[0] < 1 || parts[0] > 9999 || parts[1] < 1 || parts[1] > 12 || parts[2] < 1 || parts[2] > 31 {
+		if parts[0] < 1 || parts[0] > 9999 || parts[1] < 1 || parts[1] > 12 || parts[2] < 1 ||
+			parts[2] > int64(time.Date(int(parts[0]), time.Month(parts[1])+1, 0, 0, 0, 0, 0, time.UTC).Day()) ||
+			parts[3] < 0 || parts[3] > 23 || parts[4] < 0 || parts[4] > 59 || !(seconds >= 0 && seconds < 60) {
 			return nil
 		}
 		t := time.Date(int(parts[0]), time.Month(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]), 0, 0, time.UTC)

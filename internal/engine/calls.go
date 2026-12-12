@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -156,6 +157,18 @@ func (x *executor) compileCall(n *syntax.CallExpression, e *env) (*cexpr, error)
 		}
 	}
 	typ := fn.ret(args)
+	if typ == value.Real {
+		// Functions typed by their arguments, as max_of(1, 2.5), can pick
+		// a long; the column holds reals.
+		inner := call
+		call = func(a []any) any {
+			v := inner(a)
+			if n, ok := v.(int64); ok {
+				return float64(n)
+			}
+			return v
+		}
+	}
 	evals := make([]evalFn, len(args))
 	for i, a := range args {
 		evals[i] = a.eval
@@ -444,6 +457,9 @@ func (x *executor) specialCall(n *syntax.CallExpression, name string, e *env) (*
 	case "row_window_session":
 		return x.compileRowSession(n, e)
 	case "datetime", "date", "timespan", "time", "guid", "long", "int", "real", "double", "bool", "boolean", "string", "decimal":
+		if f, ok := specialReal(n, name); ok {
+			return constant(f, value.Real), true, nil
+		}
 		a, err := x.oneArg(n, name, e)
 		if err != nil {
 			return nil, true, err
@@ -694,4 +710,29 @@ func (x *executor) callUserTabular(n *syntax.CallExpression, b *binding, sc *sco
 		return newTable([]table.Column{{Name: "print_0", Type: c.typ}}, []table.Vector{table.Slice{v}}, 1), nil
 	}
 	return x.pipeline(f.Pipeline, inner)
+}
+
+// specialReal reads real(nan), real(+inf) and real(-inf).
+func specialReal(n *syntax.CallExpression, name string) (float64, bool) {
+	if name != "real" && name != "double" || len(n.Args) != 1 {
+		return 0, false
+	}
+	sign, arg := 1, n.Args[0]
+	if u, ok := arg.(*syntax.UnaryExpression); ok && (u.Operator == "+" || u.Operator == "-") {
+		if u.Operator == "-" {
+			sign = -1
+		}
+		arg = u.Operand
+	}
+	id, ok := arg.(*syntax.NameExpression)
+	if !ok {
+		return 0, false
+	}
+	switch strings.ToLower(id.Name) {
+	case "nan":
+		return math.NaN(), sign == 1 && arg == n.Args[0]
+	case "inf":
+		return math.Inf(sign), true
+	}
+	return 0, false
 }

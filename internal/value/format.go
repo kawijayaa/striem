@@ -223,6 +223,28 @@ var datetimeLayouts = []string{
 	"1-2-2006",
 }
 
+// zoneNames are the RFC 822 zone names. time.Parse knows a name's offset
+// only when it is the local zone's, and otherwise reads it as UTC.
+var zoneNames = map[string]int{
+	"UT": 0, "UTC": 0, "GMT": 0, "Z": 0,
+	"EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7,
+}
+
+// applyZoneName gives a time parsed with a zone name that name's offset.
+// Unknown names are rejected rather than read as UTC.
+func applyZoneName(t time.Time) (time.Time, bool) {
+	name, offset := t.Zone()
+	if offset != 0 || name == "" {
+		return t, true
+	}
+	hours, ok := zoneNames[strings.ToUpper(name)]
+	if !ok {
+		return t, false
+	}
+	y, mo, d := t.Date()
+	return time.Date(y, mo, d, t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.FixedZone(name, hours*3600)), true
+}
+
 // ParseDatetime parses the datetime forms todatetime() accepts. Text without
 // a zone is UTC.
 func ParseDatetime(text string) (DatetimeValue, bool) {
@@ -235,7 +257,8 @@ func ParseDatetime(text string) (DatetimeValue, bool) {
 	}
 	for _, layout := range datetimeLayouts {
 		if t, err := time.Parse(layout, text); err == nil {
-			if t.Year() < 1 || t.Year() > 9999 {
+			t, ok := applyZoneName(t)
+			if !ok || t.Year() < 1 || t.Year() > 9999 {
 				return 0, false
 			}
 			return FromTime(t), true
