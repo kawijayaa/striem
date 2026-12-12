@@ -203,6 +203,10 @@ func TestQueries(t *testing.T) {
 		{`print bag_set_key(dynamic({"a":{"b":1,"c":2}}), "$.a.b", "x"), bag_set_key(dynamic({}), "$.n.m", 1)`, "print_0:dynamic,print_1:dynamic\n{\"a\":{\"b\":\"x\",\"c\":2}}|{\"n\":{\"m\":1}}"},
 		{`print tohex(toint(-256), 8), tohex(1, 20), tohex(-256)`, "print_0:string,print_1:string,print_2:string\nffffff00|0000000000000001|ffffffffffffff00"},
 		{`print parse_path(@"\\shared\users\file.txt").RootPath`, "print_0:dynamic\n"},
+		{`let A = datatable(h:string, x:long)["h1",200]; let B = datatable(h:string, y:string)["h2","q"]; search in (A, B) x > 100 or y == "q"`, "$table:string,h:string,x:long,y:string\nA|h1|200|null\nB|h2|null|q"},
+		{`let A=datatable(h:string,x:long)["h1",200]; let B=datatable(h:string,x:long,y:string)["h2",300,"q"]; find in (A, B) where x > 100`, "source_:string,h:string,x:long,pack_:dynamic\nA|h1|200|{}\nB|h2|300|{\"y\":\"q\"}"},
+		{`find "carol" | project User`, "User:string\ncarol"},
+		{`datatable(h:string,u:string,n:long)["h1","a",1,"h1","b",5] | summarize take_anyif(u, n>3), c = count() by h`, "h:string,u:string,c:long\nh1|b|2"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

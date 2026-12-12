@@ -108,7 +108,8 @@ func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec 
 	}
 	item := &aggItem{name: name, factory: factory, typ: spec.ret(args), call: n}
 	if spec.star {
-		for _, a := range args {
+		// The predicate of an *if form is not an output column.
+		for _, a := range buildArgs {
 			columns = append(columns, table.Column{Name: a.name, Type: a.typ})
 		}
 		item.columns = columns

@@ -54,6 +54,9 @@ type env struct {
 	// packed is how many leading columns pack_all() packs, if not all:
 	// extend's own columns are not packed.
 	packed int
+	// absent names columns that other tables of a multi-table search have;
+	// in a table without them they read as null.
+	absent map[string]bool
 }
 
 func (e *env) with(t *table.Table) *env {
@@ -199,6 +202,9 @@ func (x *executor) compileName(n *syntax.NameExpression, e *env) (*cexpr, error)
 	}
 	if e.t == nil && e.aggs != nil && e.inner != nil && e.inner.Index(name) >= 0 {
 		return nil, errorAt(n, "column %s must be used inside an aggregation or listed after by", name)
+	}
+	if e.absent[name] {
+		return constant(nil, value.Dynamic), nil
 	}
 	return nil, errorAt(n, "unknown column or variable '%s'", name)
 }

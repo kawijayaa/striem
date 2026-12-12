@@ -37,12 +37,25 @@ func (x *executor) searchEach(names []string, hasTables bool, node syntax.Node, 
 	keep func(t *table.Table, e *env) (*table.Table, error)) ([]*table.Table, []string, error) {
 	var parts []*table.Table
 	var labels []string
-	for _, name := range x.searchTables(names, hasTables, sc) {
+	var tables []*table.Table
+	names = x.searchTables(names, hasTables, sc)
+	absent := map[string]bool{}
+	for _, name := range names {
 		t, err := x.tableByName(name, node, sc)
 		if err != nil {
 			return nil, nil, err
 		}
-		part, err := keep(t, &env{x: x, scope: sc, t: t})
+		tables = append(tables, t)
+		for _, c := range t.Columns {
+			absent[c.Name] = true
+		}
+	}
+	for k, name := range names {
+		t := tables[k]
+		// A column one searched table lacks reads as null there, so
+		// search in (A, B) x > 1 or y == "q" works across both; a name
+		// no table has is still an error.
+		part, err := keep(t, &env{x: x, scope: sc, t: t, absent: absent})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -279,6 +292,53 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 		out.Rows += p.Rows
 	}
 	withLabels(out, unquoteName(spec.WithSource), parts, labels)
+	if !spec.HasProject {
+		// project-smart: the columns the predicate names and those every
+		// table has come out as columns; the rest go in pack_.
+		named := map[string]bool{}
+		collectNames(spec.Term, named)
+		var picked []string
+		seen := map[string]bool{}
+		for _, p := range parts {
+			for _, c := range p.Columns {
+				if seen[c.Name] {
+					continue
+				}
+				common := true
+				for _, q := range parts {
+					common = common && q.Index(c.Name) >= 0
+				}
+				if common || named[c.Name] {
+					seen[c.Name] = true
+					picked = append(picked, c.Name)
+				}
+			}
+		}
+		for _, name := range picked {
+			var typ value.Type
+			typed := false
+			var vectors []table.Vector
+			for _, p := range parts {
+				if k := p.Index(name); k >= 0 {
+					if !typed {
+						typ, typed = p.Columns[k].Type, true
+					} else if typ != p.Columns[k].Type {
+						typ = value.Dynamic
+					}
+					vectors = append(vectors, p.Vectors[k])
+				} else {
+					vectors = append(vectors, table.Const{N: p.Rows})
+				}
+			}
+			out.Add(table.Column{Name: name, Type: typ}, table.NewConcat(append(vectors, table.Slice{})))
+		}
+		var packs []table.Vector
+		for _, p := range parts {
+			packs = append(packs, packVector{t: p, skip: seen})
+		}
+		out.Add(table.Column{Name: "pack_", Type: value.Dynamic}, table.NewConcat(append(packs, table.Slice{})))
+		return out, nil
+	}
 	if spec.HasProject {
 		for _, column := range spec.Project {
 			name := unquoteName(column.Name)
@@ -311,12 +371,18 @@ func (x *executor) find(s *syntax.Source, sc *scope) (*table.Table, error) {
 }
 
 // packVector packs each row's non-empty columns into a bag.
-type packVector struct{ t *table.Table }
+type packVector struct {
+	t    *table.Table
+	skip map[string]bool
+}
 
 func (p packVector) Len() int { return p.t.Rows }
 func (p packVector) Get(i int) any {
 	bag := value.Bag{}
 	for k, c := range p.t.Columns {
+		if p.skip[c.Name] {
+			continue
+		}
 		v := p.t.Vectors[k].Get(i)
 		if v == nil || v == "" {
 			continue
