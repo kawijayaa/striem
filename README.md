@@ -51,6 +51,7 @@ errors as you type. See [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
 | `GOMEMLIMIT` | `2GiB` | Go heap soft limit; each query's memory budget is derived from it |
 | `STRIEM_ACCESS_KEY` | unset | Key every visitor must present |
 | `STRIEM_CLIENT_IP_HEADER` | unset | Header a trusted proxy writes the client address to |
+| `STRIEM_RESULT_BUDGET_MB` | `50` | Result MiB each client receives per ten minutes; `0` turns it off |
 | `STRIEM_SECURE_COOKIES` | `false` | Trust `X-Forwarded-Proto: https` for the access cookie |
 | `STRIEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -62,8 +63,11 @@ send `Authorization: Bearer <key>`. Without the key every route except
 `/api/health` and `/api/ready` returns 401. Serve over HTTPS.
 
 **Limits.** Queries stop after 5 seconds, at 32 KiB of text and at a memory
-budget; results show the first 1,000 rows or 32 MiB and say when they are
-cut. Each client runs two queries at a time, with a few more waiting; free
+budget; results show the first 1,000 rows or 4 MiB and say when they are
+cut. Each client receives at most `STRIEM_RESULT_BUDGET_MB` (50) MiB of
+results per ten minutes, refilling steadily, so the query API cannot copy a
+dataset out in bulk; a client that uses it up is logged as a warning. Each
+client runs two queries at a time, with a few more waiting; free
 slots go to the client running fewest. Behind a reverse proxy set
 `STRIEM_CLIENT_IP_HEADER` (such as `CF-Connecting-IP` or `X-Forwarded-For`,
 whose last entry is used), and only when clients cannot reach Striem directly.

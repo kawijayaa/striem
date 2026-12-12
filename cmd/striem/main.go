@@ -120,6 +120,14 @@ func run() int {
 	server.SetChallengeName(manifest.ChallengeName)
 	server.SetClientIPHeader(os.Getenv("STRIEM_CLIENT_IP_HEADER"))
 	server.SetSecureCookies(secureCookies)
+	if text := strings.TrimSpace(os.Getenv("STRIEM_RESULT_BUDGET_MB")); text != "" {
+		mb, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || mb < 0 || mb > 1<<20 {
+			logger.Error("invalid STRIEM_RESULT_BUDGET_MB", "error", "must be a whole number of MiB from 0 (off) to 1048576")
+			return 1
+		}
+		server.SetResultBudget(mb << 20)
+	}
 	accessKey := os.Getenv("STRIEM_ACCESS_KEY")
 	if err := server.SetAccessKey(accessKey); err != nil {
 		logger.Error("invalid STRIEM_ACCESS_KEY", "error", err)

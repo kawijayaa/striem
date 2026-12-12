@@ -34,8 +34,11 @@ const (
 	maxAnswerBytes  = 4 << 10
 	// ResultLimit is how many rows a query returns.
 	ResultLimit = 1000
-	// maxResultBytes bounds the encoded result; rows past it are cut off.
-	maxResultBytes = 32 << 20
+	// maxResultBytes bounds the encoded result; rows past it are cut off,
+	// including a single row that would cross it, such as a whole table
+	// packed into one value by make_list. Hunting needs far less, and a low
+	// bound keeps the query API from copying a dataset out quickly.
+	maxResultBytes = 4 << 20
 	queryTimeLimit = 5 * time.Second
 	// validateTimeLimit bounds a validation run against empty tables.
 	validateTimeLimit = time.Second
@@ -65,6 +68,7 @@ type Server struct {
 	secureCookies  bool
 
 	queryLimiter clientLimiter
+	results      resultBudget
 	errorLogs    logLimiter
 	// now is replaceable in tests.
 	now func() time.Time
@@ -76,6 +80,7 @@ type Server struct {
 // static holds the built interface.
 func New(logger *slog.Logger, static fs.FS) *Server {
 	s := &Server{logger: logger, static: static, now: time.Now}
+	s.results.setCapacity(DefaultResultBudget)
 	// Queries are CPU bound; more running at once only adds memory.
 	slots := max(2, runtime.GOMAXPROCS(0))
 	s.queryLimiter.setCapacity(slots)
@@ -325,6 +330,16 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	started := time.Now()
 	d, _ := s.current()
+	client := s.clientKey(r)
+	if wait := s.results.wait(client, time.Now()); wait > 0 {
+		minutes := int64((wait + time.Minute - 1) / time.Minute)
+		w.Header().Set("Retry-After", strconv.FormatInt(int64((wait+time.Second-1)/time.Second), 10))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":        "this client has received its share of query results for now; try again in " + strconv.FormatInt(minutes, 10) + " min, or narrow the query with project, where or summarize",
+			"retryAfterMs": wait.Milliseconds(),
+		})
+		return
+	}
 	result, err := engine.Run(ctx, d.Catalog, request.Query, engine.Options{Now: s.now(), TimeRange: tr, ResultRows: ResultLimit, MaxBytes: s.queryBytes})
 	if err != nil {
 		s.writeQueryError(w, err)
@@ -334,9 +349,10 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(body)
-	if truncation != "" {
-		s.logger.Debug("query result truncated", "reason", truncation)
+	if s.results.spend(client, len(body), time.Now()) {
+		s.logger.Warn("client used up its result budget; it may be copying data out", "client", client, "budgetBytes", s.resultBudgetBytes(), "window", resultBudgetWindow.String())
 	}
+	s.logger.Debug("query result", "client", client, "bytes", len(body), "truncated", truncation)
 }
 
 func (s *Server) validate(w http.ResponseWriter, r *http.Request) {
@@ -409,10 +425,7 @@ func encodeResult(result *engine.Result, elapsed time.Duration) ([]byte, string)
 	}
 	count := 0
 	for _, row := range result.Rows {
-		if len(b) > maxResultBytes {
-			truncation = "size"
-			break
-		}
+		before := len(b)
 		if count > 0 {
 			b = append(b, ',')
 		}
@@ -424,6 +437,12 @@ func encodeResult(result *engine.Result, elapsed time.Duration) ([]byte, string)
 			b = appendCell(b, cell)
 		}
 		b = append(b, ']')
+		// A row that crosses the bound is dropped whole, however large.
+		if len(b) > maxResultBytes {
+			b = b[:before]
+			truncation = "size"
+			break
+		}
 		count++
 	}
 	b = append(b, `],"rowCount":`...)
