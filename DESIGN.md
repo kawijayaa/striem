@@ -7,7 +7,11 @@ CTF investigation.
 ## Layout
 
 - **Top line, 34 px:** product name, challenge name; `n/m ▸ task`, which
-  opens the task drawer; the palette button.
+  opens the task drawer; a green `⚑ Flag` pill once every task is
+  solved; the palette button.
+- **Task drawer:** when the challenge is complete it opens with a flag
+  panel above the tasks: the flag large and selectable, and a focused
+  Copy flag button. The pill reopens it.
 - **Query toolbar:** Run, the time range, Save (as a hunt) and Copy CSV.
 - **Rail (Ctrl+B):** tables with row counts, then the current table's
   fields with one-letter types: `s` string, `l` long/int, `r` real,

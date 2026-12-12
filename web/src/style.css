@@ -159,8 +159,15 @@ body{font-variant-numeric:tabular-nums}
 .tstatus.err{color:var(--err)}
 .tmeta{color:var(--fg3);font-size:13px;margin:10px 0 0}
 .tsolved{margin:0}
-.tsolved code,.flag{font-size:13px;user-select:all}
-.tflag{margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid var(--line)}
+.tsolved code{font-size:13px;user-select:all}
+.tflag{margin:0 0 18px;padding:16px 18px;border:1px solid var(--ok);border-radius:6px;background:color-mix(in srgb,var(--ok) 8%,var(--bg))}
+.tflag h2{margin:0 0 4px;font-size:17px;font-weight:600;color:var(--ok)}
+.tflag p{margin:0 0 12px;color:var(--fg2)}
+.flagrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.flag{font:600 17px/1.4 var(--mono);padding:8px 14px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r);user-select:all;word-break:break-all}
+.tcopy{height:36px;padding:0 16px}
+.flagpill{color:var(--ok);border:1px solid var(--ok);border-radius:999px;padding:0 12px;line-height:22px;font-size:13px;font-weight:600}
+.flagpill:hover{background:color-mix(in srgb,var(--ok) 12%,transparent)}
 .link{color:var(--fg2);text-decoration:underline;text-underline-offset:2px}
 .link:hover{color:var(--fg)}
 

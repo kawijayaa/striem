@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
 async function open(page: Page): Promise<void> {
@@ -143,6 +144,18 @@ test('answers tasks and reveals the flag', async ({ page }) => {
   await page.getByRole('textbox', { name: /Answer to/ }).press('Enter');
   await expect(page.locator('.flag')).toHaveText('flag{v2_browser}');
   await expect(page.locator('.top .task')).toContainText('2/2');
+  await expect(page.getByRole('button', { name: 'Copy flag' })).toBeFocused();
+  for (const scheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(axe.violations.flatMap(v => v.nodes.map(n => `${v.id}: ${n.target.join(' ')}`)), scheme).toEqual([]);
+  }
+  // The flag stays one click away from the top line.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.drawer')).toBeHidden();
+  await page.locator('.flagpill').click();
+  await expect(page.locator('.flag')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy flag' })).toBeFocused();
 });
 
 test('menus, saved queries and top values work without the palette', async ({ page }) => {

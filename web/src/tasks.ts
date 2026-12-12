@@ -39,6 +39,13 @@ export class Tasks {
     if (this.isOpen) this.render();
   }
 
+  /** Opens the drawer at the flag. */
+  showFlag(): void {
+    this.open();
+    this.detail.scrollTop = 0;
+    (this.detail.querySelector('.tcopy') as HTMLElement | null)?.focus();
+  }
+
   /** The task shown in the top line: the chosen one, else the first unsolved. */
   get active(): Question | undefined {
     return this.state?.questions.find(q => q.id === this.current);
@@ -89,10 +96,12 @@ export class Tasks {
     const q = this.active;
     const parts: (Node | string)[] = [];
     if (s.completed && s.flag) {
-      const flag = h('code', { class: 'flag' }, s.flag);
-      const button = h('button', { type: 'button', class: 'link' }, 'copy');
+      const button = h('button', { type: 'button', class: 'btn primary tcopy' }, 'Copy flag');
       button.addEventListener('click', () => this.copy(s.flag!));
-      parts.push(h('div', { class: 'tflag' }, h('span', { class: 'ok' }, 'All tasks solved. Flag: '), flag, ' ', button));
+      parts.push(h('div', { class: 'tflag', role: 'region', 'aria-label': 'Flag' },
+        h('h2', {}, 'Challenge complete'),
+        h('p', {}, 'Every task is solved. Your flag:'),
+        h('div', { class: 'flagrow' }, h('code', { class: 'flag' }, s.flag), button)));
     }
     if (q) {
       parts.push(h('h2', { class: 'ttitle' }, q.title), h('p', { class: 'tprompt' }, q.prompt));
@@ -154,6 +163,8 @@ export class Tasks {
         this.render();
         const next = result.state.questions.find(x => !x.solved);
         if (next && !result.state.completed) this.detail.querySelector('.tsolved')?.append(' ', this.nextButton(next));
+        // The flag panel sits first, so this focuses Copy flag once it unlocks.
+        this.detail.scrollTop = 0;
         (this.detail.querySelector('button') as HTMLElement | null)?.focus();
         return;
       }

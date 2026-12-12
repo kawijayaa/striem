@@ -77,10 +77,11 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   // Top line.
   const taskButton = h('button', { type: 'button', class: 'task', title: 'Tasks (t)', 'aria-haspopup': 'true' });
+  const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range' }, () => rangeItems());
   const top = h('header', { class: 'top' },
     h('span', { class: 'brand' }, 'Striem'), h('span', { class: 'sep' }),
-    h('span', { class: 'name' }, schema.challengeName), taskButton, h('span', { class: 'fill' }),
+    h('span', { class: 'name' }, schema.challengeName), taskButton, flagButton, h('span', { class: 'fill' }),
     h('button', { type: 'button', class: 'kbd', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() }, 'Search  Ctrl K'),
     menuButton('Settings ▾', { class: 'kbd', title: 'Settings' }, () => settingsItems()));
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
@@ -233,6 +234,7 @@ function start(schema: Schema, initial: ChallengeState): void {
       h('span', { class: state.completed ? 'ok' : '' }, `${state.solvedQuestions}/${state.totalQuestions}`),
       ' ▸ ', state.completed ? 'Flag unlocked' : q ? q.title : 'No tasks');
     taskButton.setAttribute('aria-expanded', String(tasks.isOpen));
+    flagButton.hidden = !(state.completed && state.flag);
   }
   taskButton.addEventListener('click', () => tasks.toggle());
   tasks.set(initial);
