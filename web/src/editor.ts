@@ -252,6 +252,8 @@ class Completer {
   private from = 0;
   private explicit = false;
   private keyCache = new Map<string, string[] | Promise<string[]>>();
+  // The key path whose keys the popup waits for, while the cursor stays in it.
+  private waiting: string | null = null;
 
   constructor(private schema: () => Schema | null, private fetchKeys: EditorOptions['keys']) {}
 
@@ -260,6 +262,8 @@ class Completer {
   }
 
   update(u: ViewUpdate): void {
+    // Any edit or move drops the wait; typing in the same path renews it.
+    if (u.docChanged || u.selectionSet) this.waiting = null;
     const typed = u.transactions.some(tr => tr.isUserEvent('input.type'));
     if (typed) {
       const pos = u.state.selection.main.head;
@@ -326,10 +330,13 @@ class Completer {
       this.keyCache.set(id, keys);
       void keys.then(k => {
         this.keyCache.set(id, k);
-        if (this.view === view && view.state.selection.main.head === pos && k.length) this.open(view, true);
+        if (this.view === view && this.waiting === id && view.hasFocus && k.length) this.open(view, true);
       });
     }
-    if (keys instanceof Promise) return 'pending';
+    if (keys instanceof Promise) {
+      this.waiting = id;
+      return 'pending';
+    }
     const dot = pos - partial.length - 1;
     // Keys that are not plain names replace the dot with ['key'].
     const items = keys.map(k => /^[A-Za-z_]\w*$/.test(k)

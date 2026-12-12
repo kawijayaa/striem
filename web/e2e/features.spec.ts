@@ -195,6 +195,14 @@ test('menus, saved queries and top values work without the palette', async ({ pa
 
 test('completes keys inside dynamic columns', async ({ page }) => {
   await open(page);
+  // Keys that arrive after more typing still open the popup.
+  await page.route('**/api/query', async route => {
+    if (route.request().postData()?.includes('bag_keys')) await new Promise(r => setTimeout(r, 700));
+    await route.continue();
+  });
+  await setQuery(page, 'Events | where details.ac');
+  await expect(page.locator('.complete .opt')).toHaveText([/action/]);
+  await page.unroute('**/api/query');
   await setQuery(page, 'Telemetry | where details.');
   await expect(page.locator('.complete .opt')).toContainText(['action', 'nested']);
   await page.keyboard.type('ne');
