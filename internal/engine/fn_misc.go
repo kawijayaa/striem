@@ -408,11 +408,6 @@ func parsePath(p string) value.Bag {
 	switch {
 	case len(rest) >= 2 && rest[1] == ':':
 		out["RootPath"] = rest[:2]
-	case strings.HasPrefix(rest, `\\`):
-		parts := strings.SplitN(rest[2:], `\`, 3)
-		if len(parts) >= 2 {
-			out["RootPath"] = `\\` + parts[0] + `\` + parts[1]
-		}
 	}
 	index := strings.LastIndex(rest, separator)
 	file := rest

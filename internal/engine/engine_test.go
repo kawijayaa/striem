@@ -199,6 +199,10 @@ func TestQueries(t *testing.T) {
 		{`print d = dynamic({"p": "C:\\Windows\\System32", "c": "whoami\npowershell -enc"}) | project a = d has "powershell", b = d contains @"C:\Windows", c = d !contains @"C:\Windows", e = d startswith "C:"`, "a:bool,b:bool,c:bool,e:bool\ntrue|true|false|false"},
 		{`print x = 5 | where x<-1 or 2--1 == 3 | count`, "Count:long\n1"},
 		{`print "foo—bar" has "foo", "café-x" has "café", "cafés" has "café", "x日本語" has "日本語", gettype(guid(74be27de-1e4e-49d9-b579-fe0b331d3642)), gettype(new_guid())`, "print_0:bool,print_1:bool,print_2:bool,print_3:bool,print_4:string,print_5:string\ntrue|true|false|false|guid|guid"},
+		{`print c=array_iff(dynamic([1,0,50]),"yes","no"), a=array_iff(dynamic(["s", null]),1,0)`, "c:dynamic,a:dynamic\n[\"yes\",\"no\",\"yes\"]|[null,null]"},
+		{`print bag_set_key(dynamic({"a":{"b":1,"c":2}}), "$.a.b", "x"), bag_set_key(dynamic({}), "$.n.m", 1)`, "print_0:dynamic,print_1:dynamic\n{\"a\":{\"b\":\"x\",\"c\":2}}|{\"n\":{\"m\":1}}"},
+		{`print tohex(toint(-256), 8), tohex(1, 20), tohex(-256)`, "print_0:string,print_1:string,print_2:string\nffffff00|0000000000000001|ffffffffffffff00"},
+		{`print parse_path(@"\\shared\users\file.txt").RootPath`, "print_0:dynamic\n"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

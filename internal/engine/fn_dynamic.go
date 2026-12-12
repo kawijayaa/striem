@@ -217,11 +217,22 @@ func init() {
 			return v
 		}
 		out := make([]any, len(conditions))
+		// Numbers are true when not 0; other non-boolean conditions,
+		// and nulls, give null.
 		for k, c := range conditions {
-			if truthy(c) {
-				out[k] = pick(a[1], k)
-			} else {
-				out[k] = pick(a[2], k)
+			switch b := c.(type) {
+			case bool:
+				if b {
+					out[k] = pick(a[1], k)
+				} else {
+					out[k] = pick(a[2], k)
+				}
+			case int64, float64:
+				if f, _ := toReal(b); f != 0 {
+					out[k] = pick(a[1], k)
+				} else {
+					out[k] = pick(a[2], k)
+				}
 			}
 		}
 		return out
@@ -309,26 +320,19 @@ func init() {
 	})
 	register("bag_remove_keys", 2, 2, ret(value.Dynamic), typed2(bagOf, array, func(bag value.Bag, keys []any) any {
 		for _, k := range keys {
-			path := []string{str(k)}
-			if strings.HasPrefix(path[0], "$") {
-				path = nil
-				for _, m := range jsonPathStep.FindAllStringSubmatch(str(k)[1:], -1) {
-					path = append(path, m[1]+m[2]+m[3])
-				}
-			}
-			if len(path) > 0 {
+			if path := keyPath(str(k)); len(path) > 0 {
 				bag = withoutKey(bag, path)
 			}
 		}
 		return bag
 	}))
 	register("bag_set_key", 3, 3, ret(value.Dynamic), typedRest(bagOf, func(bag value.Bag, a []any) any {
-		out := maps.Clone(bag)
-		if out == nil {
-			out = value.Bag{}
+		// The key is a root key or a JSON path such as $.a.b.
+		path := keyPath(str(a[1]))
+		if len(path) == 0 {
+			return bag
 		}
-		out[str(a[1])] = a[2]
-		return out
+		return withKey(bag, path, a[2])
 	}))
 	register("bag_zip", 2, 2, ret(value.Dynamic), typed2(array, array, func(keys, values []any) any {
 		out := value.Bag{}
@@ -561,6 +565,33 @@ func rotate(x []any, n int64) any {
 var jsonPathStep = regexp.MustCompile(`\.([^.\[]+)|\['([^']*)'\]|\["([^"]*)"\]`)
 
 // withoutKey copies bag without the property at path.
+// keyPath reads a root key name, or the steps of a $ JSON path.
+func keyPath(key string) []string {
+	if !strings.HasPrefix(key, "$") {
+		return []string{key}
+	}
+	var path []string
+	for _, m := range jsonPathStep.FindAllStringSubmatch(key[1:], -1) {
+		path = append(path, m[1]+m[2]+m[3])
+	}
+	return path
+}
+
+// withKey sets the value at path, making bags along it as needed.
+func withKey(bag value.Bag, path []string, v any) value.Bag {
+	out := maps.Clone(bag)
+	if out == nil {
+		out = value.Bag{}
+	}
+	if len(path) == 1 {
+		out[path[0]] = v
+		return out
+	}
+	inner, _ := out[path[0]].(value.Bag)
+	out[path[0]] = withKey(inner, path[1:], v)
+	return out
+}
+
 func withoutKey(bag value.Bag, path []string) value.Bag {
 	inner, ok := bag[path[0]]
 	if !ok || len(path) > 1 && !isBag(inner) {

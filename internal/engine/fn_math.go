@@ -5,6 +5,9 @@ import (
 	"math"
 	"math/bits"
 	"strconv"
+	"strings"
+
+	"github.com/kawijayaa/striem/internal/syntax"
 
 	"github.com/kawijayaa/striem/internal/value"
 )
@@ -226,16 +229,24 @@ func init() {
 	register("bitset_count_ones", 1, 1, ret(value.Long), typed1(toLong, func(x int64) any {
 		return int64(bits.OnesCount64(uint64(x)))
 	}))
-	register("tohex", 1, 2, ret(value.String), typedRest(toLong, func(x int64, a []any) any {
-		s := strconv.FormatUint(uint64(x), 16)
-		if len(a) > 1 {
-			width, _ := toLong(a[1])
-			for int64(len(s)) < width && width <= 64 {
-				s = "0" + s
+	registerPrepared("tohex", 1, 2, ret(value.String), func(_ *syntax.CallExpression, args []*cexpr) (func([]any) any, error) {
+		// An int is 32 bits wide, so -256 is ffffff00.
+		is32 := args[0].typ == value.Int
+		return typedRest(toLong, func(x int64, a []any) any {
+			u := uint64(x)
+			if is32 {
+				u = uint64(uint32(x))
 			}
-		}
-		return s
-	}))
+			s := strconv.FormatUint(u, 16)
+			if len(a) > 1 {
+				width, _ := toLong(a[1])
+				if n := int(min(width, 16)) - len(s); n > 0 {
+					s = strings.Repeat("0", n) + s
+				}
+			}
+			return s
+		}), nil
+	})
 }
 
 func isGUID(s string) bool {
