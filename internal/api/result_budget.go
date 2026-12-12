@@ -63,6 +63,15 @@ func (b *resultBudget) bucket(client string, now time.Time) *resultBucket {
 		if len(b.clients) >= maxBudgetClients {
 			b.prune(now)
 		}
+		// Still full of clients in debt: forget arbitrary ones, so memory
+		// stays bounded. Address rotation on this scale already gets fresh
+		// budgets, so this gives an attacker nothing new.
+		for victim := range b.clients {
+			if len(b.clients) < maxBudgetClients {
+				break
+			}
+			delete(b.clients, victim)
+		}
 		c = &resultBucket{bytes: b.capacity, at: now}
 		b.clients[client] = c
 		return c
