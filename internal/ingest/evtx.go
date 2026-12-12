@@ -50,6 +50,7 @@ func decodeEVTX(input io.Reader, dir string, consume func(int, []byte) error) (e
 			if !ok {
 				return fmt.Errorf("decode EVTX record %d: no Event value", count+1)
 			}
+			flattenEventID(event)
 			encoded, err := json.Marshal(map[string]any{"Event": event})
 			if err != nil {
 				return fmt.Errorf("encode EVTX record %d: %w", count+1, err)
@@ -61,4 +62,39 @@ func decodeEVTX(input io.Reader, dir string, consume func(int, []byte) error) (e
 		}
 	}
 	return nil
+}
+
+// flattenEventID makes System.EventID the number, as Windows tools show
+// it, so where Event.System.EventID == 4624 works. The parser gives it as
+// {"Value": 4624} or {"Qualifiers": 16384, "Value": 4624}; qualifiers move
+// to System.EventIDQualifiers.
+func flattenEventID(event any) {
+	e, ok := event.(*ordereddict.Dict)
+	if !ok {
+		return
+	}
+	system, ok := e.Get("System")
+	if !ok {
+		return
+	}
+	sys, ok := system.(*ordereddict.Dict)
+	if !ok {
+		return
+	}
+	id, ok := sys.Get("EventID")
+	if !ok {
+		return
+	}
+	inner, ok := id.(*ordereddict.Dict)
+	if !ok {
+		return
+	}
+	v, ok := inner.Get("Value")
+	if !ok {
+		return
+	}
+	sys.Set("EventID", v)
+	if q, ok := inner.Get("Qualifiers"); ok {
+		sys.Set("EventIDQualifiers", q)
+	}
 }

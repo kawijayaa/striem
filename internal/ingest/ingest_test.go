@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -180,6 +182,27 @@ func TestSplitPath(t *testing.T) {
 		if got := splitPath(path); !slices.Equal(got, want) {
 			t.Errorf("%q: %q", path, got)
 		}
+	}
+}
+
+func TestEVTXEventIDIsANumber(t *testing.T) {
+	out, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		t.Skip("go env:", err)
+	}
+	path := filepath.Join(strings.TrimSpace(string(out)), "www.velocidex.com/golang/evtx@v0.2.0/testdata/Security_1_record.evtx")
+	input, err := os.ReadFile(path)
+	if err != nil {
+		t.Skip("no EVTX test file:", err)
+	}
+	s, _, err := importText(t, input, Mapping{Format: FormatEVTX, TimestampPath: "Event.System.TimeCreated.SystemTime"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, _ := column(s, "Event").GetAs(0, value.Dynamic).(value.Bag)
+	system, _ := event["System"].(value.Bag)
+	if _, ok := system["EventID"].(int64); !ok {
+		t.Fatalf("EventID = %#v, want a number", system["EventID"])
 	}
 }
 
