@@ -205,15 +205,23 @@ export class Editor {
   }
 
   /** Appends a line to the current block. */
-  appendToBlock(line: string): Block {
-    const block = blockAt(this.text, this.view.state.selection.main.head);
+  /** Adds line to target, the block whose results are on screen, or to the
+   * block under the cursor when target has since been edited away. The line
+   * goes before a final take or limit, which only trims the preview, so a
+   * filter searches every row rather than the sample. */
+  appendToBlock(line: string, target: Block | null = null): Block {
+    const doc = this.text;
+    const block = target && doc.slice(target.from, target.to) === target.text ? target : blockAt(doc, this.view.state.selection.main.head);
     if (!block.text.trim()) {
       this.replaceBlock(line);
       return this.current();
     }
+    const take = /\n?[ \t]*\|[ \t]*(take|limit)[ \t]+\d+\s*$/i.exec(block.text);
+    const at = take ? block.from + take.index : block.to - (block.text.length - block.text.trimEnd().length);
     const insert = '\n' + line;
-    this.view.dispatch({ changes: { from: block.to, insert }, selection: { anchor: block.to + insert.length } });
-    return { text: block.text + insert, from: block.from, to: block.to + insert.length };
+    this.view.dispatch({ changes: { from: at, insert }, selection: { anchor: block.to + insert.length } });
+    const text = this.text.slice(block.from, block.to + insert.length);
+    return { text, from: block.from, to: block.to + insert.length };
   }
 
   insert(text: string): void {
@@ -316,7 +324,7 @@ class Completer {
    * 'pending' while the keys load (the popup reopens when they arrive). */
   private nested(view: EditorView, schema: Schema, inScope: string[], before: string, pos: number):
     { items: Item[]; word: string; from: number } | 'pending' | null {
-    const m = /([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*|\['[^']*'\]|\["[^"]*"\])*)\.([A-Za-z_]\w*)?$/.exec(before);
+    const m = /([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*|\['(?:[^'\\]|\\.)*'\]|\["(?:[^"\\]|\\.)*"\])*)\.([A-Za-z_]\w*)?$/.exec(before);
     if (!m || /[\w.\]]$/.test(before.slice(0, m.index))) return null;
     const [, root, steps, partial = ''] = m;
     const candidates = schema.tables.filter(t => t.columns.some(c => c.name === root && c.type === 'dynamic'));
@@ -326,11 +334,14 @@ class Completer {
     const id = `${table.name}\u0000${path}`;
     let keys = this.keyCache.get(id);
     if (!keys) {
-      keys = this.fetchKeys(table.name, path).catch(() => []);
+      const fetching = this.fetchKeys(table.name, path).then(k => k, () => null);
+      keys = fetching.then(k => k ?? []);
       this.keyCache.set(id, keys);
-      void keys.then(k => {
-        this.keyCache.set(id, k);
-        if (this.view === view && this.waiting === id && view.hasFocus && k.length) this.open(view, true);
+      void fetching.then(k => {
+        // A failed fetch is forgotten, so the next attempt asks again.
+        if (k === null) this.keyCache.delete(id);
+        else this.keyCache.set(id, k);
+        if (this.view === view && this.waiting === id && view.hasFocus && k?.length) this.open(view, true);
       });
     }
     if (keys instanceof Promise) {
@@ -339,9 +350,12 @@ class Completer {
     }
     const dot = pos - partial.length - 1;
     // Keys that are not plain names replace the dot with ['key'].
-    const items = keys.map(k => /^[A-Za-z_]\w*$/.test(k)
-      ? { label: k, kind: 'key', apply: k, caret: k.length }
-      : { label: k, kind: 'key', apply: `['${k.replace(/'/g, "\\'")}']`, caret: k.length + 4, from: dot });
+    if (!keys.length) return null;
+    const items = keys.map(k => {
+      if (/^[A-Za-z_]\w*$/.test(k)) return { label: k, kind: 'key', apply: k, caret: k.length };
+      const apply = `['${k.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`;
+      return { label: k, kind: 'key', apply, caret: apply.length, from: dot };
+    });
     return { items, word: partial, from: pos - partial.length };
   }
 
@@ -479,5 +493,5 @@ function rank(label: string, word: string): number {
 }
 
 function identifier(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `['${name.replace(/'/g, "\\'")}']`;
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `['${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`;
 }

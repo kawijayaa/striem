@@ -286,18 +286,27 @@ function start(schema: Schema, initial: ChallengeState): void {
   /** Shows the fields of the table the query under the cursor reads. */
   function followTable(e: Editor): void {
     const block = blockAt(e.text, e.view.state.selection.main.head);
-    const table = schema.tables.find(t => new RegExp(`(^|[^\\w.])${t.name.replace(/[^\w]/g, '\\$&')}($|[^\\w])`).test(block.text));
-    if (table) rail.setTable(table.name);
+    // Table names inside strings and comments do not count, and the
+    // earliest one wins: the query's source comes before its joins.
+    const code = block.text.replace(/@?"(?:[^"\\\n]|\\.)*"|@?'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*/g, m => ' '.repeat(m.length));
+    let best: { name: string; at: number } | null = null;
+    for (const t of schema.tables) {
+      const m = new RegExp(`(^|[^\\w.])${t.name.replace(/[^\w]/g, '\\$&')}($|[^\\w])`).exec(code);
+      if (m && (!best || m.index < best.at)) best = { name: t.name, at: m.index };
+    }
+    if (best) rail.setTable(best.name);
   }
 
   function topValues(query: string, by: string): void {
     const base = query.trim().replace(/\s*\|\s*(take|limit)\s+\d+$/i, '');
-    openQuery(`${base}\n| summarize count() by ${by}\n| sort by count_ desc`);
+    // A key named count_ would take the count's name and the sort.
+    const n = by.split('=')[0].trim().toLowerCase() === 'count_' ? 'rows' : 'count_';
+    openQuery(`${base}\n| summarize ${n} = count() by ${by}\n| sort by ${n} desc`);
   }
 
-  /** Adds a clause to the query under the cursor and runs it. */
+  /** Adds a clause to the query whose results are shown and runs it. */
   function refine(clause: string): void {
-    const block = ed.appendToBlock(clause);
+    const block = ed.appendToBlock(clause, lastBlock);
     void run(block);
   }
 
@@ -329,13 +338,12 @@ function start(schema: Schema, initial: ChallengeState): void {
       if (e instanceof APIError && e.position) ed.showDiagnostic(diagnosticFor(block, e));
       results.message(text, true);
       histogram.set(null);
-      setMessage(h('span', { class: 'err' }, e instanceof APIError && e.status === 429 ? 'Too many queries at once; try again.' : 'Query failed'));
+      setMessage(h('span', { class: 'err' }, e instanceof APIError && e.status === 429 ? 'Rate limited' : 'Query failed'));
       updateDiag();
     } finally {
-      if (gen === generation) {
-        main.classList.remove('busy');
-        running = null;
-      }
+      // running stays set, so the next run also aborts this run's
+      // histogram queries.
+      if (gen === generation) main.classList.remove('busy');
     }
   }
 
@@ -458,7 +466,10 @@ function start(schema: Schema, initial: ChallengeState): void {
     for (const q of tasks.state?.questions ?? []) out.push({ group: 'Tasks', label: q.title, detail: q.solved ? 'solved' : 'task', run: () => tasks.open(q.id) });
     for (const x of hunts()) {
       out.push({ group: 'Hunts', label: x.name, detail: 'saved', run: () => openQuery(x.query) });
-      out.push({ group: 'Hunts', label: `delete: ${x.name}`, detail: 'saved', run: () => store.set(key('hunts'), hunts().filter(y => y.query !== x.query)) });
+      out.push({ group: 'Hunts', label: `delete: ${x.name}`, detail: 'saved', run: () => {
+        store.set(key('hunts'), hunts().filter(y => y.query !== x.query));
+        rail.refreshQueries();
+      } });
     }
     for (const q of store.get<string[]>(key('history'), [])) {
       out.push({ group: 'Hunts', label: q.replace(/\s*\n\s*/g, ' ').slice(0, 100), detail: 'recent', run: () => openQuery(q) });

@@ -276,3 +276,30 @@ test('the inspector closes from its button, Escape or the row', async ({ page })
   const text = await empty.boundingBox();
   expect(text!.y).toBeGreaterThanOrEqual(head!.y + head!.height - 1);
 });
+
+test('refining edits the query on screen, before its final take', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry | project host, score | take 2\n\nprint x = 1');
+  await page.locator('.cm-line').first().click();
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^2 rows/);
+  // The cursor moves to another query; the filter still goes to the first.
+  await page.locator('.cm-line').last().click();
+  await page.locator('.grow[data-r="0"] .gcell').first().click();
+  await page.locator('.node .ikey').getByText('host', { exact: true }).click();
+  await page.keyboard.press('-');
+  await expect(page.locator('.cm-content')).toContainText('| take 2');
+  const doc = await page.locator('.cm-content').innerText();
+  expect(doc).toMatch(/Telemetry \| project host, score\n\| where host != "[^"]+" \| take 2\W*\n\W*print x = 1$/);
+});
+
+test('sorts datetimes with fractions and timespans by value', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'datatable(t:datetime, s:timespan)[datetime(2024-01-01T00:00:00.5Z), 2d, datetime(2024-01-01T00:00:00Z), 23h, datetime(2024-01-01T00:00:01Z), -1h]');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^3 rows/);
+  await page.locator('.hcell', { hasText: /^t$/ }).click();
+  await expect(page.locator('.grow .gcell:first-child')).toHaveText(['2024-01-01 00:00:00.000', '2024-01-01 00:00:00.500', '2024-01-01 00:00:01.000']);
+  await page.locator('.hcell', { hasText: /^s$/ }).click();
+  await expect(page.locator('.grow .gcell:nth-child(2)')).toHaveText([/-01:00:00/, /^23:00:00/, /^2\.00:00:00/]);
+});
