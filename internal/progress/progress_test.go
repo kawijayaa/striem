@@ -3,6 +3,7 @@ package progress
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -106,5 +107,21 @@ func TestTooLong(t *testing.T) {
 	s, _ := Open(filepath.Join(t.TempDir(), "p.json"), challenge())
 	if _, err := s.Submit("q1", string(make([]byte, MaxAnswerLength+1)), time.Now()); err != ErrAnswerTooLong {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenEmptyProgressFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "progress.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path, Challenge{Questions: []Question{{ID: "q", AcceptedAnswers: []string{"a"}}}}); err != nil {
+		t.Fatalf("an empty file holds no progress: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path, Challenge{}); err == nil || !strings.Contains(err.Error(), "delete the file") {
+		t.Fatalf("a corrupt file explains itself: %v", err)
 	}
 }

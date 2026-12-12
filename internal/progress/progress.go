@@ -2,6 +2,7 @@
 package progress
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -168,11 +169,14 @@ func Open(path string, challenge Challenge) (*Store, error) {
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+	case err == nil && len(bytes.TrimSpace(raw)) == 0:
+		// An empty file holds no progress; saving is atomic, so this is
+		// only ever a file created by hand or by a broken volume.
 	case err != nil:
 		return nil, fmt.Errorf("read progress: %w", err)
 	default:
 		if err := json.Unmarshal(raw, &s.data); err != nil {
-			return nil, fmt.Errorf("decode progress %s: %w", path, err)
+			return nil, fmt.Errorf("decode progress %s: %w (fix or delete the file; deleting it resets all answers)", path, err)
 		}
 		if s.data.Questions == nil {
 			s.data.Questions = map[string]*record{}
