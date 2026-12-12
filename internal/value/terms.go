@@ -3,15 +3,44 @@ package value
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
-// Terms are the maximal runs of ASCII letters and digits and non-ASCII
-// bytes in a value's text, the units the has operators match. The term
-// index stores their hashes, with ASCII letters folded to lowercase.
+// Terms are the maximal runs of letters and digits in a value's text, the
+// units the has operators match. Letters and digits are Unicode ones, with
+// combining marks; bytes that are not valid UTF-8 count as letters. The
+// term index stores term hashes, with ASCII letters folded to lowercase.
 
-func termByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+// IsTermRune reports whether r belongs inside a term.
+func IsTermRune(r rune) bool {
+	if r < utf8.RuneSelf {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+	}
+	return r == utf8.RuneError || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
+}
+
+// decodeAt decodes the rune at text[i] without allocating.
+func decodeAt[T string | []byte](text T, i int) (rune, int) {
+	if c := text[i]; c < utf8.RuneSelf {
+		return rune(c), 1
+	}
+	var buf [utf8.UTFMax]byte
+	n := copy(buf[:], text[i:min(i+utf8.UTFMax, len(text))])
+	return utf8.DecodeRune(buf[:n])
+}
+
+// TermAt reports whether the rune starting at text[i] belongs in a term.
+func TermAt[T string | []byte](text T, i int) bool {
+	r, _ := decodeAt(text, i)
+	return IsTermRune(r)
+}
+
+// TermBefore reports whether the rune ending just before text[i] belongs
+// in a term.
+func TermBefore(text string, i int) bool {
+	r, _ := utf8.DecodeLastRuneInString(text[:i])
+	return IsTermRune(r)
 }
 
 const (
@@ -34,17 +63,20 @@ func TermHash(term []byte) uint64 {
 // eachTerm calls visit with the bounds of each term in text.
 func eachTerm[T string | []byte](text T, visit func(start, end int)) {
 	start := -1
-	for i := 0; i <= len(text); i++ {
-		if i < len(text) && termByte(text[i]) {
+	for i := 0; i < len(text); {
+		r, size := decodeAt(text, i)
+		if IsTermRune(r) {
 			if start < 0 {
 				start = i
 			}
-			continue
-		}
-		if start >= 0 {
+		} else if start >= 0 {
 			visit(start, i)
 			start = -1
 		}
+		i += size
+	}
+	if start >= 0 {
+		visit(start, len(text))
 	}
 }
 
@@ -82,7 +114,7 @@ func AppendJSONTerms(dst []uint64, data []byte, scratch []byte) ([]uint64, []byt
 				flush()
 				continue
 			}
-			if r >= 0x80 || r < 0x80 && termByte(byte(r)) {
+			if IsTermRune(rune(r)) && !(r >= 0xD800 && r <= 0xDFFF) {
 				token = utf8.AppendRune(token, rune(r))
 			} else {
 				flush()
@@ -90,7 +122,15 @@ func AppendJSONTerms(dst []uint64, data []byte, scratch []byte) ([]uint64, []byt
 		case c == '"':
 			flush()
 			inString = !inString
-		case termByte(c):
+		case c >= utf8.RuneSelf:
+			r, size := decodeAt(data, i)
+			if IsTermRune(r) {
+				token = append(token, data[i:i+size]...)
+			} else {
+				flush()
+			}
+			i += size - 1
+		case IsTermRune(rune(c)):
 			token = append(token, c)
 		default:
 			flush()

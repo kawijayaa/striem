@@ -327,7 +327,7 @@ func (q kvQuoting) find(text, key string) (string, bool) {
 		}
 		i += from
 		end := i + len(key)
-		if (i == 0 || !isAlnum(text[i-1])) && end < len(text) && (text[end] == '=' || text[end] == ':') {
+		if (i == 0 || !value.TermBefore(text, i)) && end < len(text) && (text[end] == '=' || text[end] == ':') {
 			rest := strings.TrimLeft(text[end+1:], " \t")
 			if n := q.quoted(rest); n > 0 {
 				return q.unquote(rest[:n]), true

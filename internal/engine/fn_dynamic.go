@@ -4,6 +4,7 @@ import (
 	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,7 +64,18 @@ func parseJSONValue(v any) any {
 func init() {
 	register("parse_json todynamic toobject parsejson", 1, 1, ret(value.Dynamic), func(a []any) any { return parseJSONValue(a[0]) })
 	register("dynamic_to_json", 1, 1, ret(value.String), func(a []any) any { return value.JSON(a[0]) })
-	registerPrepared("gettype", 1, 1, ret(value.String), func(_ *syntax.CallExpression, args []*cexpr) (func([]any) any, error) {
+	registerPrepared("gettype", 1, 1, ret(value.String), func(call *syntax.CallExpression, args []*cexpr) (func([]any) any, error) {
+		// Guids are held as strings; a guid-producing call names its type.
+		if inner, ok := call.Args[0].(*syntax.CallExpression); ok {
+			if name, _ := callName(inner); slices.Contains([]string{"guid", "toguid", "new_guid"}, strings.ToLower(name)) {
+				return func(a []any) any {
+					if a[0] == nil {
+						return "null"
+					}
+					return "guid"
+				}, nil
+			}
+		}
 		// Integers inside dynamic values report int when they fit 32 bits.
 		// Typed ints and guids are held as longs and strings, so those
 		// report their static type.

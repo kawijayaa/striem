@@ -198,6 +198,7 @@ func TestQueries(t *testing.T) {
 		{`print "İstanbul" contains "İstanbul", "İstanbul" has "İst", "x KELVIN" has "kelvin"`, "print_0:bool,print_1:bool,print_2:bool\ntrue|false|true"},
 		{`print d = dynamic({"p": "C:\\Windows\\System32", "c": "whoami\npowershell -enc"}) | project a = d has "powershell", b = d contains @"C:\Windows", c = d !contains @"C:\Windows", e = d startswith "C:"`, "a:bool,b:bool,c:bool,e:bool\ntrue|true|false|false"},
 		{`print x = 5 | where x<-1 or 2--1 == 3 | count`, "Count:long\n1"},
+		{`print "foo—bar" has "foo", "café-x" has "café", "cafés" has "café", "x日本語" has "日本語", gettype(guid(74be27de-1e4e-49d9-b579-fe0b331d3642)), gettype(new_guid())`, "print_0:bool,print_1:bool,print_2:bool,print_3:bool,print_4:string,print_5:string\ntrue|true|false|false|guid|guid"},
 		{`.show tables`, "TableName:string,DatabaseName:string,Folder:string,DocString:string\nLogs|striem||"},
 	}
 	for _, c := range cases {

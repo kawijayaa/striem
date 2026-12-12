@@ -170,10 +170,6 @@ func hasSuffixFold(s, t string) bool {
 	return len(s) >= len(t) && strings.EqualFold(s[len(s)-len(t):], t)
 }
 
-func isAlnum(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
-}
-
 // indexFold finds lowerTerm in s, comparing ASCII letters case-insensitively.
 func indexFold(s, lowerTerm string, from int) int {
 	n := len(lowerTerm)
@@ -242,16 +238,16 @@ func termSearch(s, term string, caseSensitive bool, needStart, needEnd bool) boo
 		s = strings.ToLower(s)
 		caseSensitive = true
 	}
-	startOK := !isAlnum(term[0])
-	endOK := !isAlnum(term[len(term)-1])
+	startOK := !value.TermAt(term, 0)
+	endOK := !value.TermBefore(term, len(term))
 	for from := 0; from <= len(s)-len(term); {
 		i := find(from)
 		if i < 0 {
 			return false
 		}
 		end := i + len(term)
-		before := !needStart || startOK || i == 0 || !isAlnum(s[i-1])
-		after := !needEnd || endOK || end == len(s) || !isAlnum(s[end])
+		before := !needStart || startOK || i == 0 || !value.TermBefore(s, i)
+		after := !needEnd || endOK || end == len(s) || !value.TermAt(s, end)
 		if before && after {
 			return true
 		}

@@ -14,6 +14,7 @@ func TestStoredMatchesAgreeWithPlainMatches(t *testing.T) {
 	seg := segment(t,
 		map[string]any{"a": "İstanbul", "r": math.Inf(1), "o": map[string]any{"p": `C:\Windows\System32`, "c": "whoami\npowershell -enc"}},
 		map[string]any{"a": "\u212Aelvin", "r": 2.5, "o": map[string]any{"p": "x"}},
+		map[string]any{"a": "foo—bar café naïve", "r": 1.0, "o": map[string]any{"p": "foo—bar", "q": []any{"日本語—テスト"}}},
 	)
 	c := New([]Dataset{{Name: "d", Table: "T", Source: "s", Segment: seg}})
 	count := func(q string) int64 {
@@ -28,6 +29,7 @@ func TestStoredMatchesAgreeWithPlainMatches(t *testing.T) {
 		`a contains_cs "İstanbul"`, `a has_cs "İstanbul"`, `a startswith "İst"`, `a has "İstanbul"`,
 		`a startswith "\u212Aelvin"`, `a contains_cs "\u212Aelvin"`,
 		`r contains "infinity"`, `RawData contains "infinity"`,
+		`a has "foo"`, `a has "bar"`, `a has "café"`, `a has "caf"`, `a has "naïve"`, `o has "foo"`, `o has "日本語"`, `RawData has "テスト"`,
 		`RawData !startswith "a"`, `RawData startswith "x"`, `RawData endswith "}"`,
 		`o has "powershell"`, `o contains @"C:\Windows"`, `o !contains @"C:\Windows"`, `RawData has "powershell"`,
 	} {
