@@ -342,7 +342,12 @@ func (s *Server) query(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := engine.Run(ctx, d.Catalog, request.Query, engine.Options{Now: s.now(), TimeRange: tr, ResultRows: ResultLimit, MaxBytes: s.queryBytes})
 	if err != nil {
-		s.writeQueryError(w, err)
+		// Errors can quote data (assert, regex text built from toscalar),
+		// so they count against the budget too.
+		n := s.writeQueryError(w, err)
+		if s.results.spend(client, n, time.Now()) {
+			s.logger.Warn("client used up its result budget; it may be copying data out", "client", client, "budgetBytes", s.resultBudgetBytes(), "window", resultBudgetWindow.String())
+		}
 		return
 	}
 	body, truncation := encodeResult(result, time.Since(started))
@@ -377,14 +382,20 @@ var errQueryTimeout = &engine.Error{Message: "query exceeded the 5-second time l
 // writeQueryError explains why a query failed. Failures the query causes
 // itself are logged only at debug level, so a client repeating them cannot
 // flood the logs; internal errors are logged at a bounded rate.
-func (s *Server) writeQueryError(w http.ResponseWriter, err error) {
+// maxErrorBytes bounds a query error message. Some errors quote values
+// (assert's message, an invalid regular expression built from data), so an
+// unbounded message would carry data past the result limits.
+const maxErrorBytes = 1024
+
+// writeQueryError writes err for the player and returns the bytes written.
+func (s *Server) writeQueryError(w http.ResponseWriter, err error) int {
 	var queryError *engine.Error
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		queryError = errQueryTimeout
 	case errors.Is(err, context.Canceled):
 		writeError(w, http.StatusBadRequest, "query was canceled", nil)
-		return
+		return 0
 	case errors.As(err, &queryError):
 	default:
 		if strings.HasPrefix(err.Error(), "internal error") {
@@ -392,14 +403,28 @@ func (s *Server) writeQueryError(w http.ResponseWriter, err error) {
 				s.logger.Error("query failed", "error", err)
 			}
 			writeError(w, http.StatusInternalServerError, "query could not be executed", nil)
-			return
+			return 0
 		}
 		// Limits and runtime failures carry messages meant for the player.
 		queryError = &engine.Error{Message: err.Error()}
 	}
 	s.logger.Debug("query stopped", "error", err)
 	line, column := max(queryError.Span.Line, 1), max(queryError.Span.Column, 1)
-	writeError(w, http.StatusBadRequest, queryError.Message, map[string]int{"line": line, "column": column})
+	message := truncateUTF8(queryError.Message, maxErrorBytes)
+	writeError(w, http.StatusBadRequest, message, map[string]int{"line": line, "column": column})
+	return len(message) + 64
+}
+
+// truncateUTF8 cuts s to at most n bytes on a rune boundary, marking the cut.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 // encodeResult writes the query response by hand, since results can be

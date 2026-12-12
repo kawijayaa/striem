@@ -98,3 +98,20 @@ func TestResultSizeDropsOversizedRow(t *testing.T) {
 		t.Fatalf("%.300s", w.Body)
 	}
 }
+
+func TestQueryErrorsAreBoundedAndCharged(t *testing.T) {
+	s := newServer(t, true)
+	s.SetResultBudget(3000)
+	h := s.Handler()
+	// assert quotes its message: a whole column could ride along in it.
+	w := post(h, "/api/query", `{"query":"print assert(false, strrep('x', 100000))"}`)
+	if w.Code != 400 || w.Body.Len() > 2*maxErrorBytes || !strings.Contains(w.Body.String(), "…") {
+		t.Fatalf("%d, %d bytes: %.200s", w.Code, w.Body.Len(), w.Body)
+	}
+	for range 3 {
+		w = post(h, "/api/query", `{"query":"print assert(false, strrep('x', 100000))"}`)
+	}
+	if w.Code != 429 {
+		t.Fatalf("errors must count against the budget: %d %.200s", w.Code, w.Body)
+	}
+}
