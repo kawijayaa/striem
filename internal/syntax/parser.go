@@ -107,7 +107,12 @@ func Parse(source string) (*Script, []ParseError) {
 			continue
 		}
 		statement, statementErrs := parseStatement(part)
-		errs = append(errs, statementErrs...)
+		for _, e := range statementErrs {
+			// The lexer already reported invalid characters.
+			if !invalidAt(tokens, e.Span.Offset) {
+				errs = append(errs, e)
+			}
+		}
 		if statement != nil {
 			script.Statements = append(script.Statements, statement)
 		}
@@ -937,4 +942,13 @@ func stripQueryHints(tokens []Token) []Token {
 		result = append(result, tokens[i])
 	}
 	return result
+}
+
+func invalidAt(tokens []Token, offset int) bool {
+	for _, t := range tokens {
+		if t.Kind == InvalidToken && t.Span.Offset == offset {
+			return true
+		}
+	}
+	return false
 }

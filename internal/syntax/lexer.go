@@ -97,6 +97,10 @@ func (l *lexer) scanToken() {
 	case strings.ContainsRune("+-*/%=<>!", r):
 		l.emit(OperatorToken)
 	default:
+		// A run of invalid characters is one error.
+		l.advanceWhile(func(r rune) bool {
+			return !unicode.IsSpace(r) && !isIdentifierStart(r) && !isDigit(r) && !strings.ContainsRune("()[]{},.;|:@+-*/%=<>!\"'`", r)
+		})
 		l.emit(InvalidToken)
 		l.fail("invalid character")
 	}
