@@ -212,9 +212,13 @@ func parsePipeline(tokens []Token) (*Pipeline, []ParseError) {
 	}
 
 	pipeline.Source, errs = parseSource(parts[0])
+	// next is the index of the pipe before each part, to point errors at it.
+	next := len(parts[0])
 	for _, part := range parts[1:] {
+		pipe := tokens[next]
+		next += 1 + len(part)
 		if len(part) == 0 {
-			errs = append(errs, ParseError{Code: "KQLP0202", Message: "missing query operator after pipe", Span: pipeline.Span})
+			errs = append(errs, ParseError{Code: "KQLP0202", Message: "missing query operator after pipe", Span: pipe.Span})
 			continue
 		}
 		op, opErrs := parseOperator(part)

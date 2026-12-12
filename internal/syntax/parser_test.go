@@ -284,3 +284,10 @@ func TestQuotedLetDeclarationAndRoot(t *testing.T) {
 		t.Fatalf("root=%#v", index.Value)
 	}
 }
+
+func TestDanglingPipeErrorPointsAtThePipe(t *testing.T) {
+	_, errs := Parse("Security\n| take 1\n|")
+	if len(errs) != 1 || errs[0].Span.Line != 3 || errs[0].Span.Column != 1 {
+		t.Fatalf("errors = %+v, want one at 3:1", errs)
+	}
+}
