@@ -130,11 +130,11 @@ export class Editor {
     return blockAt(state.doc.toString(), sel.head);
   }
 
-  private run(view: EditorView): void {
+  private run(_view: EditorView): void {
     this.completer.close();
     const block = this.current();
-    if (block.text.trim()) {
-      view.dispatch({ effects: setDiagnostic.of(null) });
+    if (hasCode(block.text)) {
+      this.showDiagnostic(null);
       this.options.onRun(block);
     }
   }
@@ -147,7 +147,7 @@ export class Editor {
   private async validateNow(): Promise<void> {
     this.validation?.abort();
     const block = this.current();
-    if (!block.text.trim()) {
+    if (!hasCode(block.text)) {
       this.showDiagnostic(null);
       return;
     }
@@ -181,7 +181,10 @@ export class Editor {
     let offset = 0;
     for (let i = 0; i < Math.min(line - 1, lines.length - 1); i++) offset += lines[i].length + 1;
     const lineText = lines[Math.min(line, lines.length) - 1] ?? '';
-    const col = Math.min(Math.max(column - 1, 0), lineText.length);
+    // The server counts columns in characters; an emoji is two UTF-16
+    // units here.
+    const chars = [...lineText];
+    const col = Math.min(chars.slice(0, Math.max(column - 1, 0)).join('').length, lineText.length);
     let end = col;
     while (end < lineText.length && /[\w.-]/.test(lineText[end])) end++;
     if (end === col) end = Math.min(col + 1, lineText.length);
@@ -226,6 +229,9 @@ export class Editor {
 
   insert(text: string): void {
     const sel = this.view.state.selection.main;
+    // Keep a name apart from a word or number it would join.
+    const before = this.view.state.sliceDoc(Math.max(sel.from - 1, 0), sel.from);
+    if (/[\w)\]'"]/.test(before) && /^[\w\[]/.test(text)) text = ' ' + text;
     this.view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length } });
     this.view.focus();
   }
@@ -494,4 +500,9 @@ function rank(label: string, word: string): number {
 
 function identifier(name: string): string {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `['${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`;
+}
+
+/** Whether text holds anything but blank lines and // comments. */
+export function hasCode(text: string): boolean {
+  return text.split('\n').some(l => l.trim() && !l.trim().startsWith('//'));
 }

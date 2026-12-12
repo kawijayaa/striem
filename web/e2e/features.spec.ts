@@ -303,3 +303,61 @@ test('sorts datetimes with fractions and timespans by value', async ({ page }) =
   await page.locator('.hcell', { hasText: /^s$/ }).click();
   await expect(page.locator('.grow .gcell:nth-child(2)')).toHaveText([/-01:00:00/, /^23:00:00/, /^2\.00:00:00/]);
 });
+
+test('errors after emoji point at the right word, and clear on a good run', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'print s = "😀😀", t = nosuch');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.cm-diag')).toHaveText('nosuch');
+  await setQuery(page, 'print a = 1');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row/);
+  await expect(page.locator('.cm-diag')).toHaveCount(0);
+  await expect(page.locator('.sdiag')).toHaveText('');
+});
+
+test('a comment-only block does not run', async ({ page }) => {
+  await open(page);
+  await setQuery(page, '// just a note');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).not.toHaveText(/failed/i);
+  await expect(page.locator('.cm-diag')).toHaveCount(0);
+});
+
+test('summarized results hide the histogram', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry | summarize n = count() by bin(TimeGenerated, 1h)');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/row/);
+  await expect(page.locator('.histogram')).toBeHidden();
+});
+
+test('the run button stops a running query', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'range x from 1 to 19000000 step 1 | extend y = hash_sha256(tostring(x)) | summarize count() by substring(y, 0, 1)');
+  await page.keyboard.press('Control+Enter');
+  const run = page.getByRole('button', { name: /Stop/ });
+  await expect(run).toBeVisible();
+  await run.click();
+  await expect(page.locator('.status .smsg')).toHaveText('Stopped');
+  await expect(page.getByRole('button', { name: /Run/ }).first()).toBeVisible();
+});
+
+test('the selected field value stays clear of its actions', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await setQuery(page, 'Telemetry');
+  await page.keyboard.press('Control+Enter');
+  await page.locator('.grow[data-r="0"] .gcell').first().click();
+  const node = page.locator('.node.active');
+  const value = (await node.locator('.ival').boundingBox())!;
+  const actions = (await node.locator('.iact').boundingBox())!;
+  expect(value.x + value.width).toBeLessThanOrEqual(actions.x + 1);
+});
+
+test('a field inserted after a word is kept apart from it', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Telemetry\n| take 100');
+  await page.locator('.rail').getByText('host', { exact: true }).first().click();
+  await expect(page.locator('.cm-content')).toContainText('| take 100 host');
+});

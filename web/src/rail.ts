@@ -160,9 +160,10 @@ export class Rail {
         children.replaceChildren(...(found.length
           ? found.map(k => this.field(t, column, [...keys, k.name], k.type, valueLetter[k.type] ?? '?', k.type === 'dictionary'))
           : [h('li', { class: 'rnone' }, 'No keys in the sample.')]));
-      }, () => {
+      }, (e: unknown) => {
         loaded = false;
-        children.replaceChildren(h('li', { class: 'rnone' }, 'Could not load keys.'));
+        const limited = (e as { status?: number } | null)?.status === 429;
+        children.replaceChildren(h('li', { class: 'rnone' }, limited ? 'Rate limited; collapse and expand to retry.' : 'Could not load keys.'));
       });
     };
     const toggle = () => children.hidden ? expand() : set(false);

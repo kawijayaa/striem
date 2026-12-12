@@ -149,6 +149,9 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .iact{display:none;position:absolute;right:8px;top:3px;gap:2px;padding-left:8px;background:var(--bg)}
 .node:hover .iact button,.node.active .iact button{background:var(--bg2)}
 .node:hover .iact,.node.active .iact{display:flex}
+/* The selected field always shows its actions; keep its value clear of them. */
+.node.active .ival:not(.long){margin-right:112px}
+@container (max-width:380px){.node.active .ival:not(.long){margin-right:0}}
 .iact button{width:20px;line-height:18px;color:var(--fg3);border:1px solid var(--line);border-radius:3px;font:12px var(--mono);text-align:center}
 .iact button:hover{color:var(--fg);border-color:var(--fg3)}
 

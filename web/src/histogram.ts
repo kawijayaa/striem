@@ -80,7 +80,7 @@ export class Histogram {
     if (bins) {
       let total = 0;
       for (const n of bins.counts.values()) total += n;
-      this.el.setAttribute('aria-label', `${count(total)} events from ${iso(bins.start)} to ${iso(bins.end)}`);
+      this.el.setAttribute('aria-label', `${count(total)} event${total === 1 ? '' : 's'} from ${iso(bins.start)} to ${iso(bins.end)}`);
     }
     this.draw();
   }

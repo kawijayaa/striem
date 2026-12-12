@@ -84,8 +84,17 @@ function start(schema: Schema, initial: ChallengeState): void {
     h('span', { class: 'name' }, schema.challengeName), taskButton, flagButton, h('span', { class: 'fill' }),
     h('button', { type: 'button', class: 'kbd', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() }, 'Search  Ctrl K'),
     menuButton('Settings ▾', { class: 'kbd', title: 'Settings' }, () => settingsItems()));
+  // While a query runs, the Run button stops it.
+  const runButton = h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, '▶ Run');
+  let busy = false;
+  const setBusy = (on: boolean) => {
+    busy = on;
+    main.classList.toggle('busy', on);
+    runButton.textContent = on ? '■ Stop' : '▶ Run';
+    runButton.title = on ? 'Stop the running query (Esc)' : 'Run the query under the cursor (Ctrl+Enter)';
+  };
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
-    h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => ed.runCurrent() }, '▶ Run'),
+    runButton,
     rangeButton, h('span', { class: 'fill' }),
     h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'));
 
@@ -151,6 +160,11 @@ function start(schema: Schema, initial: ChallengeState): void {
   editorWrap.style.height = `${store.get('editorHeight', 200)}px`;
 
   let saveTimer = 0;
+  // Edits not yet saved are written when the page goes away.
+  let pendingDoc: string | null = null;
+  window.addEventListener('pagehide', () => {
+    if (pendingDoc !== null) store.set(key('doc'), pendingDoc);
+  });
   const firstTable = schema.tables[0]?.name;
   const ed = new Editor(editorWrap, {
     doc: store.get(key('doc'), firstTable ? `${kqlName(firstTable)}\n| take 100` : 'print "hello"'),
@@ -159,6 +173,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     onChange: doc => {
       clearTimeout(saveTimer);
       saveTimer = window.setTimeout(() => store.set(key('doc'), doc), 300);
+      pendingDoc = doc;
       updateDiag();
     },
     onCursor: (line, col) => {
@@ -317,7 +332,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     const gen = ++generation;
     lastBlock = block;
     setMessage('Running…');
-    main.classList.add('busy');
+    setBusy(true);
     try {
       const result = await api.query(block.text, timeRange, controller.signal);
       if (gen !== generation) return;
@@ -343,14 +358,23 @@ function start(schema: Schema, initial: ChallengeState): void {
     } finally {
       // running stays set, so the next run also aborts this run's
       // histogram queries.
-      if (gen === generation) main.classList.remove('busy');
+      if (gen === generation) setBusy(false);
     }
+  }
+
+  /** Stops the running query, keeping the results on screen. */
+  function cancel(): void {
+    running?.abort();
+    generation++;
+    setBusy(false);
+    setMessage('Stopped');
   }
 
   async function updateHistogram(block: Block, result: QueryResult, gen: number, signal: AbortSignal): Promise<void> {
     const columns = result.columns;
     const k = [columns.findIndex(c => c.type === 'datetime' && /^(TimeGenerated|Timestamp|timestamp|time)$/.test(c.name)), columns.findIndex(c => c.type === 'datetime')].find(i => i >= 0) ?? -1;
-    if (k < 0 || !result.rows.length) return histogram.set(null);
+    // Rows of a summarize are not events; counting them would mislead.
+    if (k < 0 || !result.rows.length || aggregated(block.text)) return histogram.set(null);
     if (!result.truncated) {
       const times = result.rows.map(r => Date.parse(String(r[k]))).filter(Number.isFinite);
       return histogram.set(binTimes(times));
@@ -514,6 +538,8 @@ function start(schema: Schema, initial: ChallengeState): void {
       ed.focus();
     } else if (e.key === 'Escape' && tasks.isOpen) {
       tasks.close();
+    } else if (e.key === 'Escape' && busy) {
+      cancel();
     }
   });
 
@@ -531,3 +557,9 @@ function short(iso: string): string {
 }
 
 void boot();
+
+/** Whether the query's results are aggregates rather than events. */
+function aggregated(query: string): boolean {
+  const code = query.replace(/@?"(?:[^"\\\n]|\\.)*"|@?'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*/g, '""');
+  return /\|\s*(summarize|count|make-series|distinct|top-nested|top-hitters|evaluate)\b/i.test(code);
+}
