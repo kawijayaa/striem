@@ -9,7 +9,7 @@ import { menuButton, type MenuItem } from './menu';
 import { blockAt, type Block } from './kql';
 import { Palette, type Command } from './palette';
 import { Rail, type NestedKey } from './rail';
-import { Results, toCSV, toJSON } from './results';
+import { Results } from './results';
 import { Tasks } from './tasks';
 
 type Hunt = { name: string; query: string };
@@ -87,11 +87,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
     h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => ed.runCurrent() }, '▶ Run'),
     rangeButton, h('span', { class: 'fill' }),
-    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
-    menuButton('Export ▾', { class: 'btn', title: 'Export the results' }, () => [
-      { label: 'Copy as CSV', run: copyCSV },
-      { label: 'Copy as JSON', run: copyJSON },
-    ]));
+    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'));
 
   // Status line.
   const statusLeft = h('span', { class: 'smsg', role: 'status', 'aria-live': 'polite' });
@@ -373,11 +369,6 @@ function start(schema: Schema, initial: ChallengeState): void {
     rail.refreshQueries();
   }
 
-  function copyCSV(): void {
-    const r = results.result;
-    if (r.columns.length) void copy(toCSV(r.columns, r.rows));
-  }
-
   function saveHunt(): void {
     const query = ed.current().text.trim();
     if (!query) return;
@@ -385,11 +376,6 @@ function start(schema: Schema, initial: ChallengeState): void {
     store.set(key('hunts'), [{ name, query }, ...hunts().filter(x => x.query !== query)]);
     say('Saved. Find it under Queries in the left rail.');
     rail.refreshQueries();
-  }
-
-  function copyJSON(): void {
-    const r = results.result;
-    if (r.columns.length) void copy(toJSON(r.columns, r.rows));
   }
 
   /** The time ranges, ending at the deployment's last event. */
@@ -437,8 +423,6 @@ function start(schema: Schema, initial: ChallengeState): void {
     const out: Command[] = [];
     const action = (label: string, run: () => void, detail?: string) => out.push({ group: 'Actions', label, run, detail });
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
-    action('Copy results as CSV', copyCSV);
-    action('Copy results as JSON', copyJSON);
     action('Save query as hunt', saveHunt);
     action('Open tasks', () => tasks.open(), 't');
     action('Toggle rail', toggleRail, 'Ctrl+B');

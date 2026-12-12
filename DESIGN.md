@@ -12,7 +12,7 @@ CTF investigation.
 - **Task drawer:** when the challenge is complete it opens with a flag
   panel above the tasks: the flag large and selectable, and a focused
   Copy flag button. The pill reopens it.
-- **Query toolbar:** Run, the time range, Save (as a hunt) and Copy CSV.
+- **Query toolbar:** Run, the time range and Save (as a hunt).
 - **Rail (Ctrl+B):** tables with row counts, then the current table's
   fields with one-letter types: `s` string, `l` long/int, `r` real,
   `d` datetime, `t` timespan, `b` bool, `{` dynamic, `g` guid. The current
@@ -40,7 +40,7 @@ CTF investigation.
 - **Status line:** rows, server time, truncation, time range, the current
   diagnostic, cursor position.
 - **Palette (Ctrl+K):** tables, fields, hunts (saved and recent), tasks,
-  time ranges and actions: copy as CSV or JSON, save hunt, theme, vim.
+  time ranges and actions: save hunt, theme, vim.
 - Focus: Alt+1 editor, Alt+2 results, Alt+3 inspector, `/` editor,
   `t` tasks.
 

@@ -28,8 +28,7 @@ interface before compiling. For interface work, keep the server on port 18081
 - **Ctrl+Enter** (or Shift+Enter) runs the query under the cursor: blank lines
   separate queries in one editor. A selection runs on its own.
 - **Ctrl+K** opens the palette: tables, fields, saved and recent hunts, tasks,
-  time ranges and actions (copy results as CSV or JSON, save the hunt, theme,
-  vim mode).
+  time ranges and actions (save the hunt, theme, vim mode).
 - **Ctrl+B** toggles the schema rail. **t** opens the tasks, **/** the
   editor; **Alt+1/2/3** focus the editor, results and inspector.
 - In the results, arrows or `hjkl` move, Enter opens the row, `c` copies a

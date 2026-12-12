@@ -266,16 +266,3 @@ function compare(x: unknown, y: unknown, numeric: boolean): number {
   const b = typeof y === 'string' ? y : JSON.stringify(y);
   return a < b ? -1 : a > b ? 1 : 0;
 }
-
-/** CSV of a result, quoted per RFC 4180. */
-export function toCSV(columns: Column[], rows: unknown[][]): string {
-  const quote = (s: string) => (/[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
-  const lines = [columns.map(c => quote(c.name)).join(',')];
-  for (const row of rows) lines.push(row.map(v => quote(plain(v))).join(','));
-  return lines.join('\r\n');
-}
-
-/** A JSON array of row objects. */
-export function toJSON(columns: Column[], rows: unknown[][]): string {
-  return JSON.stringify(rows.map(row => Object.fromEntries(columns.map((c, k) => [c.name, row[k] ?? null]))), null, 2);
-}
