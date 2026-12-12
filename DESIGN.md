@@ -13,7 +13,8 @@ CTF investigation.
   panel above the tasks: the flag large and selectable, and a focused
   Copy flag button. The pill reopens it.
 - **Query toolbar:** Run, the time range and Save (as a hunt).
-- **Rail (Ctrl+B):** tables with row counts, then the current table's
+- **Rail (Ctrl+B):** tables with row counts (a click writes
+  `Table | take 100` without running it), then the current table's
   fields with one-letter types: `s` string, `l` long/int, `r` real,
   `d` datetime, `t` timespan, `b` bool, `{` dynamic, `g` guid. The current
   table follows the query under the cursor. Hovering a field shows `top`,

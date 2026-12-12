@@ -133,7 +133,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   const keyCache = new Map<string, Promise<NestedKey[]>>();
   const tasks = new Tasks(state => renderTask(state), text => void copy(text));
   const rail = new Rail(schema, {
-    openTable: name => openQuery(`${kqlName(name)}\n| take 100`),
+    openTable: name => openQuery(`${kqlName(name)}\n| take 100`, false),
     insert: text => editor?.insert(text),
     queries: () => ({ saved: hunts(), recent: store.get<string[]>(key('history'), []) }),
     openQuery: q => openQuery(q),
@@ -245,7 +245,9 @@ function start(schema: Schema, initial: ChallengeState): void {
   }
 
   /** Opens a query as a new block at the end of the editor and runs it. */
-  function openQuery(text: string): void {
+  /** Appends text as a new query and puts the cursor at its end; runs it
+   * unless run is false, as for tables, which the player usually refines first. */
+  function openQuery(text: string, run = true): void {
     const doc = ed.text;
     const prefix = doc.trim() ? (doc.endsWith('\n\n') ? '' : doc.endsWith('\n') ? '\n' : '\n\n') : '';
     const from = doc.trim() ? doc.length + prefix.length : 0;
@@ -255,7 +257,7 @@ function start(schema: Schema, initial: ChallengeState): void {
       scrollIntoView: true,
     });
     ed.focus();
-    ed.runCurrent();
+    if (run) ed.runCurrent();
   }
 
   /** Opens a query counting the values of by over query's rows, ignoring
@@ -446,7 +448,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     }
     out.push({ group: 'Time', label: 'time: all', run: () => setRange(null, true), detail: timeRange ? 'clear the range' : 'current' });
     for (const t of schema.tables) {
-      out.push({ group: 'Tables', label: t.name, detail: `${count(t.rows)} rows`, run: () => openQuery(`${kqlName(t.name)}\n| take 100`) });
+      out.push({ group: 'Tables', label: t.name, detail: `${count(t.rows)} rows`, run: () => openQuery(`${kqlName(t.name)}\n| take 100`, false) });
     }
     for (const q of tasks.state?.questions ?? []) out.push({ group: 'Tasks', label: q.title, detail: q.solved ? 'solved' : 'task', run: () => tasks.open(q.id) });
     for (const x of hunts()) {

@@ -102,10 +102,23 @@ test('palette opens tables and switches the theme', async ({ page }) => {
   await page.keyboard.type('theme');
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).toHaveAttribute('data-theme', /dark|light/);
+  // Opening a table writes its query without running it.
+  await setQuery(page, 'print x = 1');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row/);
+  let runs = 0;
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/query') runs++; });
   await page.keyboard.press('Control+k');
   await page.keyboard.type('Telemetry');
   await page.keyboard.press('Enter');
   await expect(page.locator('.cm-content')).toContainText('Telemetry| take 100');
+  await page.getByRole('list', { name: 'Tables' }).getByRole('button', { name: /^Events/ }).click();
+  await expect(page.locator('.cm-content')).toContainText('Events| take 100');
+  await page.waitForTimeout(500);
+  expect(runs).toBe(0);
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row/);
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^3 rows/);
   await page.keyboard.press('Control+k');
   await page.keyboard.press('Escape');
   await expect(page.locator('.palette')).toBeHidden();
