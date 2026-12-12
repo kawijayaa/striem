@@ -112,7 +112,9 @@ datasets:
 - Several datasets may share a `table`; `Events` is reserved for the union of
   all of them. Every table has `TimeGenerated`, `Source` and `RawData`, plus
   a column per top-level field. JSON held in strings, such as CSV cells or
-  `AuditData`, is parsed, so `AuditData.ClientIP` works directly.
+  `AuditData`, is parsed, so `AuditData.ClientIP` works directly. Other
+  CSV cells stay strings, since CSV has no types: convert numbers in the
+  query, as in `sort by tolong(Bytes) desc`.
 - `timestampPath` and `sourcePath` are dotted paths; write a dot inside a
   key as `\.`, as in `host\.name`. A record without a valid
   timestamp fails the import unless the dataset sets
