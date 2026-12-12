@@ -151,24 +151,27 @@ export class Results {
 
   private toggleSort(k: number): void {
     const selectedRow = this.selected >= 0 ? this.order[this.selected] : -1;
+    const activeRow = this.order[this.active.row] ?? -1;
     if (this.sort?.column !== k) this.sort = { column: k, desc: false };
     else if (!this.sort.desc) this.sort = { column: k, desc: true };
     else this.sort = null;
     this.order = this.rows.map((_, i) => i);
     if (this.sort) {
       const { column, desc } = this.sort;
-      const numeric = isNumeric(this.columns[column].type);
+      const type = this.columns[column].type;
       this.order.sort((a, b) => {
         const x = this.rows[a][column];
         const y = this.rows[b][column];
         // Nulls sort last either way.
         if (x === null || x === undefined) return y === null || y === undefined ? a - b : 1;
         if (y === null || y === undefined) return -1;
-        const c = compare(x, y, numeric);
+        const c = compare(x, y, type);
         return (desc ? -c : c) || a - b;
       });
     }
     if (selectedRow >= 0) this.selected = this.order.indexOf(selectedRow);
+    // Keyboard movement continues from the same row in its new place.
+    if (activeRow >= 0) this.active = { ...this.active, row: this.order.indexOf(activeRow) };
     this.renderHead();
     this.draw();
   }
@@ -269,15 +272,42 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function compare(x: unknown, y: unknown, numeric: boolean): number {
-  if (numeric) {
+function compare(x: unknown, y: unknown, type: string): number {
+  if (isNumeric(type)) {
     const a = Number(typeof x === 'object' ? String(x) : x);
     const b = Number(typeof y === 'object' ? String(y) : y);
     if (Number.isNaN(a) || Number.isNaN(b)) return Number.isNaN(a) ? (Number.isNaN(b) ? 0 : 1) : -1;
     return a - b;
   }
   if (typeof x === 'boolean' && typeof y === 'boolean') return Number(x) - Number(y);
+  if (typeof x === 'number' && typeof y === 'number') return x - y;
+  if (type === 'datetime' && typeof x === 'string' && typeof y === 'string') {
+    const a = sortableDatetime(x);
+    const b = sortableDatetime(y);
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  if (type === 'timespan' && typeof x === 'string' && typeof y === 'string') {
+    const a = timespanTicks(x);
+    const b = timespanTicks(y);
+    if (!Number.isNaN(a) && !Number.isNaN(b)) return a - b;
+  }
   const a = typeof x === 'string' ? x : JSON.stringify(x);
   const b = typeof y === 'string' ? y : JSON.stringify(y);
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** A datetime as text whose order is its time order: the server drops a
+ * zero fraction, and "." sorts before "Z", so fractions are padded. */
+function sortableDatetime(s: string): string {
+  const m = /^(.*?\d\d:\d\d:\d\d)(?:\.(\d+))?Z?$/.exec(s);
+  return m ? `${m[1]}.${(m[2] ?? '').padEnd(7, '0')}` : s;
+}
+
+/** A timespan such as -1.02:03:04.5 in ticks, or NaN. */
+function timespanTicks(s: string): number {
+  const m = /^(-)?(?:(\d+)\.)?(\d+):(\d+):(\d+)(?:\.(\d+))?$/.exec(s);
+  if (!m) return NaN;
+  const [, sign, d = '0', h, mi, se, f = ''] = m;
+  const ticks = ((Number(d) * 24 + Number(h)) * 60 + Number(mi)) * 60 * 1e7 + Number(se) * 1e7 + Number(f.padEnd(7, '0').slice(0, 7));
+  return sign ? -ticks : ticks;
 }
