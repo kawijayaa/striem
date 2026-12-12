@@ -20,6 +20,7 @@ export type InspectorActions = {
   addColumn: (clause: string) => void;
   copy: (text: string) => void;
   topValues: (by: string) => void;
+  close: () => void;
 };
 
 export class Inspector {
@@ -38,7 +39,8 @@ export class Inspector {
     this.emptyButton = h('button', { type: 'button', class: 'iempty', title: 'Show or hide empty fields (e)', onclick: () => this.toggleEmpty() });
     this.el = h('aside', { class: 'inspector', 'aria-label': 'Inspector' },
       h('div', { class: 'ihead' }, h('span', {}, 'Details'), this.emptyButton, h('span', { class: 'fill' }),
-        h('span', { class: 'keys', title: 'include, exclude, copy, add column, top values' }, '= - c p v')),
+        h('span', { class: 'keys', title: 'include, exclude, copy, add column, top values' }, '= - c p v'),
+        h('button', { type: 'button', class: 'iclose', title: 'Close (Esc)', 'aria-label': 'Close details', onclick: () => this.actions.close() }, '×')),
       this.list);
     this.list.addEventListener('keydown', e => this.key(e));
     this.list.addEventListener('click', e => {
@@ -103,7 +105,9 @@ export class Inspector {
     this.active = Math.min(this.active, Math.max(0, this.nodes.length - 1));
     this.list.replaceChildren(...this.nodes.map((n, i) => {
       const expandable = !!n.value && typeof n.value === 'object' && !isRaw(n.value);
-      const value = h('span', { class: 'ival' });
+      // Long strings wrap in full on the active field, so they can be read.
+      const long = typeof n.value === 'string' && (n.value.length > 60 || n.value.includes('\n'));
+      const value = h('span', { class: long ? 'ival long' : 'ival' });
       if (n.value === null || n.value === undefined) value.append(h('span', { class: 'dim' }, 'null'));
       else if (n.value === '') value.append(h('span', { class: 'dim' }, '""'))
       else if (typeof n.value === 'object') renderJSON(value, n.value, 200);
@@ -155,6 +159,7 @@ export class Inspector {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const n = this.nodes[this.active];
     switch (e.key) {
+      case 'Escape': this.actions.close(); e.preventDefault(); return;
       case 'ArrowDown': case 'j': this.active = Math.min(this.nodes.length - 1, this.active + 1); break;
       case 'ArrowUp': case 'k': this.active = Math.max(0, this.active - 1); break;
       case 'ArrowRight': case 'l': this.toggle(true); break;

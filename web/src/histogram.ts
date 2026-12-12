@@ -124,7 +124,8 @@ export class Histogram {
     const x = e.clientX - this.el.getBoundingClientRect().left;
     const b = this.bins;
     const t = Math.floor(this.timeAt(x) / b.step) * b.step;
-    this.tip.textContent = `${iso(t)}  ${count(b.counts.get(t) ?? 0)}`;
+    const n = b.counts.get(t) ?? 0;
+    this.tip.textContent = `${iso(t)} · ${count(n)} ${n === 1 ? 'row' : 'rows'}`;
     this.tip.hidden = false;
     const left = Math.min(Math.max(0, x + 8), this.el.clientWidth - this.tip.offsetWidth);
     this.tip.style.left = `${left}px`;

@@ -25,7 +25,7 @@ export function menuButton(label: string, attrs: Record<string, string>, items: 
 function open(button: HTMLButtonElement, items: MenuItem[]): void {
   openMenu?.close(false);
   const entries: HTMLButtonElement[] = [];
-  let first = 0;
+  let first = -1;
   const menu = h('div', { class: 'menu', role: 'menu', 'aria-label': button.title || button.textContent || 'Menu' });
   for (const item of items) {
     if (item === 'separator') {
@@ -42,7 +42,7 @@ function open(button: HTMLButtonElement, items: MenuItem[]): void {
       close(true);
       item.run();
     });
-    if (item.checked) first = entries.length;
+    if (item.checked && first < 0) first = entries.length;
     entries.push(entry);
     menu.append(entry);
   }
@@ -69,15 +69,22 @@ function open(button: HTMLButtonElement, items: MenuItem[]): void {
   const outside = (e: MouseEvent) => {
     if (!menu.contains(e.target as Node) && !button.contains(e.target as Node)) close(false);
   };
+  // Focus moving elsewhere, as when a shortcut opens the palette or the
+  // task drawer, closes the menu, so it never floats over them.
+  const away = (e: FocusEvent) => {
+    if (!menu.contains(e.target as Node) && !button.contains(e.target as Node)) close(false);
+  };
   document.addEventListener('mousedown', outside);
+  document.addEventListener('focusin', away);
   function close(refocus: boolean): void {
     if (!menu.isConnected) return;
     menu.remove();
     document.removeEventListener('mousedown', outside);
+    document.removeEventListener('focusin', away);
     button.setAttribute('aria-expanded', 'false');
     if (refocus) button.focus();
     openMenu = null;
   }
   openMenu = { close };
-  focusAt(first);
+  focusAt(Math.max(first, 0));
 }

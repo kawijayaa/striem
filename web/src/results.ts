@@ -38,7 +38,8 @@ export class Results {
       const row = (e.target as HTMLElement).closest('[data-r]') as HTMLElement | null;
       if (!row) return;
       this.active = { row: Number(row.dataset.r), col: cell ? Number(cell.dataset.c) : this.active.col };
-      this.select(this.active.row);
+      // Clicking the open row again closes it.
+      this.select(this.selected === this.active.row ? -1 : this.active.row);
     });
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
     this.empty.textContent = 'Run a query with Ctrl+Enter.';
@@ -51,7 +52,11 @@ export class Results {
     this.head.replaceChildren();
     this.body.replaceChildren();
     this.body.style.height = '0';
+    // A previous wide result must not leave its width and scroll behind.
+    this.head.style.width = this.body.style.width = '';
+    this.scroller.scrollLeft = 0;
     this.empty.textContent = text;
+    this.empty.style.top = '';
     this.empty.className = error ? 'gempty err' : 'gempty';
     this.empty.hidden = false;
     this.select(-1);
@@ -68,9 +73,12 @@ export class Results {
     this.empty.hidden = this.rows.length > 0;
     this.empty.className = 'gempty';
     this.empty.textContent = this.columns.length ? 'No rows.' : 'The query returned no table.';
+    this.empty.style.top = '';
     this.scroller.scrollTop = 0;
     this.scroller.scrollLeft = 0;
     this.renderHead();
+    // Below the header, which would otherwise cover the message.
+    if (this.columns.length) this.empty.style.top = `${this.head.offsetHeight}px`;
     this.select(-1);
     this.draw();
   }
@@ -202,6 +210,12 @@ export class Results {
     this.body.replaceChildren(frag);
   }
 
+  /** Closes the open row, returning focus to the grid. */
+  deselect(): void {
+    if (this.selected >= 0) this.select(-1);
+    this.scroller.focus();
+  }
+
   private select(r: number): void {
     this.selected = r;
     this.draw();
@@ -225,6 +239,7 @@ export class Results {
       case 'g': row = 0; break;
       case 'G': row = n - 1; break;
       case 'Enter': case ' ': this.select(this.selected === row ? -1 : row); e.preventDefault(); return;
+      case 'Escape': if (this.selected < 0) return; this.select(-1); e.preventDefault(); return;
       case 'c': this.onCopy(plain(this.rows[this.order[row]][col])); e.preventDefault(); return;
       case 's': this.toggleSort(col); e.preventDefault(); return;
       default: return;

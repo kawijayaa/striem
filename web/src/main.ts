@@ -78,7 +78,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   // Top line.
   const taskButton = h('button', { type: 'button', class: 'task', title: 'Tasks (t)', 'aria-haspopup': 'true' });
   const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
-  const rangeButton = menuButton('', { class: 'btn range', title: 'Time range' }, () => rangeItems());
+  const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
     h('span', { class: 'brand' }, 'Striem'), h('span', { class: 'sep' }),
     h('span', { class: 'name' }, schema.challengeName), taskButton, flagButton, h('span', { class: 'fill' }),
@@ -123,6 +123,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     addColumn: clause => refine(clause),
     copy: text => void copy(text),
     topValues: by => topValues((lastBlock ?? ed.current()).text, by),
+    close: () => results.deselect(),
   });
   const results = new Results((row, columns) => {
     inspector.show(row, columns);
@@ -206,8 +207,13 @@ function start(schema: Schema, initial: ChallengeState): void {
       resizeEditor(editorWrap.offsetHeight + (e.key === 'ArrowUp' ? -26 : 26));
     }
   });
+  /** The tallest the editor may grow while a few result rows stay in view. */
+  function maxEditorHeight(): number {
+    const reserved = toolbar.offsetHeight + split.offsetHeight + 36 + 31 + 4 * 28;
+    return Math.max(80, main.clientHeight - reserved);
+  }
   function resizeEditor(height: number): void {
-    const max = Math.max(80, main.clientHeight - 120);
+    const max = maxEditorHeight();
     const v = Math.round(Math.min(Math.max(height, 66), max));
     editorWrap.style.height = `${v}px`;
     store.set('editorHeight', v);
@@ -215,7 +221,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   }
   function describeSplit(): void {
     split.setAttribute('aria-valuemin', '66');
-    split.setAttribute('aria-valuemax', String(Math.max(80, main.clientHeight - 120)));
+    split.setAttribute('aria-valuemax', String(maxEditorHeight()));
     split.setAttribute('aria-valuenow', String(editorWrap.offsetHeight));
   }
   describeSplit();
@@ -389,7 +395,6 @@ function start(schema: Schema, initial: ChallengeState): void {
       const start = new Date(end - ms).toISOString();
       items.push({ label, detail: 'before the last event', checked: timeRange?.start === start, run: () => setRange({ start, end: new Date(end).toISOString() }, true) });
     }
-    items.push('separator', { label: 'Drag across the histogram for a custom range', run: () => {} });
     return items;
   }
 

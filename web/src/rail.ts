@@ -75,14 +75,15 @@ export class Rail {
     const item = (label: string, query: string, remove?: () => void) => {
       const b = h('button', { type: 'button', class: 'ritem query', title: query }, h('span', { class: 'rname' }, label));
       b.addEventListener('click', () => this.actions.openQuery(query));
-      const li = h('li', { class: 'rfield' }, b);
+      const row = h('div', { class: 'rrow' }, b);
+      const li = h('li', { class: 'rfield' }, row);
       if (remove) {
         const x = h('button', { type: 'button', class: 'rtop', title: `Delete ${label}`, 'aria-label': `Delete ${label}` }, 'delete');
         x.addEventListener('click', () => {
           remove();
           this.renderQueries();
         });
-        li.append(x);
+        row.append(x);
       }
       return li;
     };

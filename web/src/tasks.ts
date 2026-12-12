@@ -132,7 +132,7 @@ export class Tasks {
       const left = (this.cooldowns.get(q.id) ?? 0) - Date.now();
       if (left > 0) {
         submit.disabled = true;
-        status.className = 'tstatus';
+        status.className = this.notice ? 'tstatus err' : 'tstatus';
         status.textContent = `${this.notice ? this.notice + ' ' : ''}Try again in ${Math.ceil(left / 1000)}s.`;
         return;
       }

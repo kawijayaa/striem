@@ -13,7 +13,7 @@ button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer}
 :focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
 .mono,code,.cm-editor{font-family:var(--mono)}
-body{font-variant-numeric:tabular-nums}
+.grid,.histogram,.htip,.rcount,.status,.tree,.flag{font-variant-numeric:tabular-nums}
 .ok{color:var(--ok)}.err{color:var(--err)}.dim{color:var(--fg3)}.warn{font-weight:700}
 [hidden]{display:none!important}
 
@@ -49,13 +49,14 @@ body{font-variant-numeric:tabular-nums}
 .rtype{color:var(--fg3);width:1.6em;flex:none;font:11px/18px var(--mono);text-align:center;border:1px solid var(--line);border-radius:3px;align-self:center}
 .rfield,.rrow{position:relative}
 .rrow{display:flex;align-items:center;padding-left:calc(var(--depth,0)*14px)}
-.rrow .ritem{padding-left:2px}
+.rrow .ritem{padding-left:2px;min-width:0}
+.rrow>.ritem:first-child{padding-left:14px}
 .rexp{flex:none;width:22px;padding-left:6px;color:var(--fg3);font-size:10px;line-height:26px;text-align:center}
 .rexp:empty{visibility:hidden}
 .rexp:hover{color:var(--fg)}
 .rfield ul .rnone{padding:4px 14px 6px calc(var(--depth,0)*14px + 54px)}
-.rtop{position:absolute;right:10px;top:3px;opacity:0;padding:0 8px;line-height:20px;font-size:12px;color:var(--fg2);background:var(--bg3);border:1px solid var(--line);border-radius:var(--r)}
-.rfield:hover>.rtop,.rrow:hover .rtop,.rtop:focus-visible{opacity:1}
+.rtop{display:none;flex:none;margin-right:10px;padding:0 8px;line-height:20px;font-size:12px;color:var(--fg2);background:var(--bg3);border:1px solid var(--line);border-radius:var(--r)}
+.rrow:hover .rtop,.rrow:focus-within .rtop{display:block}
 .rtop:hover{color:var(--fg);border-color:var(--fg3)}
 
 .main{display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -120,7 +121,7 @@ body{font-variant-numeric:tabular-nums}
 .gempty.err{color:var(--err);pointer-events:auto;user-select:text}
 .j-key{color:var(--fg2)}.j-str{color:var(--s)}.j-num,.j-lit{color:var(--n)}
 
-.inspector{width:420px;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.inspector{width:clamp(280px,36vw,420px);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
 .ihead{display:flex;align-items:center;gap:12px;padding:0 14px;line-height:30px;border-bottom:1px solid var(--line);background:var(--bg2)}
 .ihead .fill{flex:1}
 .iempty{color:var(--fg3);font-size:12px}
@@ -135,8 +136,19 @@ body{font-variant-numeric:tabular-nums}
 .twisty{width:1ch;flex:none;color:var(--fg3);cursor:pointer}
 .ikey{color:var(--fg2);flex:none;min-width:9em;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ival{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.iact{display:none;flex:none;gap:2px}
-.node:hover .iact,.tree:focus .node.active .iact{display:flex}
+/* The active field shows its whole value, wrapped, so long strings can be read. */
+.node.active:has(.ival.long){flex-wrap:wrap}
+.inspector{container-type:inline-size}
+@container (max-width:380px){.node.active{flex-wrap:wrap}.node.active .ival{order:3;flex:1 0 100%;padding:0 0 4px 22px;white-space:normal;overflow-wrap:anywhere}}
+.node.active .ival.long{order:3;flex:1 0 100%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;line-height:1.45;padding:0 0 8px 22px;font:12.5px/1.5 var(--mono)}
+.node.active{align-items:flex-start}
+.iclose{width:24px;line-height:22px;font-size:17px;color:var(--fg2);border-radius:var(--r)}
+.iclose:hover{color:var(--fg);background:var(--bg3)}
+.node{position:relative}
+/* Actions float over the row's end, so they never squeeze the value away. */
+.iact{display:none;position:absolute;right:8px;top:3px;gap:2px;padding-left:8px;background:var(--bg)}
+.node:hover .iact button,.node.active .iact button{background:var(--bg2)}
+.node:hover .iact,.node.active .iact{display:flex}
 .iact button{width:20px;line-height:18px;color:var(--fg3);border:1px solid var(--line);border-radius:3px;font:12px var(--mono);text-align:center}
 .iact button:hover{color:var(--fg);border-color:var(--fg3)}
 
@@ -145,7 +157,7 @@ body{font-variant-numeric:tabular-nums}
 .sdiag{flex:1;color:var(--err);overflow:hidden;text-overflow:ellipsis}
 .spos{flex:none;color:var(--fg3)}
 
-.drawer{position:absolute;top:34px;left:0;right:0;z-index:10;display:grid;grid-template-columns:280px 1fr;max-height:min(60vh,520px);background:var(--bg);border-bottom:1px solid var(--line)}
+.drawer{position:absolute;top:34px;left:0;right:0;z-index:10;box-shadow:0 12px 32px #0009;display:grid;grid-template-columns:280px 1fr;max-height:min(60vh,520px);background:var(--bg);border-bottom:1px solid var(--line)}
 .tlist{overflow:auto;border-right:1px solid var(--line);padding:4px 0;background:var(--bg2)}
 .titem{display:flex;gap:10px;width:100%;text-align:left;padding:0 14px;line-height:30px;color:var(--fg2)}
 .titem:hover{background:var(--bg3);color:var(--fg)}
@@ -199,3 +211,5 @@ body{font-variant-numeric:tabular-nums}
 .rtab[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
 .rnone{margin:0;padding:2px 14px 10px;color:var(--fg3);font-size:13px}
 .ritem.query{font-size:13px}
+
+@media (max-width:900px){.body{grid-template-columns:180px minmax(0,1fr) auto}}

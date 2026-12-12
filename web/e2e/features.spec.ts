@@ -7,6 +7,12 @@ async function open(page: Page): Promise<void> {
   await expect(page.locator('.status .smsg')).toHaveText(/^3 rows ·/);
 }
 
+/** Clicks a button shown only while its row is hovered, as a person would. */
+async function hoverClick(page: Page, name: string | RegExp): Promise<void> {
+  await page.locator('.rrow', { has: page.getByRole('button', { name, includeHidden: true }) }).first().hover();
+  await page.getByRole('button', { name }).click();
+}
+
 async function setQuery(page: Page, text: string): Promise<void> {
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+a');
@@ -185,11 +191,11 @@ test('menus, saved queries and top values work without the palette', async ({ pa
   await page.getByRole('tab', { name: 'Queries' }).click();
   await expect(page.getByRole('list', { name: 'Saved queries' }).locator('.ritem')).toHaveCount(1);
   await expect(page.getByRole('list', { name: 'Recent queries' }).locator('.ritem').first()).toBeVisible();
-  await page.getByRole('button', { name: /^Delete / }).click({ force: true });
+  await hoverClick(page, /^Delete /);
   await expect(page.getByRole('list', { name: 'Saved queries' })).toHaveCount(0);
   // Top values from a rail field count over the whole table.
   await page.getByRole('tab', { name: 'Schema' }).click();
-  await page.getByRole('button', { name: 'Top values of host' }).click({ force: true });
+  await hoverClick(page, 'Top values of host');
   await expect(page.locator('.ghead .hname')).toHaveText(['host', 'count_']);
   await expect(page.locator('.grow')).toHaveCount(3);
   // The inspector hides empty fields until asked.
@@ -241,7 +247,32 @@ test('expands dynamic fields in the rail', async ({ page }) => {
   await ok.click();
   await expect(page.locator('.cm-content')).toHaveText('Events | where details.nested.ok');
   // Top values of a key count over the whole table.
-  await page.getByRole('button', { name: 'Top values of details.action' }).click({ force: true });
+  await hoverClick(page, 'Top values of details.action');
   await expect(page.locator('.ghead .hname')).toHaveText(['action', 'count_']);
   await expect(page.locator('.grow')).toHaveCount(3);
+});
+
+test('the inspector closes from its button, Escape or the row', async ({ page }) => {
+  await open(page);
+  const row = page.locator('.grow[data-r="0"] .gcell').first();
+  await row.click();
+  await expect(page.locator('.inspector')).toBeVisible();
+  await page.getByRole('button', { name: 'Close details' }).click();
+  await expect(page.locator('.inspector')).toBeHidden();
+  await row.click();
+  await page.locator('.tree').focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.inspector')).toBeHidden();
+  await row.click();
+  await expect(page.locator('.inspector')).toBeVisible();
+  await row.click();
+  await expect(page.locator('.inspector')).toBeHidden();
+  // An empty result says so below its header, not under it.
+  await setQuery(page, 'print x = 1 | where x > 1');
+  await page.keyboard.press('Control+Enter');
+  const empty = page.locator('.gempty');
+  await expect(empty).toHaveText('No rows.');
+  const head = await page.locator('.ghead').boundingBox();
+  const text = await empty.boundingBox();
+  expect(text!.y).toBeGreaterThanOrEqual(head!.y + head!.height - 1);
 });
