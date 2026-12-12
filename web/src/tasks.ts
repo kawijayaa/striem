@@ -11,7 +11,8 @@ export class Tasks {
   private current = '';
   private cooldowns = new Map<string, number>();
   private timer = 0;
-  private notice = '';
+  // Feedback per question, so a late reply lands on its own question.
+  private notices = new Map<string, string>();
   private drafts = new Map<string, string>();
   private restore: HTMLElement | null = null;
 
@@ -54,7 +55,6 @@ export class Tasks {
   open(id?: string): void {
     if (id && id !== this.current) {
       this.current = id;
-      this.notice = '';
     }
     if (!this.isOpen) this.restore = document.activeElement as HTMLElement | null;
     this.el.hidden = false;
@@ -87,7 +87,6 @@ export class Tasks {
       }, h('span', { class: 'tmark', 'aria-label': q.solved ? 'solved' : 'unsolved' }, q.solved ? '✓' : String(i + 1)), q.title);
       item.addEventListener('click', () => {
         this.current = q.id;
-        this.notice = '';
         this.render();
         this.onChange(s);
       });
@@ -130,15 +129,16 @@ export class Tasks {
     clearInterval(this.timer);
     const update = () => {
       const left = (this.cooldowns.get(q.id) ?? 0) - Date.now();
+      const notice = this.notices.get(q.id) ?? '';
       if (left > 0) {
         submit.disabled = true;
-        status.className = this.notice ? 'tstatus err' : 'tstatus';
-        status.textContent = `${this.notice ? this.notice + ' ' : ''}Try again in ${Math.ceil(left / 1000)}s.`;
+        status.className = notice ? 'tstatus err' : 'tstatus';
+        status.textContent = `${notice ? notice + ' ' : ''}Try again in ${Math.ceil(left / 1000)}s.`;
         return;
       }
       submit.disabled = false;
-      status.textContent = this.notice;
-      status.className = this.notice ? 'tstatus err' : 'tstatus';
+      status.textContent = notice;
+      status.className = notice ? 'tstatus err' : 'tstatus';
       clearInterval(this.timer);
     };
     update();
@@ -155,12 +155,13 @@ export class Tasks {
     try {
       const result = await api.answer(q.id, answer);
       if (result.retryAfterMs) this.cooldowns.set(q.id, Date.now() + result.retryAfterMs);
-      this.notice = result.correct ? '' : 'Not correct.';
+      this.notices.set(q.id, result.correct ? '' : 'Not correct.');
       this.set(result.state);
       if (result.correct) {
         this.cooldowns.delete(q.id);
         this.drafts.delete(q.id);
         this.render();
+        if (this.current !== q.id) return;
         const next = result.state.questions.find(x => !x.solved);
         if (next && !result.state.completed) this.detail.querySelector('.tsolved')?.append(' ', this.nextButton(next));
         // The flag panel sits first, so this focuses Copy flag once it unlocks.
@@ -169,12 +170,12 @@ export class Tasks {
         return;
       }
       this.render();
-      (this.detail.querySelector('input') as HTMLInputElement | null)?.select();
+      if (this.current === q.id) (this.detail.querySelector('input') as HTMLInputElement | null)?.select();
     } catch (e) {
       if (e instanceof APIError && e.retryAfterMs) {
         this.cooldowns.set(q.id, Date.now() + e.retryAfterMs);
-        this.notice = '';
-      } else this.notice = e instanceof Error ? e.message : 'Could not submit.';
+        this.notices.set(q.id, '');
+      } else this.notices.set(q.id, e instanceof Error ? e.message : 'Could not submit.');
       this.render();
     }
   }
