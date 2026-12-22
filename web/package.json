@@ -17,7 +17,7 @@
     "@replit/codemirror-vim": "^6.3.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.10.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.63.0",
     "typescript": "^7.0.2",
     "vite": "^8.1.5"
