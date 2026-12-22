@@ -59,6 +59,8 @@ CTF investigation.
 - Dark and light from the same variables, following
   `prefers-color-scheme` unless set in the palette. Text, including muted
   text, meets 4.5:1 on every surface it sits on.
+- The icon, in the tab and on the sign-in page: log lines staggered into
+  an S, on whole pixels at 16 px (`web/public/icon.svg`).
 - Inter for the interface and the data, with tabular numbers; Iosevka Term
   only in the query editor. Both are self-hosted subsets (Inter's licence
   is in `web/licenses/`).

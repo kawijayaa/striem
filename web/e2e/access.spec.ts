@@ -15,6 +15,8 @@ async function expectWorkspace(page: Page): Promise<void> {
 test('signs in with the key, after a wrong one', async ({ page }) => {
   await page.goto('/');
   const field = page.getByLabel('Access key');
+  // The icon loads without the key.
+  await expect.poll(() => page.locator('h1 img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   await expect(field).toBeFocused();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await field.fill('not-the-key');

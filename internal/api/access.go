@@ -145,6 +145,11 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 			w.Write([]byte(accessScript))
 			return
 		}
+		if r.URL.Path == "/icon.svg" {
+			// The sign-in page shows it.
+			next.ServeHTTP(w, r)
+			return
+		}
 		granted, wrong := false, false
 		for _, name := range []string{secureCookiePrefix + cookieName, cookieName} {
 			cookie, err := r.Cookie(name)
@@ -249,11 +254,12 @@ const accessPage = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Sign in - Striem</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
 :root { color-scheme: light dark; font: 14px/1.5 Inter, system-ui, sans-serif }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center }
 form { width: 300px; display: grid; gap: 8px }
-h1 { font-size: 18px; margin: 0 0 8px }
+h1 { display: flex; align-items: center; gap: 10px; font-size: 18px; margin: 0 0 8px }
 input, button { font: inherit; padding: 7px 10px; border: 1px solid #8a8f98; border-radius: 4px }
 button { background: #2458d3; border-color: #2458d3; color: #fff; cursor: pointer }
 p { margin: 0 }
@@ -261,7 +267,7 @@ p { margin: 0 }
 <body>
 <main>
 <form method="post" action="/access">
-<h1>Striem</h1>
+<h1><img src="/icon.svg" alt="" width="24" height="24">Striem</h1>
 <label for="key">Access key from your organizers</label>
 <input id="key" name="key" type="password" autocomplete="current-password" required autofocus>
 <p role="alert">%s</p>

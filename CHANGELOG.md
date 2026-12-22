@@ -29,6 +29,7 @@ rebuilds the interface. See `docs/V2_PLAN.md`.
 - Queries run in worker processes. One that exhausts its memory or ignores
   its deadline fails alone; the server and teammates' queries carry on.
 - **Copy link** shares a query and its time range with the team.
+- An icon for the browser tab.
 - A sign-in page, `/metrics` for Prometheus, JSON logs, logs of queries and
   of access attempts, and `striem version`.
 - Memory limits follow the container's when `GOMEMLIMIT` is unset.
