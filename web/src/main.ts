@@ -91,7 +91,8 @@ function start(schema: Schema, initial: ChallengeState): void {
   const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
-    h('span', { class: 'name', title: schema.challengeName }, schema.challengeName),
+    h('div', { class: 'title' }, h('img', { src: '/icon.svg', alt: '', width: '24', height: '24' }),
+      h('span', { class: 'name', title: schema.challengeName }, schema.challengeName)),
     h('button', { type: 'button', class: 'search', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() },
       h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
     h('div', { class: 'tools' }, flagButton, taskButton, menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));

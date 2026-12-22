@@ -6,7 +6,7 @@ CTF investigation.
 
 ## Layout
 
-- **Header, 56 px:** the challenge name; a search field in the middle, which opens the palette over itself;
+- **Header, 56 px:** the icon and the challenge name; a search field in the middle, which opens the palette over itself;
   a green `⚑ Flag` pill once every task is solved; Tasks with `n/m`, which
   opens the task drawer; Settings. The product name shows only in the tab
   title, on the sign-in page and, with the version, in Settings.
@@ -59,7 +59,7 @@ CTF investigation.
 - Dark and light from the same variables, following
   `prefers-color-scheme` unless set in the palette. Text, including muted
   text, meets 4.5:1 on every surface it sits on.
-- The icon, in the tab and on the sign-in page: log lines staggered into
+- The icon, in the header, the tab and on the sign-in page: log lines staggered into
   an S, on whole pixels at 16 px (`web/public/icon.svg`).
 - Inter for the interface and the data, with tabular numbers; Iosevka Term
   only in the query editor. Both are self-hosted subsets (Inter's licence
