@@ -273,6 +273,9 @@ func TestSignInPage(t *testing.T) {
 	if w := get(h, "/"); w.Code != 401 || !strings.Contains(w.Body.String(), `action="/access"`) || strings.Contains(w.Body.String(), "Test") {
 		t.Errorf("page: %d %s", w.Code, w.Body)
 	}
+	if policy := get(h, "/").Header().Get("Referrer-Policy"); policy != "same-origin" {
+		t.Errorf("under %q browsers post the form with a null origin", policy)
+	}
 	if w := get(h, "/access.js"); w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
 		t.Errorf("script: %d %v", w.Code, w.Header())
 	}

@@ -292,6 +292,9 @@ if (key) {
 func writeAccessPage(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	// Under no-referrer browsers post the form with "Origin: null", which
+	// signIn would refuse.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(status)
 	io.WriteString(w, strings.Replace(accessPage, "%s", message, 1))
 }
