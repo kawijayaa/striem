@@ -161,9 +161,6 @@ func (x *executor) rangeSource(s *syntax.Source, sc *scope) (*table.Table, error
 		if !ok1 || !ok2 || d == 0 {
 			return nil, errorAt(s, "range needs a non-zero step")
 		}
-		if (b-a)/d+1 > float64(x.opts.MaxRows) {
-			x.rowLimit(x.opts.MaxRows + 1)
-		}
 		lo, isLong := first.(int64)
 		hi, stopLong := stop.(int64)
 		st, stepLong := by.(int64)
@@ -189,14 +186,20 @@ func (x *executor) rangeSource(s *syntax.Source, sc *scope) (*table.Table, error
 	default:
 		return nil, errorAt(s, "range needs a number, datetime or timespan start")
 	}
-	x.charge(len(values))
 	return newTable([]table.Column{{Name: unquoteName(s.Name), Type: typ}}, []table.Vector{values}, len(values)), nil
 }
 
 // rangeValues steps from from to to, failing past the row limit. It
-// stops rather than wrapping when a step would overflow.
+// stops rather than wrapping when a step would overflow. The length is
+// charged before anything is built, so a range too long is refused at once.
 func rangeValues[T ~int64 | ~float64](x *executor, from, to, step T) table.Slice {
 	var values table.Slice
+	if n := (float64(to)-float64(from))/float64(step) + 1; n > float64(x.opts.MaxRows) {
+		x.rowLimit(x.opts.MaxRows + 1)
+	} else if n >= 1 {
+		x.charge(int(n))
+		values = make(table.Slice, 0, int(n))
+	}
 	for v := from; (step > 0 && v <= to) || (step < 0 && v >= to); {
 		if len(values) >= x.opts.MaxRows {
 			x.rowLimit(x.opts.MaxRows + 1)

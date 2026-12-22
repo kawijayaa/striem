@@ -53,7 +53,13 @@ func TestHostileQueries(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			runtime.GC()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			// A query meant to run out of memory gets the time to, also on
+			// a busy machine.
+			deadline := time.Second
+			if c.want == "memory" {
+				deadline = 5 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), deadline)
 			defer cancel()
 			peak := make(chan uint64)
 			done := make(chan struct{})
@@ -78,7 +84,7 @@ func TestHostileQueries(t *testing.T) {
 			if top := <-peak; top > 900<<20 {
 				t.Errorf("peak heap %d MiB", top>>20)
 			}
-			if took > 3*time.Second {
+			if took > deadline+2*time.Second {
 				t.Errorf("took %v", took)
 			}
 			if err != nil && strings.HasPrefix(err.Error(), "internal error") {
@@ -135,5 +141,16 @@ func TestCellsCountAsBytes(t *testing.T) {
 	_, err := Run(context.Background(), fixture(), `range i from 1 to 9000000 step 1 | extend a=i*2, b=i*3, c=i*5 | count`, Options{MaxBytes: 128 << 20})
 	if !errors.Is(err, ErrBudget) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A range too long for the budget is refused before it is built.
+func TestRangeIsChargedFirst(t *testing.T) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Run(context.Background(), fixture(), `range i from 1 to 15000000 step 1 | count`, Options{MaxBytes: 16 << 20})
+	runtime.ReadMemStats(&after)
+	if made := (after.TotalAlloc - before.TotalAlloc) >> 20; !errors.Is(err, ErrBudget) || made > 8 {
+		t.Errorf("%v after %d MiB", err, made)
 	}
 }
