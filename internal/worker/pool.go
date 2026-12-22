@@ -126,7 +126,7 @@ func (p *Pool) Close() {
 
 // Run runs a query on the next idle worker.
 func (p *Pool) Run(ctx context.Context, request query.Request) query.Response {
-	for {
+	for attempt := 0; ; attempt++ {
 		var w *process
 		select {
 		case w = <-p.idle:
@@ -158,6 +158,10 @@ func (p *Pool) Run(ctx context.Context, request query.Request) query.Response {
 		p.granted -= memory
 		p.running--
 		p.mu.Unlock()
+		if w.unstarted && attempt <= p.options.Workers {
+			// It died while idle, but that showed only now.
+			continue
+		}
 		if response.Outcome == query.Memory && memory < p.most() {
 			response.Message = "query needs more memory than is free while other queries run; try again, or filter earlier"
 		}
@@ -209,7 +213,10 @@ func (p *Pool) replaceWorker(w *process) {
 // the process ended or must be ended.
 func (p *Pool) run(ctx context.Context, w *process, request query.Request, memory int64) (query.Response, bool) {
 	id := p.lastID.Add(1)
+	started := false
 	if err := w.send(message{ID: id, Run: &request, Memory: memory}); err != nil {
+		w.unstarted = true
+		w.kill()
 		return p.crashed(w), false
 	}
 	timer := time.NewTimer(request.Limit() + grace)
@@ -219,9 +226,14 @@ func (p *Pool) run(ctx context.Context, w *process, request query.Request, memor
 		select {
 		case r, ok := <-w.replies:
 			if !ok {
+				w.unstarted = !started
 				return p.crashed(w), false
 			}
 			if r.ID != id {
+				continue
+			}
+			if r.Started {
+				started = true
 				continue
 			}
 			w.heap = r.Heap
@@ -257,6 +269,10 @@ func (p *Pool) crashed(w *process) query.Response {
 	outcome := query.Failed
 	if outOfMemory {
 		outcome = query.Memory
+	}
+	if w.unstarted {
+		p.options.Logger.Warn("an idle query worker ended", "state", w.state, "reason", reason)
+		return query.Fail(outcome)
 	}
 	p.options.Logger.Warn("a query ended its worker process", "outcome", outcome, "state", w.state, "reason", reason)
 	return query.Fail(outcome)
@@ -294,6 +310,8 @@ type process struct {
 	state string
 	// heap is the memory it held after its last query.
 	heap int64
+	// unstarted says it ended before it took up its last query.
+	unstarted bool
 }
 
 func (p *Pool) start(ctx context.Context) (*process, error) {

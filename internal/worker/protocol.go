@@ -37,9 +37,11 @@ type setup struct {
 // reply goes from a worker to the server: a JSON line, then Size bytes of
 // the encoded result. The reply to setup has ID 0.
 type reply struct {
-	ID    uint64 `json:"id"`
-	Size  int    `json:"size"`
-	Error string `json:"error,omitempty"`
+	// Started says the worker took up the query, before it runs it.
+	Started bool   `json:"started,omitempty"`
+	ID      uint64 `json:"id"`
+	Size    int    `json:"size"`
+	Error   string `json:"error,omitempty"`
 	// Heap is the memory the process holds after the query.
 	Heap     int64          `json:"heap,omitempty"`
 	Response query.Response `json:"response"`

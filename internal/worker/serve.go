@@ -68,6 +68,9 @@ func Serve(in io.Reader, out io.Writer) error {
 		if m.Run == nil {
 			continue
 		}
+		if err := writeReply(w, reply{ID: m.ID, Started: true}); err != nil {
+			return err
+		}
 		ctx, stop := context.WithCancel(context.Background())
 		mu.Lock()
 		running, cancel = m.ID, stop

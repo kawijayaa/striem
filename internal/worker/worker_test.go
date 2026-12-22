@@ -103,7 +103,24 @@ func TestWorkerDeath(t *testing.T) {
 	}
 }
 
-const endless = `range a from 1 to 15000000 step 1 | extend b = hash_sha256(tostring(a)) | where b has "zz" | count`
+// endless doubles its work 40 times over, so it runs until it is stopped,
+// and takes almost no memory.
+var endless = "let f=(x:long){x+x}; range i from 1 to 1 step 1 | extend y=" + strings.Repeat("f(", 40) + "i" + strings.Repeat(")", 40)
+
+// A query sent to a worker that is already dying runs on another one.
+func TestIdleWorkerDeath(t *testing.T) {
+	p := newPool(t, 2, 512<<20)
+	for range 20 {
+		p.mu.Lock()
+		for w := range p.alive {
+			w.kill()
+		}
+		p.mu.Unlock()
+		if r := ask(p, "Logs | project user"); r.Outcome != query.OK {
+			t.Fatalf("%+v", r)
+		}
+	}
+}
 
 func TestCancel(t *testing.T) {
 	p := newPool(t, 1, 512<<20)
@@ -167,7 +184,8 @@ func TestGrant(t *testing.T) {
 func TestMemoryLimit(t *testing.T) {
 	p := newPool(t, 2, 512<<20)
 	for _, text := range []string{
-		`range i from 1 to 15000000 step 1 | extend a = i * 1.5, b = i * 2.5 | sort by a desc`,
+		`range i from 1 to 15000000 step 1 | count`,
+		`range i from 1 to 5000000 step 1 | extend a = i * 1.5, b = i * 2.5 | sort by a desc`,
 		`range i from 1 to 2000000 step 1 | extend a = strcat("some longer text ", i) | sort by a desc | summarize make_set(a) by i % 10`,
 	} {
 		if r := ask(p, text); r.Outcome != query.Memory {
