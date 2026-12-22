@@ -22,7 +22,7 @@ import (
 
 // formatVersion changes when ingestion changes what it stores, so cached
 // segments are rebuilt.
-const formatVersion = 1
+const formatVersion = 2
 
 // Options configures Load.
 type Options struct {
@@ -33,10 +33,22 @@ type Options struct {
 
 // DatasetInfo describes a loaded dataset.
 type DatasetInfo struct {
-	Name    string `json:"name"`
-	Table   string `json:"table"`
-	Rows    int    `json:"rows"`
-	Skipped int    `json:"skipped"`
+	Name  string `json:"name"`
+	Table string `json:"table"`
+	Rows  int    `json:"rows"`
+	// Skipped counts records left out for their timestamps, and Invalid
+	// malformed or damaged ones.
+	Skipped int `json:"skipped"`
+	Invalid int `json:"invalid"`
+}
+
+// Segment locates a dataset's stored columns, for processes that read a
+// loaded deployment.
+type Segment struct {
+	Name   string `json:"name"`
+	Table  string `json:"table"`
+	Source string `json:"source"`
+	Dir    string `json:"dir"`
 }
 
 // Deployment is a loaded manifest.
@@ -44,6 +56,32 @@ type Deployment struct {
 	Manifest Manifest
 	Catalog  *catalog.Catalog
 	Datasets []DatasetInfo
+	Segments []Segment
+	lock     *os.File
+}
+
+// Close releases the data directory for other servers. The catalog stays
+// readable.
+func (d *Deployment) Close() error {
+	if d.lock == nil {
+		return nil
+	}
+	err := d.lock.Close()
+	d.lock = nil
+	return err
+}
+
+// OpenCatalog opens the segments of a loaded deployment.
+func OpenCatalog(segments []Segment) (*catalog.Catalog, error) {
+	parts := make([]catalog.Dataset, len(segments))
+	for k, s := range segments {
+		segment, err := store.Open(s.Dir)
+		if err != nil {
+			return nil, fmt.Errorf("open dataset %q: %w", s.Name, err)
+		}
+		parts[k] = catalog.Dataset{Name: s.Name, Table: s.Table, Source: s.Source, Segment: segment}
+	}
+	return catalog.New(parts), nil
 }
 
 type prepared struct {
@@ -54,8 +92,9 @@ type prepared struct {
 }
 
 // Load validates the manifest at path and builds or reuses each dataset's
-// segment under DataDir/segments.
-func Load(ctx context.Context, manifestPath string, options Options) (*Deployment, error) {
+// segment under DataDir/segments. It locks DataDir until the deployment is
+// closed or the process ends.
+func Load(ctx context.Context, manifestPath string, options Options) (loaded *Deployment, err error) {
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -77,16 +116,28 @@ func Load(ctx context.Context, manifestPath string, options Options) (*Deploymen
 	if err := os.MkdirAll(segmentsDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create segment directory: %w", err)
 	}
+	lock, err := lockDataDir(ctx, options.DataDir, logger)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
 	keep := map[string]bool{}
 	var parts []catalog.Dataset
+	var segments []Segment
 	var infos []DatasetInfo
 	for _, d := range datasets {
 		keep[d.signature] = true
 		dir := filepath.Join(segmentsDir, d.signature)
-		segment, err := store.Open(dir)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := store.Verify(dir); err != nil {
 			if _, statErr := os.Stat(dir); statErr == nil {
-				logger.Warn("rebuilding unreadable segment", "dataset", d.config.Name, "error", err)
+				logger.Warn("rebuilding damaged segment", "dataset", d.config.Name, "error", err)
 				if err := os.RemoveAll(dir); err != nil {
 					return nil, fmt.Errorf("remove segment of dataset %q: %w", d.config.Name, err)
 				}
@@ -95,16 +146,23 @@ func Load(ctx context.Context, manifestPath string, options Options) (*Deploymen
 			if err := build(ctx, root, d, segmentsDir, options.MaxInputBytes); err != nil {
 				return nil, fmt.Errorf("import dataset %q: %w", d.config.Name, err)
 			}
-			if segment, err = store.Open(dir); err != nil {
-				return nil, fmt.Errorf("open dataset %q: %w", d.config.Name, err)
-			}
-			logger.Info("imported dataset", "dataset", d.config.Name, "table", d.config.Table, "rows", segment.Rows(), "skipped", segment.Meta.Skipped, "duration", time.Since(started).Round(time.Millisecond))
+			logger.Info("imported dataset", "dataset", d.config.Name, "table", d.config.Table, "duration", time.Since(started).Round(time.Millisecond))
+		}
+		segment, err := store.Open(dir)
+		if err != nil {
+			return nil, fmt.Errorf("open dataset %q: %w", d.config.Name, err)
+		}
+		meta := segment.Meta
+		logger.Info("dataset ready", "dataset", d.config.Name, "table", d.config.Table, "rows", meta.Rows, "skipped", meta.Skipped, "invalid", meta.Invalid)
+		if meta.Invalid > 0 {
+			logger.Warn("left out malformed or damaged records, as invalidRecords: skip asks", "dataset", d.config.Name, "invalid", meta.Invalid)
 		}
 		parts = append(parts, catalog.Dataset{Name: d.config.Name, Table: d.config.Table, Source: d.config.Source, Segment: segment})
-		infos = append(infos, DatasetInfo{Name: d.config.Name, Table: d.config.Table, Rows: segment.Rows(), Skipped: segment.Meta.Skipped})
+		segments = append(segments, Segment{Name: d.config.Name, Table: d.config.Table, Source: d.config.Source, Dir: dir})
+		infos = append(infos, DatasetInfo{Name: d.config.Name, Table: d.config.Table, Rows: meta.Rows, Skipped: meta.Skipped, Invalid: meta.Invalid})
 	}
 	removeUnused(segmentsDir, keep, logger)
-	return &Deployment{Manifest: manifest, Catalog: catalog.New(parts), Datasets: infos}, nil
+	return &Deployment{Manifest: manifest, Catalog: catalog.New(parts), Datasets: infos, Segments: segments, lock: lock}, nil
 }
 
 func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, error) {
@@ -157,6 +215,11 @@ func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, erro
 		case "", "fail", "skip":
 		default:
 			return fail("dataset %q invalidTimestamps must be fail or skip", d.Name)
+		}
+		switch d.InvalidRecords {
+		case "", "fail", "skip":
+		default:
+			return fail("dataset %q invalidRecords must be fail or skip", d.Name)
 		}
 		path := d.Path
 		if !filepath.IsAbs(path) {
@@ -213,9 +276,10 @@ func sign(d Dataset, root *os.Root, path, format string) (string, error) {
 		TimestampPath   string `json:"timestampPath"`
 		TimestampFormat string `json:"timestampFormat"`
 		Invalid         string `json:"invalidTimestamps"`
+		InvalidRecords  string `json:"invalidRecords"`
 		Size            int64  `json:"size"`
 		Content         string `json:"content"`
-	}{formatVersion, store.FormatVersion, format, d.Source, d.SourcePath, d.TimestampPath, d.TimestampFormat, d.InvalidTimestamps, size, hex.EncodeToString(content.Sum(nil))})
+	}{formatVersion, store.FormatVersion, format, d.Source, d.SourcePath, d.TimestampPath, d.TimestampFormat, d.InvalidTimestamps, d.InvalidRecords, size, hex.EncodeToString(content.Sum(nil))})
 	if err != nil {
 		return "", err
 	}
@@ -248,12 +312,16 @@ func build(ctx context.Context, root *os.Root, d prepared, segmentsDir string, m
 		TimestampPath:         d.config.TimestampPath,
 		TimestampFormat:       d.config.TimestampFormat,
 		SkipInvalidTimestamps: d.config.InvalidTimestamps == "skip",
+		SkipInvalidRecords:    d.config.InvalidRecords == "skip",
 		MaxInputBytes:         maxInput,
 	}, tmp)
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(segmentsDir, d.signature))
+	if err := os.Rename(tmp, filepath.Join(segmentsDir, d.signature)); err != nil {
+		return err
+	}
+	return store.SyncDir(segmentsDir)
 }
 
 // removeUnused deletes segments no dataset uses and abandoned builds.

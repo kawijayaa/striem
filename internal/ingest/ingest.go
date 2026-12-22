@@ -60,13 +60,68 @@ type Mapping struct {
 	// SkipInvalidTimestamps drops records whose timestamp is missing or
 	// malformed instead of failing.
 	SkipInvalidTimestamps bool
-	MaxInputBytes         int64
+	// SkipInvalidRecords leaves out and counts records that are malformed
+	// or damaged instead of failing.
+	SkipInvalidRecords bool
+	MaxInputBytes      int64
 }
 
 // Result reports an import.
 type Result struct {
-	Meta    store.Meta
+	Meta store.Meta
+	// Skipped counts records left out for their timestamps, and Invalid
+	// those left out, or damaged parts found, under SkipInvalidRecords.
 	Skipped int
+	Invalid int
+}
+
+// errInvalid marks a record that cannot be read as it is, as opposed to a
+// failure to read or write files.
+type errInvalid struct{ error }
+
+func (e errInvalid) Unwrap() error { return e.error }
+
+var errNotObject = errors.New("not a JSON object")
+
+// importer passes decoded records on and applies the policy for invalid
+// ones.
+type importer struct {
+	// consume stores a record, given its number and JSON.
+	consume func(index int, raw []byte) error
+	skip    bool
+	// records counts the records seen, and lost those left out.
+	records int
+	lost    int
+}
+
+// record passes on the next record, which starts on line, or 0 if lines
+// mean nothing.
+func (in *importer) record(raw []byte, line int) error {
+	in.records++
+	err := in.consume(in.records, raw)
+	var invalid errInvalid
+	if errors.As(err, &invalid) {
+		return in.invalid(line, 1, invalid.error)
+	}
+	return err
+}
+
+// invalid reports that n records, the current one first, cannot be read.
+func (in *importer) invalid(line, n int, reason error) error {
+	where := fmt.Sprintf("record %d", in.records)
+	if line > 0 {
+		where += fmt.Sprintf(" (line %d)", line)
+	}
+	return in.damaged(where, n, reason)
+}
+
+// damaged is invalid for damage found elsewhere than in one record.
+func (in *importer) damaged(where string, n int, reason error) error {
+	if in.skip {
+		in.lost += n
+		return nil
+	}
+	return fmt.Errorf("%s: %w; repair the file, or set invalidRecords: skip on the dataset to leave such records out", where, reason)
 }
 
 // Import reads input into a new segment in dir.
@@ -107,7 +162,7 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 			}
 		}
 		if len(raw) > MaxRecordSize {
-			return fmt.Errorf("record %d exceeds the %d MiB limit", index, MaxRecordSize>>20)
+			return errInvalid{fmt.Errorf("exceeds the %d MiB limit", MaxRecordSize>>20)}
 		}
 		fields, arena = fields[:0], arena[:0]
 		var timeValue, sourceValue any
@@ -115,7 +170,10 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 		isObject, err := value.ObjectFields(raw, func(key string, rawValue []byte) error {
 			start := len(arena)
 			var decoded any
-			arena, decoded = encodeField(arena, rawValue)
+			var err error
+			if arena, decoded, err = encodeField(arena, rawValue); err != nil {
+				return fmt.Errorf("field %q: %w", key, err)
+			}
 			fields = append(fields, store.Field{Name: recordKey(key), Encoded: arena[start:len(arena):len(arena)]})
 			// A repeated key keeps its first value, as the stored column does.
 			if len(timestampPath) > 0 && key == timestampPath[0] && !timeFound {
@@ -127,10 +185,10 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("decode record %d: %w", index, err)
+			return errInvalid{explainJSON(raw, err)}
 		}
 		if !isObject {
-			return fmt.Errorf("record %d is not a JSON object", index)
+			return errInvalid{errNotObject}
 		}
 		// Fields point into the arena, which may have moved while growing.
 		offset := 0
@@ -159,17 +217,20 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 		}
 		return writer.Append(store.Row{Time: ticks, Fields: fields})
 	}
+	in := &importer{consume: consume, skip: mapping.SkipInvalidRecords}
 	switch mapping.Format {
 	case FormatCSV:
-		err = decodeCSV(reader, consume)
+		err = decodeCSV(reader, in)
 	case FormatEVTX:
-		err = decodeEVTX(reader, dir, consume)
+		err = decodeEVTX(reader, dir, in)
 	default:
-		err = decodeJSON(reader, consume)
+		err = decodeJSON(reader, in)
 	}
 	if err != nil {
 		return result, err
 	}
+	result.Invalid = in.lost
+	writer.Invalid = in.lost
 	result.Meta, err = writer.Close(result.Skipped)
 	return result, err
 }
@@ -178,30 +239,37 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 // arrays, as CSV exports and audit logs often contain, are decoded, at any
 // depth. It returns the decoded value for objects whose nested keys might
 // be looked up, or nil.
-func encodeField(b []byte, raw []byte) ([]byte, any) {
+func encodeField(b []byte, raw []byte) ([]byte, any, error) {
 	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 {
-		return b, nil
-	}
 	// JSON is stored exactly as value.AppendJSON writes it, so searches
 	// can match its bytes in place and tostring can return them as they are.
 	if (raw[0] == '{' || raw[0] == '[') && !bytes.Contains(raw, []byte(`"{`)) && !bytes.Contains(raw, []byte(`"[`)) &&
-		value.PlainJSON(raw) && value.SortedJSON(raw) {
-		return store.EncodeRawJSON(b, raw), nil
+		value.PlainJSON(raw) && value.SortedJSON(raw) && json.Valid(raw) {
+		return store.EncodeRawJSON(b, raw), nil, nil
 	}
 	v, err := value.ParseJSON(raw)
 	if err != nil {
-		return b, nil
+		return b, nil, err
 	}
 	if s, ok := v.(string); ok {
 		nested, ok := embeddedJSON(s)
 		if !ok {
-			return store.EncodeJSONValue(b, s), s
+			return store.EncodeJSONValue(b, s), s, nil
 		}
 		v = nested
 	}
 	v = expandEmbedded(v, 0)
-	return store.EncodeJSONValue(b, v), v
+	return store.EncodeJSONValue(b, v), v, nil
+}
+
+// explainJSON adds to err, met reading raw, what encoding/json says is
+// wrong, which names the character.
+func explainJSON(raw []byte, err error) error {
+	var into json.RawMessage
+	if detail := json.Unmarshal(raw, &into); detail != nil {
+		return fmt.Errorf("%w: %v", err, detail)
+	}
+	return err
 }
 
 func embeddedJSON(s string) (any, bool) {
@@ -438,113 +506,7 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func decodeJSON(input io.Reader, consume func(int, []byte) error) error {
-	reader := bufio.NewReaderSize(input, 1<<16)
-	first, err := firstNonSpace(reader)
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if first == '[' {
-		decoder := json.NewDecoder(reader)
-		if _, err := decoder.Token(); err != nil {
-			return fmt.Errorf("read JSON array: %w", err)
-		}
-		count := 0
-		for decoder.More() {
-			var raw json.RawMessage
-			if err := decoder.Decode(&raw); err != nil {
-				return fmt.Errorf("decode record %d: %w", count+1, err)
-			}
-			count++
-			if err := consume(count, raw); err != nil {
-				return err
-			}
-		}
-		if _, err := decoder.Token(); err != nil {
-			return fmt.Errorf("close JSON array: %w", err)
-		}
-		// Anything after the array would be dropped silently otherwise.
-		if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-			return fmt.Errorf("unexpected data after the JSON array (use one array, or one JSON value per line)")
-		}
-		return nil
-	}
-	// NDJSON, or concatenated objects. A record may span lines, so lines
-	// are joined until they form one complete value.
-	count := 0
-	var pending []byte
-	for {
-		line, err := readLine(reader, MaxRecordSize+2)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return fmt.Errorf("read record %d: %w", count+1, err)
-		}
-		pending = append(pending, line...)
-		for {
-			trimmed := bytes.TrimLeft(pending, " \t\r\n")
-			if len(trimmed) == 0 {
-				pending = pending[:0]
-				break
-			}
-			n := value.SkipJSON(trimmed)
-			if n < 0 {
-				if len(trimmed) > MaxRecordSize {
-					return fmt.Errorf("record %d exceeds the %d MiB limit or is malformed", count+1, MaxRecordSize>>20)
-				}
-				if errors.Is(err, io.EOF) {
-					return fmt.Errorf("decode record %d: malformed JSON", count+1)
-				}
-				pending = trimmed
-				break
-			}
-			count++
-			if consumeErr := consume(count, trimmed[:n]); consumeErr != nil {
-				return consumeErr
-			}
-			pending = append(pending[:0], trimmed[n:]...)
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-	}
-}
-
-func readLine(reader *bufio.Reader, limit int) ([]byte, error) {
-	var line []byte
-	for {
-		fragment, err := reader.ReadSlice('\n')
-		if len(line)+len(fragment) > limit {
-			return nil, fmt.Errorf("a line exceeds the %d MiB record limit", MaxRecordSize>>20)
-		}
-		line = append(line, fragment...)
-		if !errors.Is(err, bufio.ErrBufferFull) {
-			return line, err
-		}
-	}
-}
-
-func firstNonSpace(reader *bufio.Reader) (byte, error) {
-	for {
-		c, err := reader.ReadByte()
-		if err != nil {
-			return 0, err
-		}
-		if c == 0xEF {
-			// A UTF-8 byte order mark.
-			if next, _ := reader.Peek(2); bytes.Equal(next, []byte{0xBB, 0xBF}) {
-				reader.Discard(2)
-				continue
-			}
-		}
-		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-			return c, reader.UnreadByte()
-		}
-	}
-}
-
-func decodeCSV(input io.Reader, consume func(int, []byte) error) error {
+func decodeCSV(input io.Reader, in *importer) error {
 	buffered := bufio.NewReader(input)
 	if prefix, _ := buffered.Peek(3); bytes.Equal(prefix, []byte{0xEF, 0xBB, 0xBF}) {
 		buffered.Discard(3)
@@ -569,16 +531,26 @@ func decodeCSV(input io.Reader, consume func(int, []byte) error) error {
 		}
 		seen[name] = true
 	}
-	count := 0
 	var raw []byte
 	for {
 		record, err := reader.Read()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("decode CSV record %d: %w", count+1, err)
+		var malformed *csv.ParseError
+		if errors.As(err, &malformed) {
+			// A stray quote takes in the lines up to the next one; each
+			// of them held a record.
+			in.records++
+			if err := in.invalid(malformed.StartLine, max(1, malformed.Line-malformed.StartLine+1), err); err != nil {
+				return err
+			}
+			continue
 		}
+		if err != nil {
+			return fmt.Errorf("read CSV record %d: %w", in.records+1, err)
+		}
+		line, _ := reader.FieldPos(0)
 		raw = append(raw[:0], '{')
 		for i, field := range record {
 			if i > 0 {
@@ -589,8 +561,7 @@ func decodeCSV(input io.Reader, consume func(int, []byte) error) error {
 			raw = value.AppendQuoted(raw, field)
 		}
 		raw = append(raw, '}')
-		count++
-		if err := consume(count, raw); err != nil {
+		if err := in.record(raw, line); err != nil {
 			return err
 		}
 	}

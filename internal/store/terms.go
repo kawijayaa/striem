@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
-	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/kawijayaa/striem/internal/value"
@@ -26,7 +24,7 @@ const TermBlockRows = 4096
 const termProbes = 4
 
 type termWriter struct {
-	file    *os.File
+	file    *sumFile
 	out     *bufio.Writer
 	index   []byte
 	offset  uint64
@@ -37,7 +35,7 @@ type termWriter struct {
 }
 
 func newTermWriter(dir string) (*termWriter, error) {
-	f, err := os.Create(filepath.Join(dir, "terms.bin"))
+	f, err := createFile(dir, "terms.bin")
 	if err != nil {
 		return nil, err
 	}
@@ -118,35 +116,22 @@ func setTerm(filter []byte, size, h uint64) {
 	}
 }
 
-func (t *termWriter) close(dir string) error {
-	if err := t.out.Flush(); err != nil {
-		t.file.Close()
-		return err
-	}
-	if err := t.file.Close(); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "terms.idx"), t.index, 0o640)
-}
-
-func (t *termWriter) abort() { t.file.Close() }
-
 // termIndex reads the filters of a segment.
 type termIndex struct {
 	data  []byte
 	index []byte
 }
 
-func openTermIndex(dir string, rows int) (*termIndex, error) {
-	index, err := os.ReadFile(filepath.Join(dir, "terms.idx"))
+func openTermIndex(dir string, meta Meta) (*termIndex, error) {
+	index, err := meta.openFile(dir, "terms.idx")
 	if err != nil {
 		return nil, err
 	}
-	blocks := (rows + TermBlockRows - 1) / TermBlockRows
+	blocks := (meta.Rows + TermBlockRows - 1) / TermBlockRows
 	if len(index) != blocks*16 {
 		return nil, fmt.Errorf("term index has %d bytes, want %d", len(index), blocks*16)
 	}
-	data, err := mapFile(filepath.Join(dir, "terms.bin"))
+	data, err := meta.openFile(dir, "terms.bin")
 	if err != nil {
 		return nil, err
 	}

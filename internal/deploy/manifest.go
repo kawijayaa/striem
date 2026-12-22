@@ -50,6 +50,9 @@ type Dataset struct {
 	TimestampFormat string `json:"timestampFormat" yaml:"timestampFormat"`
 	// InvalidTimestamps is "fail" (the default) or "skip".
 	InvalidTimestamps string `json:"invalidTimestamps" yaml:"invalidTimestamps"`
+	// InvalidRecords says what to do with malformed or damaged records:
+	// "fail" (the default) or "skip", which leaves them out and counts them.
+	InvalidRecords string `json:"invalidRecords" yaml:"invalidRecords"`
 	// IndexedPaths is accepted for compatibility; v2 indexes on its own.
 	IndexedPaths []string `json:"indexedPaths" yaml:"indexedPaths"`
 }

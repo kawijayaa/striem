@@ -2,10 +2,12 @@ package deploy
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kawijayaa/striem/internal/engine"
 	"github.com/kawijayaa/striem/internal/value"
@@ -76,6 +78,7 @@ func TestLoadAndQuery(t *testing.T) {
 		t.Fatalf("segments: %d", len(entries))
 	}
 	os.WriteFile(filepath.Join(filepath.Dir(manifest), "logs.json"), []byte(records+records), 0o644)
+	d.Close()
 	d, err = Load(context.Background(), manifest, Options{DataDir: data})
 	if err != nil || d.Datasets[0].Rows != 4 {
 		t.Fatalf("reload: %v %+v", err, d)
@@ -178,5 +181,88 @@ func TestTextSearchFilters(t *testing.T) {
 		if got := r.Rows[0][0]; got != want {
 			t.Errorf("%s: %v, want %d", q, got, want)
 		}
+	}
+}
+
+func TestDataDirectoryLock(t *testing.T) {
+	defer func(wait, retry time.Duration) { lockWait, lockRetry = wait, retry }(lockWait, lockRetry)
+	lockWait, lockRetry = 300*time.Millisecond, 10*time.Millisecond
+	manifest, data := setup(t, base, map[string]string{"logs.json": records})
+	first, err := Load(context.Background(), manifest, Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(context.Background(), manifest, Options{DataDir: data}); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("second server: %v", err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { first.Close() })
+	lockWait = 10 * time.Second
+	second, err := Load(context.Background(), manifest, Options{DataDir: data})
+	if err != nil {
+		t.Fatalf("after the first closed: %v", err)
+	}
+	second.Close()
+	// A failed load releases the lock.
+	os.WriteFile(filepath.Join(filepath.Dir(manifest), "logs.json"), []byte("nope"), 0o644)
+	if _, err := Load(context.Background(), manifest, Options{DataDir: data}); err == nil {
+		t.Fatal("bad data loaded")
+	}
+	f, err := lockDataDir(context.Background(), data, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+}
+
+func TestDamagedSegmentIsRebuilt(t *testing.T) {
+	manifest, data := setup(t, base, map[string]string{"logs.json": records})
+	d, err := Load(context.Background(), manifest, Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	path := filepath.Join(d.Segments[0].Dir, "c1.dat")
+	content, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, make([]byte, len(content)), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	d, err = Load(context.Background(), manifest, Options{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if got, _ := os.ReadFile(path); string(got) != string(content) {
+		t.Fatalf("not rebuilt: %q, want %q", got, content)
+	}
+	c, err := OpenCatalog(d.Segments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := engine.Run(context.Background(), c, `Logs | where user == "b" | count`, engine.Options{ResultRows: 1})
+	if err != nil || r.Rows[0][0] != int64(1) {
+		t.Fatalf("segments opened again: %v %v", r, err)
+	}
+}
+
+func TestInvalidRecords(t *testing.T) {
+	bad := records + `{"ts":"2026-08-04T10:00:00Z","user":"a` + "\t" + `b"}` + "\n"
+	manifest, data := setup(t, base, map[string]string{"logs.json": bad})
+	_, err := Load(context.Background(), manifest, Options{DataDir: data})
+	for _, want := range []string{`"logs"`, "line 3", `"user"`, "invalidRecords: skip"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not mention %s", err, want)
+		}
+	}
+	manifest, data = setup(t, base+"    invalidRecords: skip\n", map[string]string{"logs.json": bad})
+	for _, pass := range []string{"import", "cached"} {
+		var log strings.Builder
+		d, err := Load(context.Background(), manifest, Options{DataDir: data, Logger: slog.New(slog.NewTextHandler(&log, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Datasets[0].Rows != 2 || d.Datasets[0].Invalid != 1 || !strings.Contains(log.String(), "level=WARN") {
+			t.Errorf("%s: %+v\n%s", pass, d.Datasets, log.String())
+		}
+		d.Close()
 	}
 }

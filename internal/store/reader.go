@@ -2,11 +2,8 @@ package store
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 	"unsafe"
 
@@ -34,21 +31,15 @@ type StoredColumn struct {
 // Segment returns the segment holding the column.
 func (c *StoredColumn) Segment() *Segment { return c.seg }
 
-// Open maps a complete segment.
+// Open maps a complete segment, checking its metadata and file sizes but
+// not their contents, as Verify does.
 func Open(dir string) (*Segment, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	meta, err := readMeta(dir)
 	if err != nil {
 		return nil, err
 	}
-	var meta Meta
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return nil, fmt.Errorf("read segment metadata: %w", err)
-	}
-	if meta.Version != FormatVersion {
-		return nil, fmt.Errorf("segment format %d is not %d", meta.Version, FormatVersion)
-	}
 	s := &Segment{Meta: meta}
-	if s.times, err = mapFile(filepath.Join(dir, "time.bin")); err != nil {
+	if s.times, err = meta.openFile(dir, "time.bin"); err != nil {
 		return nil, err
 	}
 	if len(s.times) != meta.Rows*8 {
@@ -56,10 +47,10 @@ func Open(dir string) (*Segment, error) {
 	}
 	for i, cm := range meta.Columns {
 		c := &StoredColumn{Meta: cm, Type: cm.Type(), rows: meta.Rows, seg: s}
-		if c.off, err = mapFile(filepath.Join(dir, "c"+strconv.Itoa(i)+".off")); err != nil {
+		if c.off, err = meta.openFile(dir, "c"+strconv.Itoa(i)+".off"); err != nil {
 			return nil, err
 		}
-		if c.dat, err = mapFile(filepath.Join(dir, "c"+strconv.Itoa(i)+".dat")); err != nil {
+		if c.dat, err = meta.openFile(dir, "c"+strconv.Itoa(i)+".dat"); err != nil {
 			return nil, err
 		}
 		if len(c.off) != (meta.Rows+1)*4 {
@@ -70,7 +61,7 @@ func Open(dir string) (*Segment, error) {
 		}
 		s.columns = append(s.columns, c)
 	}
-	if s.terms, err = openTermIndex(dir, meta.Rows); err != nil {
+	if s.terms, err = openTermIndex(dir, meta); err != nil {
 		return nil, err
 	}
 	return s, nil

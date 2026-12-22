@@ -180,3 +180,32 @@ func TestTermIndex(t *testing.T) {
 		t.Error("no terms rules nothing out")
 	}
 }
+
+func TestVerifyFindsDamage(t *testing.T) {
+	_, dir := writeSegmentDir(t, []Row{{Time: 1, Fields: []Field{field("a", "hello"), field("b", int64(3))}}})
+	if err := Verify(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		content, _ := os.ReadFile(path)
+		changed := append([]byte(nil), content...)
+		changed[len(changed)/2] ^= 1
+		os.WriteFile(path, changed, 0o640)
+		if Verify(dir) == nil {
+			t.Errorf("a flipped bit in %s was not found", entry.Name())
+		}
+		os.WriteFile(path, content[:len(content)-1], 0o640)
+		if _, err := Open(dir); err == nil {
+			t.Errorf("%s cut short still opens", entry.Name())
+		}
+		os.WriteFile(path, content, 0o640)
+	}
+	if err := Verify(dir); err != nil {
+		t.Fatal("restored:", err)
+	}
+}

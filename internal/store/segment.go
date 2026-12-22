@@ -9,13 +9,12 @@ package store
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/kawijayaa/striem/internal/value"
 )
@@ -32,7 +31,7 @@ const (
 
 // FormatVersion changes whenever the segment layout does, so cached
 // segments from older builds are rebuilt.
-const FormatVersion = 6
+const FormatVersion = 7
 
 // MaxColumns bounds the columns of one dataset. Further keys are kept in
 // the overflow column, so a hostile file cannot exhaust file descriptors.
@@ -75,24 +74,31 @@ func (c ColumnMeta) Type() value.Type {
 	return value.String
 }
 
-// Meta is a segment's meta.json.
+// Meta is a segment's metadata, kept in meta.json.
 type Meta struct {
-	Version int          `json:"version"`
-	Rows    int          `json:"rows"`
+	Version int `json:"version"`
+	Rows    int `json:"rows"`
+	// Skipped counts records left out for their timestamps, and Invalid
+	// malformed or damaged ones.
 	Skipped int          `json:"skipped"`
+	Invalid int          `json:"invalid"`
 	MinTime int64        `json:"minTime"`
 	MaxTime int64        `json:"maxTime"`
 	Columns []ColumnMeta `json:"columns"`
+	// Files lists every file but meta.json.
+	Files map[string]FileMeta `json:"files"`
 }
 
 // Writer builds a segment.
 type Writer struct {
+	// Invalid is recorded in the metadata.
+	Invalid int
 	dir     string
 	rows    int
 	minTime int64
 	maxTime int64
 	time    *bufio.Writer
-	timeF   *os.File
+	timeF   *sumFile
 	columns []*columnWriter
 	byName  map[string]int
 	scratch []byte
@@ -101,8 +107,8 @@ type Writer struct {
 
 type columnWriter struct {
 	meta   ColumnMeta
-	offF   *os.File
-	datF   *os.File
+	offF   *sumFile
+	datF   *sumFile
 	off    *bufio.Writer
 	dat    *bufio.Writer
 	size   uint64
@@ -115,13 +121,13 @@ func NewWriter(dir string) (*Writer, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	f, err := os.Create(filepath.Join(dir, "time.bin"))
+	f, err := createFile(dir, "time.bin")
 	if err != nil {
 		return nil, err
 	}
 	terms, err := newTermWriter(dir)
 	if err != nil {
-		f.Close()
+		f.f.Close()
 		return nil, err
 	}
 	return &Writer{dir: dir, timeF: f, time: bufio.NewWriterSize(f, 1<<16), byName: map[string]int{}, minTime: math.MaxInt64, maxTime: math.MinInt64, terms: terms}, nil
@@ -196,13 +202,13 @@ func (w *Writer) put(name string, encoded []byte) error {
 
 func (w *Writer) addColumn(name string) (int, error) {
 	n := len(w.columns)
-	off, err := os.Create(filepath.Join(w.dir, "c"+strconv.Itoa(n)+".off"))
+	off, err := createFile(w.dir, "c"+strconv.Itoa(n)+".off")
 	if err != nil {
 		return 0, err
 	}
-	dat, err := os.Create(filepath.Join(w.dir, "c"+strconv.Itoa(n)+".dat"))
+	dat, err := createFile(w.dir, "c"+strconv.Itoa(n)+".dat")
 	if err != nil {
-		off.Close()
+		off.f.Close()
 		return 0, err
 	}
 	c := &columnWriter{meta: ColumnMeta{Name: name}, offF: off, datF: dat, off: bufio.NewWriterSize(off, 1<<14), dat: bufio.NewWriterSize(dat, 1<<15)}
@@ -248,10 +254,10 @@ func (c *columnWriter) write(row int, encoded []byte) error {
 	return c.writeOffset()
 }
 
-// Close finishes the segment and writes meta.json last, so a segment with
-// meta.json is complete.
+// Close finishes the segment and makes it durable, writing meta.json last,
+// so a segment with meta.json is complete.
 func (w *Writer) Close(skipped int) (Meta, error) {
-	meta := Meta{Version: FormatVersion, Rows: w.rows, Skipped: skipped, MinTime: w.minTime, MaxTime: w.maxTime}
+	meta := Meta{Version: FormatVersion, Rows: w.rows, Skipped: skipped, Invalid: w.Invalid, MinTime: w.minTime, MaxTime: w.maxTime, Files: map[string]FileMeta{}}
 	if w.rows == 0 {
 		meta.MinTime, meta.MaxTime = 0, 0
 	}
@@ -262,11 +268,11 @@ func (w *Writer) Close(skipped int) (Meta, error) {
 		}
 	}
 	keep(w.time.Flush())
-	keep(w.timeF.Close())
 	if w.rows%TermBlockRows != 0 {
 		keep(w.terms.flush())
 	}
-	keep(w.terms.close(w.dir))
+	keep(w.terms.out.Flush())
+	files := []*sumFile{w.timeF, w.terms.file}
 	for _, c := range w.columns {
 		for c.rows < w.rows {
 			keep(c.writeOffset())
@@ -274,27 +280,51 @@ func (w *Writer) Close(skipped int) (Meta, error) {
 		}
 		keep(c.off.Flush())
 		keep(c.dat.Flush())
-		keep(c.offF.Close())
-		keep(c.datF.Close())
+		files = append(files, c.offF, c.datF)
 		meta.Columns = append(meta.Columns, c.meta)
 	}
+	keep(finishAll(files))
 	if firstErr != nil {
 		return meta, firstErr
 	}
-	data, err := json.Marshal(meta)
+	for _, f := range files {
+		meta.Files[f.name] = f.meta
+	}
+	index, err := writeFile(w.dir, "terms.idx", w.terms.index)
 	if err != nil {
 		return meta, err
 	}
-	return meta, os.WriteFile(filepath.Join(w.dir, "meta.json"), data, 0o640)
+	meta.Files["terms.idx"] = index
+	if err := writeMeta(w.dir, meta); err != nil {
+		return meta, err
+	}
+	return meta, SyncDir(w.dir)
+}
+
+// finishAll syncs and closes files, several at once, since each sync may
+// wait for the disk.
+func finishAll(files []*sumFile) error {
+	errs := make([]error, len(files))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	for k, f := range files {
+		slots <- struct{}{}
+		wg.Go(func() {
+			errs[k] = f.finish()
+			<-slots
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // Abort closes the writer's files without finishing the segment.
 func (w *Writer) Abort() {
-	w.timeF.Close()
-	w.terms.abort()
+	w.timeF.f.Close()
+	w.terms.file.f.Close()
 	for _, c := range w.columns {
-		c.offF.Close()
-		c.datF.Close()
+		c.offF.f.Close()
+		c.datF.f.Close()
 	}
 }
 
