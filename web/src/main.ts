@@ -10,17 +10,24 @@ import { blockAt, type Block } from './kql';
 import { Palette, type Command } from './palette';
 import { Rail, type NestedKey } from './rail';
 import { Results } from './results';
+import { shareLink, takeShared, type Shared } from './share';
 import { Tasks } from './tasks';
 
 type Hunt = { name: string; query: string };
 
 const root = document.getElementById('app')!;
+// Read before anything else, so an access key leaves the address bar at once.
+let shared = takeShared();
 let accessDenied = false;
 
 window.addEventListener(accessRequired, () => {
   if (accessDenied) return;
   accessDenied = true;
-  screen('Access link required', 'Open the access link the organizers shared to use this Striem.');
+  screen('Access key required', 'Your session has ended.');
+  // Without a session the server answers a reload with its sign-in page.
+  const button = h('button', { type: 'button', class: 'btn', onclick: () => location.reload() }, 'Sign in');
+  root.firstElementChild!.append(button);
+  button.focus();
 });
 
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
@@ -96,7 +103,8 @@ function start(schema: Schema, initial: ChallengeState): void {
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
     runButton,
     rangeButton, h('span', { class: 'fill' }),
-    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'));
+    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
+    h('button', { type: 'button', class: 'btn', title: 'Copy a link to the query under the cursor and its time range', onclick: () => share() }, 'Copy link'));
 
   // Status line.
   const statusLeft = h('span', { class: 'smsg', role: 'status', 'aria-live': 'polite' });
@@ -418,6 +426,22 @@ function start(schema: Schema, initial: ChallengeState): void {
     rail.refreshQueries();
   }
 
+  function share(): void {
+    const query = ed.current().text.trim();
+    if (!query) return;
+    const link = shareLink(query, timeRange);
+    if (link) void copy(link);
+    else say('The query is too long to share.');
+  }
+
+  /** Adds a teammate's query to the editor. It never runs by itself: a
+   * link must not spend the player's queries. */
+  function openShared(s: Shared): void {
+    setRange(s.range, false);
+    openQuery(s.query, false);
+    setMessage('Shared query added. Ctrl+Enter runs it.');
+  }
+
   /** The time ranges, ending at the deployment's last event. */
   function rangeItems(): MenuItem[] {
     const items: MenuItem[] = [{ label: 'All time', checked: !timeRange, run: () => setRange(null, true) }];
@@ -463,6 +487,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     const action = (label: string, run: () => void, detail?: string) => out.push({ group: 'Actions', label, run, detail });
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
     action('Save query as hunt', saveHunt);
+    action('Copy link to query', share);
     action('Open tasks', () => tasks.open(), 't');
     action('Toggle rail', toggleRail, 'Ctrl+B');
     const theme = store.get('theme', 'auto');
@@ -548,8 +573,17 @@ function start(schema: Schema, initial: ChallengeState): void {
     if (document.visibilityState === 'visible') api.questions().then(s => tasks.set(s), () => {});
   });
 
+  // A link pasted into this tab changes only the fragment.
+  window.addEventListener('hashchange', () => {
+    const s = takeShared();
+    if (s) openShared(s);
+  });
+
   ed.focus();
-  if (ed.current().text.trim()) ed.runCurrent();
+  // One that arrived while the page loaded replaces the first.
+  shared = takeShared() ?? shared;
+  if (shared) openShared(shared);
+  else if (ed.current().text.trim()) ed.runCurrent();
 }
 
 function short(iso: string): string {

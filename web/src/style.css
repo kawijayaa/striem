@@ -20,6 +20,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .screen{max-width:36em;margin:22vh auto 0;padding:0 1em}
 .screen h1{font-size:16px;font-weight:600;margin:0 0 .5em}
 .screen p{color:var(--fg2);margin:0}
+.screen .btn{margin-top:14px}
 .screen.err p{color:var(--err)}
 
 .app{display:grid;grid-template-rows:34px 1fr 30px;height:100vh;position:relative}

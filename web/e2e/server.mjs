@@ -16,7 +16,7 @@ const records = [
 writeFileSync(join(directory, 'events.ndjson'), records.map(r => JSON.stringify(r)).join('\n'));
 writeFileSync(join(directory, 'config.yaml'), `challengeName: Browser test
 flag: flag{v2_browser}
-submissionCooldown: 200ms
+submissionCooldown: 2s
 questions:
   - id: host
     title: Identify the first host

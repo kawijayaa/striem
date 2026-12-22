@@ -13,12 +13,14 @@ async function hoverClick(page: Page, name: string | RegExp): Promise<void> {
   await page.getByRole('button', { name }).click();
 }
 
-async function setQuery(page: Page, text: string): Promise<void> {
+/** Types a query. The final Escape closes the completion popup, so tests of
+ * the popup itself pass popup: it may already be open by then. */
+async function setQuery(page: Page, text: string, popup = false): Promise<void> {
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+a');
   await page.keyboard.press('Delete');
   await page.locator('.cm-content').pressSequentially(text, { delay: 5 });
-  await page.keyboard.press('Escape');
+  if (!popup) await page.keyboard.press('Escape');
 }
 
 test('runs the starting query and shows the rail', async ({ page }) => {
@@ -215,10 +217,10 @@ test('completes keys inside dynamic columns', async ({ page }) => {
     if (route.request().postData()?.includes('bag_keys')) await new Promise(r => setTimeout(r, 700));
     await route.continue();
   });
-  await setQuery(page, 'Events | where details.ac');
+  await setQuery(page, 'Events | where details.ac', true);
   await expect(page.locator('.complete .opt')).toHaveText([/action/]);
   await page.unroute('**/api/query');
-  await setQuery(page, 'Telemetry | where details.');
+  await setQuery(page, 'Telemetry | where details.', true);
   await expect(page.locator('.complete .opt')).toContainText(['action', 'nested']);
   await page.keyboard.type('ne');
   await page.keyboard.press('Tab');
@@ -270,6 +272,8 @@ test('the inspector closes from its button, Escape or the row', async ({ page })
   // An empty result says so below its header, not under it.
   await setQuery(page, 'print x = 1 | where x > 1');
   await page.keyboard.press('Control+Enter');
+  // The hidden message already reads "No rows."; wait for this result.
+  await expect(page.locator('.status .smsg')).toHaveText(/^0 rows/);
   const empty = page.locator('.gempty');
   await expect(empty).toHaveText('No rows.');
   const head = await page.locator('.ghead').boundingBox();
@@ -334,7 +338,9 @@ test('summarized results hide the histogram', async ({ page }) => {
 
 test('the run button stops a running query', async ({ page }) => {
   await open(page);
-  await setQuery(page, 'range x from 1 to 19000000 step 1 | extend y = hash_sha256(tostring(x)) | summarize count() by substring(y, 0, 1)');
+  // Held back, so the query is still running however fast the server is.
+  await page.route('**/api/query', () => {});
+  await setQuery(page, 'Telemetry | count');
   await page.keyboard.press('Control+Enter');
   const run = page.getByRole('button', { name: /Stop/ });
   await expect(run).toBeVisible();
@@ -360,4 +366,75 @@ test('a field inserted after a word is kept apart from it', async ({ page }) => 
   await setQuery(page, 'Telemetry\n| take 100');
   await page.locator('.rail').getByText('host', { exact: true }).first().click();
   await expect(page.locator('.cm-content')).toContainText('| take 100 host');
+});
+
+/** A share link's fragment for value. */
+function fragment(value: unknown): string {
+  return '#q=' + Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+}
+
+test('a copied link adds the query without running it', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page);
+  await setQuery(page, 'Telemetry | where host != "héß😀" | take 2');
+  await page.getByRole('button', { name: 'Copy link' }).click();
+  await expect(page.locator('.status .smsg')).toHaveText('Copied.');
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(new URL(link).pathname).toBe('/');
+  // The teammate's own text stays, and nothing runs until asked.
+  await setQuery(page, 'print mine = 1');
+  await page.waitForTimeout(400);
+  let runs = 0;
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/query') runs++; });
+  await page.goto('about:blank');
+  await page.goto(link);
+  await expect(page.locator('.status .smsg')).toHaveText('Shared query added. Ctrl+Enter runs it.');
+  await expect(page.locator('.cm-line')).toHaveText(['print mine = 1', '', 'Telemetry | where host != "héß😀" | take 2']);
+  expect(new URL(page.url()).hash).toBe('');
+  await page.waitForTimeout(500);
+  expect(runs).toBe(0);
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^2 rows/);
+});
+
+test('a link carries its time range, also into an open tab', async ({ page }) => {
+  await open(page);
+  await page.evaluate(hash => { location.hash = hash; }, fragment({ q: 'Telemetry', start: '2024-01-01T00:05:00Z', end: '2024-01-01T00:15:00Z' }));
+  await expect(page.locator('.toolbar .range')).toContainText('2024-01-01 00:05');
+  await expect(page.locator('.cm-line').last()).toHaveText('Telemetry');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row ·/);
+});
+
+test('malformed links are ignored', async ({ page }) => {
+  const bad = ['#q=%%%', '#q=', fragment('not json'), fragment('null'), fragment({ q: 5 }), fragment({ q: ' ' }),
+    fragment({ q: 'print 1', start: 'x', end: 'y' }), fragment({ q: 'x'.repeat(40000) }), '#q=_w'];
+  for (const hash of bad) {
+    await page.goto('about:blank');
+    await page.goto('/' + hash);
+    await expect(page.locator('.status .smsg'), hash.slice(0, 40)).toHaveText(/^3 rows ·/);
+    await expect(page.locator('.cm-content')).toHaveText('Events| take 100');
+    expect(new URL(page.url()).hash).toBe('');
+  }
+});
+
+test('an access key leaves the address bar, and a query beside it stays', async ({ page }) => {
+  await page.goto('/#key=secret-access-key');
+  await expect(page.locator('.status .smsg')).toHaveText(/^3 rows ·/);
+  expect(page.url()).not.toContain('secret');
+  await page.goto('about:blank');
+  await page.goto('/' + fragment({ q: 'print shared = 1' }) + '&key=secret-access-key');
+  await expect(page.locator('.cm-line').last()).toHaveText('print shared = 1');
+  expect(new URL(page.url()).hash).toBe('');
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('secret');
+});
+
+test('a session that ends offers to sign in again', async ({ page }) => {
+  await open(page);
+  await page.route('**/api/query', route => route.fulfill({ status: 401, json: { error: 'access key required' } }));
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByRole('heading')).toHaveText('Access key required');
+  await page.unroute('**/api/query');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.locator('.status .smsg')).toHaveText(/^3 rows ·/);
 });
