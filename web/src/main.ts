@@ -91,7 +91,7 @@ function start(schema: Schema, initial: ChallengeState): void {
   const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
-    h('div', { class: 'title' }, h('span', { class: 'name', title: schema.challengeName }, schema.challengeName), h('span', { class: 'brand' }, 'Striem')),
+    h('span', { class: 'name', title: schema.challengeName }, schema.challengeName),
     h('button', { type: 'button', class: 'search', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() },
       h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
     h('div', { class: 'tools' }, flagButton, taskButton, menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
@@ -478,6 +478,7 @@ function start(schema: Schema, initial: ChallengeState): void {
       { label: 'Show the left rail', detail: 'Ctrl+B', checked: !body.classList.contains('norail'), run: toggleRail },
       'separator',
       { label: 'Search tables, fields and queries', detail: 'Ctrl+K', run: () => palette.open() },
+      { label: `Striem ${schema.version}`, detail: 'Copy version', run: () => void copy(`Striem ${schema.version}`) },
     ];
   }
 

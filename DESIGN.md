@@ -6,10 +6,10 @@ CTF investigation.
 
 ## Layout
 
-- **Header, 56 px:** the challenge name, with the product name small beside
-  it; a search field in the middle, which opens the palette over itself;
+- **Header, 56 px:** the challenge name; a search field in the middle, which opens the palette over itself;
   a green `⚑ Flag` pill once every task is solved; Tasks with `n/m`, which
-  opens the task drawer; Settings.
+  opens the task drawer; Settings. The product name shows only in the tab
+  title, on the sign-in page and, with the version, in Settings.
 - **Task drawer:** when the challenge is complete it opens with a flag
   panel above the tasks: the flag large and selectable, and a focused
   Copy flag button. The pill reopens it.

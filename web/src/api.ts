@@ -5,6 +5,7 @@ export type Column = { name: string; type: string };
 export type TableInfo = { name: string; rows: number; datasets: string[]; columns: Column[] };
 
 export type Schema = {
+  version: string;
   challengeName: string;
   tables: TableInfo[];
   timeSpan?: { start: string; end: string };

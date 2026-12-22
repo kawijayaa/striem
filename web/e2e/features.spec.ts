@@ -179,6 +179,14 @@ test('answers tasks and reveals the flag', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Copy flag' })).toBeFocused();
 });
 
+test('the header names the challenge, and Settings the version', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.top')).not.toContainText('Striem');
+  await expect(page).toHaveTitle('Browser test · Striem');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('menuitem', { name: /^Striem \S+/ })).toBeVisible();
+});
+
 test('menus, saved queries and top values work without the palette', async ({ page }) => {
   await open(page);
   // Time range from the toolbar menu.

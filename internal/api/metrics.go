@@ -55,7 +55,7 @@ func (m *metrics) access(granted bool) {
 	}
 }
 
-// Version is the build's version, shown by /metrics.
+// Version is the build's version, shown by /metrics and the interface.
 var Version = "dev"
 
 // serveMetrics writes the metrics in Prometheus's text format.

@@ -207,7 +207,7 @@ func (s *Server) schema(w http.ResponseWriter, r *http.Request) {
 		tables = append(tables, t)
 	}
 	response := map[string]any{
-		"challengeName": d.ChallengeName, "tables": tables,
+		"version": Version, "challengeName": d.ChallengeName, "tables": tables,
 		"functions": engine.FunctionNames(), "aggregates": engine.AggregateNames(), "operators": engine.OperatorNames,
 	}
 	if len(infos) > 0 && infos[0].Rows > 0 {
