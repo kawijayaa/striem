@@ -7,9 +7,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // minAccessKeyLength keeps access keys out of reach of guessing. Keys use
@@ -20,8 +22,9 @@ const (
 )
 
 // SetAccessKey requires every request, except health and readiness checks,
-// to present key: once through a ?key= link, which stores it in a cookie, or
-// as a bearer token. Striem has no accounts, so a key lets a CTF give each
+// to present key: once through the sign-in page or a link, which store a
+// session cookie, or as a bearer token. A /#key= link keeps the key in the
+// browser, where a ?key= link shows it to every proxy on the way. Striem has no accounts, so a key lets a CTF give each
 // team a deployment only that team can open. An empty key disables the check.
 func (s *Server) SetAccessKey(key string) error {
 	if key != "" && (len(key) < minAccessKeyLength || strings.TrimLeft(key, accessKeyCharacters) != "") {
@@ -119,9 +122,11 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 		query := r.URL.Query()
 		if query.Has("key") {
 			if !matchesAccessKey(keyHash, query.Get("key")) {
-				denyAccess(w, r)
+				s.logAccess(r, false, "link")
+				denyAccess(w, r, true)
 				return
 			}
+			s.logAccess(r, true, "link")
 			s.setAccessCookie(w, cookieName, session, secure)
 			// Drop the key from the address bar and history.
 			query.Del("key")
@@ -130,7 +135,17 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 			http.Redirect(w, r, location.RequestURI(), http.StatusSeeOther)
 			return
 		}
-		granted := false
+		if r.URL.Path == "/access" && r.Method == http.MethodPost {
+			s.signIn(w, r, keyHash, cookieName, session, secure)
+			return
+		}
+		if r.URL.Path == "/access.js" {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Write([]byte(accessScript))
+			return
+		}
+		granted, wrong := false, false
 		for _, name := range []string{secureCookiePrefix + cookieName, cookieName} {
 			cookie, err := r.Cookie(name)
 			if err != nil {
@@ -149,8 +164,9 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 			}
 		}
 		if !granted {
-			if token, found := bearerToken(r.Header.Get("Authorization")); found && matchesAccessKey(keyHash, token) {
-				granted = true
+			if token, found := bearerToken(r.Header.Get("Authorization")); found {
+				granted = matchesAccessKey(keyHash, token)
+				wrong = !granted
 			}
 		}
 		if granted {
@@ -161,8 +177,41 @@ func (s *Server) requireAccessKey(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		denyAccess(w, r)
+		if wrong {
+			s.logAccess(r, false, "bearer")
+		}
+		denyAccess(w, r, false)
 	})
+}
+
+// signIn checks the key posted by the sign-in page.
+func (s *Server) signIn(w http.ResponseWriter, r *http.Request, keyHash []byte, cookieName, session string, secure bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if !sameOrigin(r) || r.ParseForm() != nil {
+		writeAccessPage(w, http.StatusBadRequest, "The request could not be verified. Try again.")
+		return
+	}
+	if !matchesAccessKey(keyHash, strings.TrimSpace(r.PostForm.Get("key"))) {
+		s.logAccess(r, false, "form")
+		writeAccessPage(w, http.StatusUnauthorized, "That key is not right.")
+		return
+	}
+	s.logAccess(r, true, "form")
+	s.setAccessCookie(w, cookieName, session, secure)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// logAccess records an attempt to use the access key, never the key itself.
+func (s *Server) logAccess(r *http.Request, granted bool, method string) {
+	s.metrics.access(granted)
+	if !s.accessLogs.allow(time.Now()) {
+		return
+	}
+	if granted {
+		s.logger.Info("access granted", "client", s.clientKey(r), "method", method)
+	} else {
+		s.logger.Warn("access denied: wrong key", "client", s.clientKey(r), "method", method)
+	}
 }
 
 // setAccessCookie stores the session token. Over HTTPS the cookie carries
@@ -181,14 +230,70 @@ func (s *Server) setAccessCookie(w http.ResponseWriter, name, session string, se
 	http.SetCookie(w, cookie)
 }
 
-func denyAccess(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/api/") {
-		writeError(w, http.StatusUnauthorized, "this deployment requires its access link", nil)
+func denyAccess(w http.ResponseWriter, r *http.Request, wrong bool) {
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/metrics" {
+		writeError(w, http.StatusUnauthorized, "this deployment requires its access key", nil)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
-	w.Write([]byte("This Striem deployment requires its access link. Open the link your organizers provided.\n"))
+	message := ""
+	if wrong {
+		message = "That key is not right."
+	}
+	writeAccessPage(w, http.StatusUnauthorized, message)
+}
+
+// accessPage is the sign-in page. It works without its script, which only
+// submits the key of a /#key= link.
+const accessPage = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Sign in - Striem</title>
+<style>
+:root { color-scheme: light dark; font: 14px/1.5 Inter, system-ui, sans-serif }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center }
+form { width: 300px; display: grid; gap: 8px }
+h1 { font-size: 18px; margin: 0 0 8px }
+input, button { font: inherit; padding: 7px 10px; border: 1px solid #8a8f98; border-radius: 4px }
+button { background: #2458d3; border-color: #2458d3; color: #fff; cursor: pointer }
+p { margin: 0 }
+</style>
+<body>
+<form method="post" action="/access">
+<h1>Striem</h1>
+<label for="key">Access key from your organizers</label>
+<input id="key" name="key" type="password" autocomplete="current-password" required autofocus>
+<p role="alert">%s</p>
+<button>Sign in</button>
+</form>
+<script src="/access.js"></script>
+</body>
+</html>
+`
+
+// accessScript signs in with the key of a /#key= link, dropping it from the
+// address bar. Any other fragment, such as a shared query, is carried over
+// to the workspace.
+const accessScript = `const form = document.querySelector('form');
+const fragment = new URLSearchParams(location.hash.slice(1));
+const key = fragment.get('key');
+if (key) {
+  fragment.delete('key');
+  history.replaceState(null, '', '/' + (fragment.size ? '#' + fragment : ''));
+}
+if (fragment.size) form.action = '/access#' + fragment;
+if (key) {
+  form.elements.key.value = key;
+  form.submit();
+}
+`
+
+// writeAccessPage writes the sign-in page; message is trusted text.
+func writeAccessPage(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	io.WriteString(w, strings.Replace(accessPage, "%s", message, 1))
 }
 
 // bearerToken reads an Authorization header; the scheme is case-insensitive.

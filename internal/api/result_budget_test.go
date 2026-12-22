@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kawijayaa/striem/internal/query"
 )
 
 func TestResultBudgetRefills(t *testing.T) {
@@ -89,7 +91,7 @@ func TestResultSizeDropsOversizedRow(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("%d %.300s", w.Code, w.Body)
 	}
-	if w.Body.Len() > maxResultBytes || !strings.Contains(w.Body.String(), `"rowCount":0`) || !strings.Contains(w.Body.String(), `"truncated":"size"`) {
+	if w.Body.Len() > query.MaxResultBytes || !strings.Contains(w.Body.String(), `"rowCount":0`) || !strings.Contains(w.Body.String(), `"truncated":"size"`) {
 		t.Fatalf("%d bytes: %.300s", w.Body.Len(), w.Body)
 	}
 	// Rows up to the bound still arrive.
@@ -105,7 +107,7 @@ func TestQueryErrorsAreBoundedAndCharged(t *testing.T) {
 	h := s.Handler()
 	// assert quotes its message: a whole column could ride along in it.
 	w := post(h, "/api/query", `{"query":"print assert(false, strrep('x', 100000))"}`)
-	if w.Code != 400 || w.Body.Len() > 2*maxErrorBytes || !strings.Contains(w.Body.String(), "…") {
+	if w.Code != 400 || w.Body.Len() > 2*query.MaxErrorBytes || !strings.Contains(w.Body.String(), "…") {
 		t.Fatalf("%d, %d bytes: %.200s", w.Code, w.Body.Len(), w.Body)
 	}
 	for range 3 {

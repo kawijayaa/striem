@@ -260,6 +260,58 @@ func TestAccessKey(t *testing.T) {
 	}
 }
 
+func TestSignInPage(t *testing.T) {
+	var log strings.Builder
+	s := newServer(t, true)
+	s.logger = slog.New(slog.NewTextHandler(&log, nil))
+	key := "abcdefghijklmnop1234"
+	if err := s.SetAccessKey(key); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	form := []string{"Content-Type", "application/x-www-form-urlencoded", "X-Striem-Request", ""}
+	if w := get(h, "/"); w.Code != 401 || !strings.Contains(w.Body.String(), `action="/access"`) || strings.Contains(w.Body.String(), "Test") {
+		t.Errorf("page: %d %s", w.Code, w.Body)
+	}
+	if w := get(h, "/access.js"); w.Code != 200 || !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+		t.Errorf("script: %d %v", w.Code, w.Header())
+	}
+	if w := post(h, "/access", "key=wrongwrongwrongwrong", form...); w.Code != 401 || len(w.Result().Cookies()) != 0 || !strings.Contains(w.Body.String(), "not right") {
+		t.Errorf("wrong key: %d %s", w.Code, w.Body)
+	}
+	if w := post(h, "/access", "key="+key, append(form, "Origin", "https://evil.example")...); w.Code != 400 {
+		t.Errorf("cross-site sign-in: %d", w.Code)
+	}
+	w := post(h, "/access", "key="+key, form...)
+	if w.Code != 303 || w.Header().Get("Location") != "/" || len(w.Result().Cookies()) != 1 {
+		t.Fatalf("sign in: %d %v", w.Code, w.Header())
+	}
+	cookie := w.Result().Cookies()[0]
+	if w := get(h, "/", "Cookie", cookie.Name+"="+cookie.Value); w.Code != 200 {
+		t.Errorf("after signing in: %d", w.Code)
+	}
+	if text := log.String(); !strings.Contains(text, "access denied") || !strings.Contains(text, "access granted") || strings.Contains(text, "wrongwrong") || strings.Contains(text, key) {
+		t.Errorf("log: %s", text)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	s := newServer(t, true)
+	h := s.Handler()
+	post(h, "/api/query", `{"query":"Logs | count"}`)
+	post(h, "/api/query", `{"query":"Logs | nope"}`)
+	body := get(h, "/metrics").Body.String()
+	for _, want := range []string{`striem_queries_total{outcome="ok"} 1`, `striem_queries_total{outcome="invalid"} 1`, `striem_query_duration_seconds_count 2`, `striem_table_rows{table="Logs"} 2`, "striem_ready 1", "striem_questions 1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %s in\n%s", want, body)
+		}
+	}
+	s.SetAccessKey("abcdefghijklmnop1234")
+	if w := get(h, "/metrics"); w.Code != 401 {
+		t.Errorf("metrics without the key: %d", w.Code)
+	}
+}
+
 func TestStatic(t *testing.T) {
 	h := newServer(t, true).Handler()
 	w := get(h, "/")

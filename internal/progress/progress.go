@@ -148,6 +148,9 @@ type record struct {
 	Answer      string     `json:"answer,omitempty"`
 }
 
+// fileVersion is the version of the progress file's format.
+const fileVersion = 1
+
 type file struct {
 	Version   int                `json:"version"`
 	Questions map[string]*record `json:"questions"`
@@ -165,7 +168,7 @@ type Store struct {
 // Progress resets when a question's revision changes; when only its
 // answers change, a solve stays only if its answer is still accepted.
 func Open(path string, challenge Challenge) (*Store, error) {
-	s := &Store{path: path, challenge: challenge, data: file{Version: 1, Questions: map[string]*record{}}}
+	s := &Store{path: path, challenge: challenge, data: file{Version: fileVersion, Questions: map[string]*record{}}}
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -177,6 +180,9 @@ func Open(path string, challenge Challenge) (*Store, error) {
 	default:
 		if err := json.Unmarshal(raw, &s.data); err != nil {
 			return nil, fmt.Errorf("decode progress %s: %w (fix or delete the file; deleting it resets all answers)", path, err)
+		}
+		if s.data.Version > fileVersion {
+			return nil, fmt.Errorf("progress %s was written by a newer version of Striem; run that version, or delete the file to reset all answers", path)
 		}
 		if s.data.Questions == nil {
 			s.data.Questions = map[string]*record{}

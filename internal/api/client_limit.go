@@ -24,7 +24,7 @@ import (
 const (
 	maxClientQueries = 2
 	maxClientWaiting = 8
-	maxClientWait    = 5 * time.Second
+	maxClientWait    = 10 * time.Second
 )
 
 type clientState struct {
@@ -211,6 +211,7 @@ func (s *Server) limitClientQueries(next http.HandlerFunc) http.HandlerFunc {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		client := s.clientKey(r)
 		if !s.queryLimiter.acquire(r.Context(), client) {
+			s.metrics.query("throttled", 0)
 			w.Header().Set("Retry-After", "1")
 			writeError(w, http.StatusTooManyRequests, "too many queries are running from this client; wait for one to finish", nil)
 			return
@@ -238,4 +239,11 @@ func (l *logLimiter) allow(now time.Time) bool {
 	}
 	l.count++
 	return l.count <= maxErrorLogsPerMinute
+}
+
+// load returns how many queries run and wait.
+func (l *clientLimiter) load() (running, waiting int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.running, len(l.waiting)
 }
