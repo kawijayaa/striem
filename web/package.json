@@ -20,6 +20,6 @@
     "@axe-core/playwright": "4.10.0",
     "@playwright/test": "1.63.0",
     "typescript": "^7.0.2",
-    "vite": "^8.1.5"
+    "vite": "^8.4.4"
   }
 }
