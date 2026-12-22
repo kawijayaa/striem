@@ -15,14 +15,19 @@ env:
 permissions:
   contents: read
 
+# A publish that has started finishes, so tags never point at half a build.
 concurrency:
   group: docker-publish-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
   # Each architecture builds natively on its own runner and pushes by
   # digest; QEMU emulation made the arm64 build several times slower.
   build:
+    needs: check
     strategy:
       fail-fast: true
       matrix:
@@ -66,6 +71,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_PAIR }}
@@ -118,13 +125,13 @@ jobs:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: index
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # A release tag also moves latest; pushes to main move only main.
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Create the multi-platform image
         working-directory: ${{ runner.temp }}/digests

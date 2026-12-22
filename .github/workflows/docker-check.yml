@@ -11,6 +11,7 @@ on:
       - "cmd/**"
       - "internal/**"
       - "web/**"
+      - "tools/smoke.sh"
   # Base images and actions are pinned by digest, so a weekly scan catches
   # vulnerabilities disclosed in the pinned Go release or dependencies.
   schedule:
@@ -42,6 +43,13 @@ jobs:
           tags: striem:check
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Run the image as the README does
+        run: tools/smoke.sh striem:check
+
+      - name: Scan the interface's dependencies
+        working-directory: web
+        run: npm audit --audit-level=high
 
       - name: Extract the binary
         run: |

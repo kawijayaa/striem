@@ -1,9 +1,10 @@
 name: Check
 
 on:
+  # Publishing calls this workflow, which covers pushes to main and tags.
+  workflow_call:
   push:
     branches:
-      - main
       - v2
   pull_request:
   workflow_dispatch:
@@ -13,12 +14,12 @@ permissions:
 
 concurrency:
   group: check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    container: golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+    container: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
     env:
       CGO_ENABLED: "0"
     steps:
@@ -34,8 +35,11 @@ jobs:
           npm ci
           npm run build
           npm run budget
-      - name: Vet
-        run: go vet ./...
+      - name: Format and vet
+        run: |
+          test -z "$(gofmt -l cmd internal web/*.go | tee /dev/stderr)"
+          go vet ./...
+          go mod tidy -diff
       - name: Test
         run: go test ./...
       - name: Build and enforce the binary size budget
@@ -44,6 +48,45 @@ jobs:
           size=$(stat -c %s /tmp/striem)
           echo "binary: $size bytes"
           test "$size" -le 10485760
+
+  race:
+    runs-on: ubuntu-latest
+    container: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install a C compiler for the race detector
+        run: apk add --no-cache gcc musl-dev
+      - name: Test the concurrent packages under the race detector
+        run: go test -race ./internal/api ./internal/worker ./internal/progress ./internal/deploy ./internal/ingest ./internal/store ./internal/catalog
+
+  fuzz:
+    runs-on: ubuntu-latest
+    container: golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
+    env:
+      CGO_ENABLED: "0"
+      GOMEMLIMIT: 4GiB
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Fuzz the evaluator briefly
+        run: go test -run '^$' -fuzz FuzzRun -fuzztime 60s ./internal/engine
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the image and run it as the README does
+        run: |
+          docker build -t striem:check .
+          tools/smoke.sh striem:check
 
   browser:
     runs-on: ubuntu-latest
@@ -60,8 +103,8 @@ jobs:
           persist-credentials: false
       - name: Install Go
         run: |
-          curl -fsSL -o /tmp/go.tgz https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
-          echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  /tmp/go.tgz" | sha256sum -c -
+          curl -fsSL -o /tmp/go.tgz https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  /tmp/go.tgz" | sha256sum -c -
           tar -C /usr/local -xzf /tmp/go.tgz
           echo /usr/local/go/bin >> "$GITHUB_PATH"
       - name: Build the interface
@@ -72,3 +115,10 @@ jobs:
       - name: Run the browser and accessibility tests
         working-directory: web
         run: npm run test:e2e
+      - name: Keep the traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-traces
+          path: web/test-results
+          retention-days: 7
