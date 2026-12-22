@@ -3,7 +3,7 @@
 Releases follow [Semantic Versioning](https://semver.org/). Notes that need
 action when upgrading come first.
 
-## Unreleased (v2)
+## 2.0.0 - 2026-12-22
 
 v2 replaces the SQLite engine with one that evaluates KQL directly and
 rebuilds the interface. See `docs/V2_PLAN.md`.
@@ -19,6 +19,7 @@ rebuilds the interface. See `docs/V2_PLAN.md`.
 - The image has no shell or `wget`. Remove health checks that call them; the
   image brings its own.
 - `latest` moves only with releases, not with every push to `main`.
+  The last v1 image stays available as `sha-67eabae`.
 - Two servers cannot share a data directory. The second waits 30 seconds for
   the first to stop, then exits.
 - Give players `/#key=<key>` links. `/?key=<key>` still works, but proxies
