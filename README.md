@@ -1,13 +1,13 @@
 # Striem
 
-Striem is a keyboard-first KQL workspace over prepared security telemetry:
+Striem is a KQL workspace over prepared security telemetry:
 JSON, NDJSON, CSV and Windows EVTX, plain or gzipped. It runs as an ordinary
 hunting workspace, or adds investigation tasks and a flag for team CTFs.
 
-It is one static Go binary (under 10 MB, no cgo) that evaluates KQL directly
+It is one static Go binary (about 10 MB, no cgo) that evaluates KQL directly
 over memory-mapped column segments, with the interface embedded.
 
-![Striem: the query editor over results, the schema rail and the row inspector](screenshot.png)
+![Striem: the query editor over its results, with the schema on the left and the open row's details on the right](screenshot.png)
 
 ## Run
 
@@ -25,17 +25,28 @@ interface before compiling. For interface work, keep the server on port 18081
 
 ## Use
 
-- **Ctrl+Enter** (or Shift+Enter) runs the query under the cursor: blank lines
-  separate queries in one editor. A selection runs on its own.
-- **Ctrl+K** opens the palette: tables, fields, saved and recent hunts, tasks,
-  time ranges and actions (save the hunt, theme, vim mode).
-- **Ctrl+B** toggles the schema rail. **t** opens the tasks, **/** the
-  editor; **Alt+1/2/3** focus the editor, results and inspector.
-- In the results, arrows or `hjkl` move, Enter opens the row, `c` copies a
-  cell and `s` sorts by the column. Header clicks sort too.
-- In the inspector, `=` keeps rows with the value, `-` drops them, `c` copies
-  it and `p` adds it as a column; each appends a clause and runs the query.
-- Dragging across the histogram sets the time range for every table.
+Everything has a visible control; the keys are shortcuts.
+
+- **Run** (Ctrl+Enter or Shift+Enter) runs the query under the cursor: blank
+  lines separate queries in one editor. A selection runs on its own. While a
+  query runs, the button stops it.
+- **Time range**, or dragging across the histogram, limits every table.
+- **Save** keeps the query as a hunt in this browser, listed under
+  **Queries** on the left with the recent ones.
+- **Copy link** copies a link to the query and its time range for a teammate.
+  Opening it adds the query to their editor without running it.
+- **The search field** (Ctrl+K) finds tables, fields, hunts, tasks and
+  actions.
+- **Tasks** (`t`) opens the questions; the flag appears there once all are
+  solved.
+- **Settings** has the theme, vim keys and the version. Ctrl+B hides the
+  schema.
+- In the results, click a header to sort and a row to open its details.
+  Arrows or `hjkl` move, Enter opens the row, `c` copies a cell and `s` sorts
+  by the column.
+- In the details, `=` keeps rows with the value, `-` drops them, `c` copies
+  it, `p` adds it as a column and `v` counts the field's top values.
+- `/` or Alt+1 focuses the editor, Alt+2 the results, Alt+3 the details.
 
 The editor completes tables, columns, functions and operators, and underlines
 errors as you type. See [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
@@ -157,7 +168,7 @@ docker run --name striem --restart unless-stopped -p 8080:8080 \
   -e STRIEM_CONFIG=/config/challenge.yaml \
   -e STRIEM_ACCESS_KEY="$KEY" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:<version>
+  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.0.0
 ```
 
 Pin the version you tested the event with. `latest` is the newest release and
@@ -217,7 +228,7 @@ data directory at a time.
 | `GET /api/health` | Liveness |
 | `GET /api/ready` | 200 once the deployment is loaded, 503 before |
 | `GET /metrics` | Prometheus metrics |
-| `GET /api/schema` | Tables, columns, functions and operators |
+| `GET /api/schema` | Tables, columns, functions, operators and the version |
 | `POST /api/query` | `{"query": "...", "timeRange": {"start", "end"}}` |
 | `POST /api/query/validate` | Checks a query without data |
 | `GET /api/questions` | Tasks and progress |
