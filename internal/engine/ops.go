@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"regexp"
+	regexsyntax "regexp/syntax"
 	"strings"
 
 	"github.com/kawijayaa/striem/internal/syntax"
@@ -274,24 +275,58 @@ func hasMatcher(term string, caseSensitive bool) func(string) bool {
 	return termMatcher(term, caseSensitive, true, true)
 }
 
-// MaxRegexLength bounds regular expressions. RE2 runs in linear time, so
-// length is the only cost a query controls.
-const MaxRegexLength = 4096
+// MaxRegexLength and maxRegexSize bound regular expressions. Matching
+// takes time in proportion to the text and to the compiled size, which
+// nested repetition makes far larger than the pattern.
+const (
+	MaxRegexLength = 4096
+	maxRegexSize   = 10_000
+)
 
 func compileRegex(pattern string) (*regexp.Regexp, error) {
 	if len(pattern) > MaxRegexLength {
 		return nil, errLong
 	}
+	parsed, err := regexsyntax.Parse(pattern, regexsyntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	if regexSize(parsed) > maxRegexSize {
+		return nil, errComplex
+	}
 	return regexp.Compile(pattern)
+}
+
+// regexSize estimates how many instructions re compiles to, which repeated
+// groups multiply. It stops counting past maxRegexSize.
+func regexSize(re *regexsyntax.Regexp) int {
+	size := 1
+	if re.Op == regexsyntax.OpLiteral {
+		size = len(re.Rune)
+	}
+	for _, sub := range re.Sub {
+		if size += regexSize(sub); size > maxRegexSize {
+			return size
+		}
+	}
+	if re.Op == regexsyntax.OpRepeat {
+		size *= max(1, re.Min, re.Max)
+	}
+	return size
 }
 
 type stringError string
 
 func (s stringError) Error() string { return string(s) }
 
-const errLong = stringError("the regular expression is too long")
+const (
+	errLong    = stringError("the regular expression is too long")
+	errComplex = stringError("the regular expression repeats too much; use smaller {n,m} counts")
+)
 
-var regexCache = newLRU[string, *regexp.Regexp](256)
+// regexCache holds few enough patterns that even the largest stay small
+// together.
+var regexCache = newLRU[string, *regexp.Regexp](32)
 
 func cachedRegex(pattern string) (*regexp.Regexp, error) {
 	if re, ok := regexCache.get(pattern); ok {
@@ -412,7 +447,7 @@ func arith(op string, a, b any) any {
 				if y == 0 {
 					return nil
 				}
-				return x % y
+				return value.TimespanValue(positiveMod(int64(x), int64(y)))
 			}
 		case value.DatetimeValue:
 			if op == "+" {
@@ -458,9 +493,24 @@ func longArith(op string, x, y int64) any {
 		if y == 0 {
 			return nil
 		}
-		return x % y
+		return positiveMod(x, y)
 	}
 	return nil
+}
+
+// positiveMod is x % y as Kusto defines it: 0 <= result < abs(y).
+func positiveMod(x, y int64) int64 {
+	if y == -1 {
+		return 0
+	}
+	r := x % y
+	if r < 0 {
+		if y < 0 {
+			return r - y
+		}
+		return r + y
+	}
+	return r
 }
 
 func realArith(op string, x, y float64) any {
@@ -474,7 +524,11 @@ func realArith(op string, x, y float64) any {
 	case "/":
 		return x / y
 	case "%":
-		return math.Mod(x, y)
+		if r := math.Mod(x, y); r < 0 {
+			return r + math.Abs(y)
+		} else {
+			return r
+		}
 	}
 	return nil
 }
@@ -533,10 +587,9 @@ func comparison(n *syntax.BinaryExpression, op string, left, right *cexpr) (*cex
 			}
 		}
 		if a == nil || b == nil {
-			if a == nil && b == nil && equality {
-				return op == "=="
-			}
-			if equality {
+			// Two nulls compare to null, so where drops the row; a null and
+			// a value are unequal.
+			if equality && (a != nil || b != nil) {
 				return op == "!="
 			}
 			return nil

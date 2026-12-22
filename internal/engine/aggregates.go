@@ -48,6 +48,11 @@ type aggItem struct {
 	// arg_max(x, *).
 	columns []table.Column
 	call    *syntax.CallExpression
+	// args are the expressions behind columns.
+	args []*cexpr
+	// picksRow makes the results the row numbers the aggregation picked,
+	// -1 for none, instead of the values of the columns there.
+	picksRow bool
 }
 
 func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec *aggSpec, e *env) (*cexpr, error) {
@@ -64,7 +69,7 @@ func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec 
 			}
 			for c, column := range e.inner.Columns {
 				vector := e.inner.Vectors[c]
-				args = append(args, &cexpr{typ: column.Type, eval: func(i int) any { return vector.Get(i) }, name: column.Name, column: c})
+				args = append(args, &cexpr{typ: column.Type, eval: func(i int) any { return vector.Get(i) }, name: column.Name, column: c, vector: vector})
 			}
 			continue
 		}
@@ -112,7 +117,7 @@ func (x *executor) compileAggregate(n *syntax.CallExpression, name string, spec 
 		for _, a := range buildArgs {
 			columns = append(columns, table.Column{Name: a.name, Type: a.typ})
 		}
-		item.columns = columns
+		item.columns, item.args = columns, buildArgs
 	}
 	collector := e.aggs
 	index := len(collector.items)
@@ -153,7 +158,15 @@ func (x *executor) accumulate(c *aggCollector, rows, cells int, eager bool, cell
 	for k := range states {
 		results := make([]any, cells)
 		for id, s := range states[k] {
-			if s != nil {
+			x.check()
+			switch {
+			case s == nil:
+			case c.items[k].picksRow:
+				if a, ok := s.(*ifAgg); ok {
+					s = a.aggregator
+				}
+				results[id] = int64(s.(rowPicker).pickedRow())
+			default:
 				results[id] = s.result()
 			}
 		}
@@ -316,7 +329,7 @@ type dcountAgg struct {
 
 func (a *dcountAgg) add(i int) {
 	if v := a.f(i); v != nil && a.set.insert(v) {
-		a.x.charge(1)
+		a.x.charge(2)
 		a.x.chargeBytes(len(a.set.key))
 	}
 }
@@ -359,6 +372,10 @@ func (a *listAgg) push(v any) {
 	}
 	a.x.charge(1)
 	a.x.chargeValue(v)
+	if a.set != nil {
+		a.x.charge(2)
+		a.x.chargeBytes(len(a.set.key))
+	}
 	a.items = append(a.items, v)
 }
 
@@ -399,6 +416,12 @@ func (a *bagAgg) result() any {
 	}
 	return a.bag
 }
+
+// rowPicker is an aggregation whose result is one row's values.
+type rowPicker interface{ pickedRow() int }
+
+func (a *argAgg) pickedRow() int { return a.row }
+func (a *anyAgg) pickedRow() int { return a.row }
 
 // argAgg keeps the values of the row where by is greatest or least.
 type argAgg struct {
@@ -557,6 +580,20 @@ func (a *bitAgg) result() any {
 	return a.acc
 }
 
+// presentText reads a string column with absent values as "", since strings
+// are never null in KQL.
+func presentText(f evalFn, t value.Type) evalFn {
+	if t != value.String {
+		return f
+	}
+	return func(i int) any {
+		if v := f(i); v != nil {
+			return v
+		}
+		return ""
+	}
+}
+
 func limitArg(args []*cexpr, k int) (int, error) {
 	if k >= len(args) {
 		return DefaultMaxListSize, nil
@@ -646,14 +683,14 @@ func init() {
 	}
 	// dcount's accuracy argument is accepted; counts are exact.
 	registerAgg("dcount count_distinct", "dcountif count_distinctif", aggSpec{min: 1, max: 2, ret: ret(value.Long),
-		build: simpleAgg(func(x *executor, f evalFn, _ value.Type) aggregator { return &dcountAgg{f: f, x: x} })})
+		build: simpleAgg(func(x *executor, f evalFn, t value.Type) aggregator { return &dcountAgg{f: presentText(f, t), x: x} })})
 	list := func(set, nulls bool) aggBuilder {
 		return func(x *executor, n *syntax.CallExpression, args []*cexpr) (func() aggregator, error) {
 			limit, err := limitArg(args, 1)
 			if err != nil {
 				return nil, err
 			}
-			f, expand := args[0].eval, args[0].typ == value.Dynamic && set
+			f, expand := presentText(args[0].eval, args[0].typ), args[0].typ == value.Dynamic && set
 			return func() aggregator {
 				a := &listAgg{f: f, limit: limit, nulls: nulls, x: x, expand: expand}
 				if set {

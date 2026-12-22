@@ -2,6 +2,7 @@ package engine
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -12,6 +13,41 @@ import (
 
 // MaxStringBuild bounds strings functions such as strrep build.
 const MaxStringBuild = 1 << 20
+
+// errTextSize stops a query whose string function would build more text than
+// a value may hold.
+var errTextSize = &Error{Message: "a string function built more than 4 MiB of text"}
+
+const maxText = 4 * MaxStringBuild
+
+// joinText is strings.Join within the size a value may have.
+func joinText(parts []string, delimiter string) string {
+	size := 0
+	for k, p := range parts {
+		if k > 0 {
+			size += len(delimiter)
+		}
+		if size += len(p); size > maxText {
+			panic(stopError{errTextSize})
+		}
+	}
+	return strings.Join(parts, delimiter)
+}
+
+// replaceAll replaces re's matches within the size a value may have.
+func replaceAll(re *regexp.Regexp, s, replacement string) string {
+	if longest := len(s) + len(replacement)*4; longest > maxText/16 {
+		// References can repeat the whole match, so count them generously.
+		size := len(s)
+		references := strings.Count(replacement, "$")
+		for _, m := range re.FindAllStringIndex(s, -1) {
+			if size += len(replacement) + references*(m[1]-m[0]); size > 2*maxText {
+				panic(stopError{errTextSize})
+			}
+		}
+	}
+	return re.ReplaceAllString(s, replacement)
+}
 
 func str(v any) string {
 	if v == nil {
@@ -109,14 +145,14 @@ func init() {
 		for k, v := range a[1:] {
 			parts[k] = str(v)
 		}
-		return strings.Join(parts, str(a[0]))
+		return joinText(parts, str(a[0]))
 	})
 	register("strcat_array", 2, 2, ret(value.String), typedRest(array, func(x []any, a []any) any {
 		parts := make([]string, len(x))
 		for k, v := range x {
 			parts[k] = value.ToString(v)
 		}
-		return strings.Join(parts, str(a[1]))
+		return joinText(parts, str(a[1]))
 	}))
 	register("strrep", 2, 3, ret(value.String), func(a []any) any {
 		n, ok := toLong(a[1])
@@ -167,14 +203,14 @@ func init() {
 		if lookup == "" {
 			return str(a[0])
 		}
-		out := strings.ReplaceAll(str(a[0]), lookup, str(a[2]))
-		if len(out) > MaxStringBuild*4 {
-			return nil
+		s, with := str(a[0]), str(a[2])
+		if grow := len(with) - len(lookup); grow > 0 && len(s)+strings.Count(s, lookup)*grow > maxText {
+			panic(stopError{errTextSize})
 		}
-		return out
+		return strings.ReplaceAll(s, lookup, with)
 	})
 	registerPrepared("replace_regex replace", 3, 3, ret(value.String), regexFn(1, func(re *regexp.Regexp, a []any) any {
-		return re.ReplaceAllString(str(a[0]), kustoReplacement(str(a[2])))
+		return replaceAll(re, str(a[0]), kustoReplacement(str(a[2])))
 	}))
 	for names, ends := range map[string][]string{
 		"trim":       {"^(?:%s)+", "(?:%s)+$"},
@@ -276,11 +312,27 @@ func init() {
 		})
 	}))
 	register("indexof", 2, 5, ret(value.Long), func(a []any) any {
-		s, lookup := []rune(str(a[0])), str(a[1])
-		return nthIndex(a[2:], len(s), true, func(from, to int) (int, int) {
-			if i := strings.Index(string(s[from:to]), lookup); i >= 0 {
-				at := from + utf8.RuneCountInString(string(s[from:to])[:i])
-				return at, at + max(1, utf8.RuneCountInString(lookup))
+		s, lookup := str(a[0]), str(a[1])
+		step := max(1, utf8.RuneCountInString(lookup))
+		if isASCII(s) {
+			return nthIndex(a[2:], len(s), true, func(from, to int) (int, int) {
+				if i := strings.Index(s[from:to], lookup); i >= 0 {
+					return from + i, from + i + step
+				}
+				return -1, 0
+			})
+		}
+		// offsets holds where each character starts, and the end.
+		offsets := make([]int32, 0, len(s)+1)
+		for i := range s {
+			offsets = append(offsets, int32(i))
+		}
+		offsets = append(offsets, int32(len(s)))
+		return nthIndex(a[2:], len(offsets)-1, true, func(from, to int) (int, int) {
+			start := offsets[from]
+			if i := strings.Index(s[start:offsets[to]], lookup); i >= 0 {
+				at, _ := slices.BinarySearch(offsets, start+int32(i))
+				return at, at + step
 			}
 			return -1, 0
 		})

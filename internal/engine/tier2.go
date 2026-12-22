@@ -168,11 +168,11 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 	for k, l := range spec.Levels {
 		lv := level{value: l.Value, agg: l.Aggregation, asc: l.Ascending}
 		if l.Count != nil {
-			v, err := x.scalar(l.Count, e)
+			n, err := x.count(l.Count, e, l.Count, "top-nested needs a non-negative count")
 			if err != nil {
 				return nil, err
 			}
-			lv.count, _ = toLong(v)
+			lv.count = int64(n)
 			lv.hasN = true
 		}
 		if named, ok := lv.value.(*syntax.NamedExpression); ok {
@@ -295,11 +295,10 @@ func (x *executor) topNested(t *table.Table, spec syntax.TopNestedSpec, e *env) 
 }
 
 func (x *executor) topHitters(t *table.Table, spec syntax.TopHittersSpec, e *env) (*table.Table, error) {
-	count, err := x.scalar(spec.Count, e)
+	n, err := x.count(spec.Count, e, spec.Count, "top-hitters needs a non-negative count")
 	if err != nil {
 		return nil, err
 	}
-	n, _ := toLong(count)
 	key, err := x.compile(spec.Value, e)
 	if err != nil {
 		return nil, err
@@ -333,7 +332,7 @@ func (x *executor) topHitters(t *table.Table, spec syntax.TopHittersSpec, e *env
 	}
 	order := iota32(len(groups.first))
 	sort.SliceStable(order, func(a, b int) bool { return value.Compare(totals[order[a]], totals[order[b]]) > 0 })
-	if int(n) < len(order) {
+	if n < len(order) {
 		order = order[:n]
 	}
 	keys := table.Select(groups.keys[0], order)
@@ -499,6 +498,7 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 	}
 	for i := 0; i < t.Rows; i++ {
 		x.check()
+		x.charge(len(decls) + 1)
 		// Steps run from last to first, so a row advances a sequence by at
 		// most one step. Check 1 moves the previous step's sequence here;
 		// check 2 updates this step's own (the first step may start one).
@@ -529,7 +529,12 @@ func (x *executor) scan(t *table.Table, spec syntax.ScanSpec, op *syntax.Operato
 			}
 			next := append([]any(nil), base...)
 			for _, a := range assigns[s] {
-				next[a.index] = a.expr.eval(i)
+				v := a.expr.eval(i)
+				if deeper(v, maxValueDepth) {
+					panic(stopError{&Error{Message: "scan state nests too deeply; keep a value instead of wrapping the previous one", Span: op.Span}})
+				}
+				x.chargeValue(v)
+				next[a.index] = v
 			}
 			seq.rows[s], seq.decl[s] = i, next
 			state[s] = seq

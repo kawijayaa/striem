@@ -42,6 +42,10 @@ type Options struct {
 	// ResultRows, when positive, makes Run read at most that many rows of
 	// the result into Result.Rows.
 	ResultRows int
+	// ResultBytes, when positive, stops reading result rows once their
+	// strings pass it. The row that passes it is included, so the caller
+	// sees that the result is cut.
+	ResultBytes int64
 }
 
 // Defaults for Options.
@@ -172,11 +176,19 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 		result.Truncated = last.Rows > n
 		result.Rows = make([][]any, n)
 		x.charge(n * len(last.Columns))
+		var read int64
 		for i := range n {
-			x.check()
+			if opts.ResultBytes > 0 && read > opts.ResultBytes {
+				result.Rows, result.Truncated = result.Rows[:i], true
+				break
+			}
+			x.checkNow()
 			row := make([]any, len(last.Vectors))
 			for c, v := range last.Vectors {
 				row[c] = v.Get(i)
+				// Columns computed on read build their values here.
+				x.chargeValue(row[c])
+				read += int64(textSize(row[c]))
 				if row[c] == nil && last.Columns[c].Type == value.String {
 					// Strings are never null in KQL.
 					row[c] = ""
@@ -204,20 +216,30 @@ type stopError struct{ err error }
 // per row.
 func (x *executor) check() {
 	x.checks++
-	if x.checks&1023 != 0 {
-		return
+	if x.checks&63 == 0 {
+		x.checkNow()
 	}
+}
+
+// checkNow is check without the counter, for steps that can each be slow.
+func (x *executor) checkNow() {
 	if err := x.ctx.Err(); err != nil {
 		panic(stopError{err})
 	}
 }
 
-// charge accounts for materialized values.
+// cellBytes is what a materialized value takes: an interface and the
+// number or string header it points to.
+const cellBytes = 24
+
+// charge accounts for materialized values. They count against the byte
+// budget too, so a query cannot use both budgets in full.
 func (x *executor) charge(cells int) {
 	x.cells += int64(cells)
 	if x.cells > x.opts.MaxCells {
 		panic(stopError{ErrBudget})
 	}
+	x.chargeBytes(cells * cellBytes)
 }
 
 // chargeBytes accounts for computed bytes, checking the context every
@@ -273,6 +295,43 @@ func payloadSize(v any, depth int) int {
 		return n
 	}
 	return 0
+}
+
+// textSize is the bytes of v's text when v is a string; an encoded result
+// is never smaller.
+func textSize(v any) int {
+	s, _ := v.(string)
+	return len(s)
+}
+
+// maxValueDepth bounds how deeply computed dynamic values nest. Encoding,
+// hashing and comparing them recurse, and Go cannot recover from an
+// exhausted stack.
+const maxValueDepth = 256
+
+// deeper reports whether v nests more than limit levels.
+func deeper(v any, limit int) bool {
+	switch v := v.(type) {
+	case value.Bag:
+		if limit == 0 {
+			return true
+		}
+		for _, item := range v {
+			if deeper(item, limit-1) {
+				return true
+			}
+		}
+	case []any:
+		if limit == 0 {
+			return true
+		}
+		for _, item := range v {
+			if deeper(item, limit-1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (x *executor) rowLimit(rows int) {

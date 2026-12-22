@@ -85,6 +85,18 @@ func expandRow(items []expansion, i int, limit int64, bagAsArray, nullIsEmpty bo
 	return lists, longest
 }
 
+// chargeExpansion accounts for one row's n expanded rows, before they are
+// built, given how many rows there will be in all.
+func (x *executor) chargeExpansion(total, n int, lists [][]any) {
+	x.rowLimit(total)
+	x.charge(n * (len(lists) + 1))
+	for _, list := range lists {
+		for _, v := range list[:min(n, len(list))] {
+			x.chargeValue(v)
+		}
+	}
+}
+
 // at returns an item's value in expanded row j, of the item's type.
 func (item expansion) at(list []any, j int) any {
 	if j >= len(list) {
@@ -107,6 +119,7 @@ func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax
 	for i := 0; i < t.Rows; i++ {
 		x.check()
 		lists, n := expandRow(items, i, limit, spec.Kind == "array", false)
+		x.chargeExpansion(len(rows)+n, n, lists)
 		for j := 0; j < n; j++ {
 			rows = append(rows, int32(i))
 			for k, item := range items {
@@ -116,12 +129,7 @@ func (x *executor) mvExpand(t *table.Table, spec syntax.MvExpandSpec, op *syntax
 				indexes = append(indexes, int64(j))
 			}
 		}
-		if len(rows) > 0 && len(rows)%65536 == 0 {
-			x.rowLimit(len(rows))
-			x.charge(65536 * (len(items) + 1))
-		}
 	}
-	x.rowLimit(len(rows))
 	out := table.SelectTable(t, rows)
 	out.Columns = slices.Clone(out.Columns)
 	for k, item := range items {
@@ -143,6 +151,7 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 	for i := 0; i < t.Rows; i++ {
 		x.check()
 		lists, n := expandRow(items, i, limit, false, true)
+		x.chargeExpansion(len(outerRows)+n, n, lists)
 		sub := &table.Table{Rows: n}
 		for k, c := range t.Columns {
 			if !slices.ContainsFunc(items, func(item expansion) bool { return item.name == c.Name }) {
@@ -164,6 +173,7 @@ func (x *executor) mvApply(t *table.Table, spec syntax.MvApplySpec, op *syntax.O
 			outerRows = append(outerRows, int32(i))
 		}
 		results = append(results, result)
+		x.charge(8 + 2*len(result.Columns))
 		x.rowLimit(len(outerRows))
 	}
 	if len(results) == 0 {

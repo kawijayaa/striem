@@ -106,7 +106,9 @@ func (x *executor) parse(t *table.Table, op *syntax.Operator, e *env) (*table.Ta
 	for i := 0; i < t.Rows; i++ {
 		x.check()
 		// Strict kinds treat a typed column that does not convert as no match.
-		match := re.FindStringSubmatch(toStr(f(i)))
+		text := toStr(f(i))
+		x.pace(len(text))
+		match := re.FindStringSubmatch(text)
 		row := make([]any, len(columns))
 		failed := match == nil
 		for k, c := range columns {
@@ -201,6 +203,7 @@ func (x *executor) parseKV(t *table.Table, op *syntax.Operator, e *env) (*table.
 	for i := 0; i < t.Rows; i++ {
 		x.check()
 		text := toStr(f(i))
+		x.pace(len(text))
 		pairs := map[string]string{}
 		switch {
 		case re != nil:
@@ -289,10 +292,17 @@ func (q kvQuoting) split(s, delimiter string) []string {
 	if delimiter == "" {
 		return []string{s}
 	}
+	// Past the last closing quote no quoted value can start, so text with
+	// stray opening quotes is not scanned to its end from each of them.
+	last := strings.LastIndexAny(s, q.close)
 	var parts []string
 	start := 0
 	for i := 0; i < len(s); i++ {
-		if n := q.quoted(s[i:]); n > 0 {
+		n := 0
+		if i < last {
+			n = q.quoted(s[i:])
+		}
+		if n > 0 {
 			i += n - 1
 		} else if strings.HasPrefix(s[i:], delimiter) {
 			parts = append(parts, s[start:i])

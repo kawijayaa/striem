@@ -71,6 +71,9 @@ func (e *env) with(t *table.Table) *env {
 const maxExpressionDepth = 200
 
 func (x *executor) compile(node syntax.Expression, e *env) (*cexpr, error) {
+	// A let function can call another twice, so a short query can compile
+	// exponentially many expressions.
+	x.check()
 	e.depth++
 	defer func() { e.depth-- }()
 	if e.depth > maxExpressionDepth {

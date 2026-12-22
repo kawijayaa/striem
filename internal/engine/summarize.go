@@ -56,7 +56,9 @@ func (x *executor) group(t *table.Table, keys []assignment) *grouping {
 			for k := range keys {
 				values[k] = append(values[k], row[k])
 			}
+			// The key is kept in the index and its values as a row.
 			x.charge(len(keys) + 2)
+			x.chargeBytes(2 * len(key))
 		}
 		g.rowGroup[i] = id
 	}
@@ -128,7 +130,12 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 		ngroups = 1
 		groups.first = []int32{-1}
 	}
-	x.charge(ngroups * len(collector.items))
+	x.charge(aggregatorCells * ngroups * len(collector.items))
+	for _, o := range outputs {
+		if o.tuple != nil && o.tuple.args != nil {
+			o.tuple.picksRow = true
+		}
+	}
 	x.accumulate(collector, t.Rows, ngroups, true, func(i int) int { return int(groups.rowGroup[i]) })
 	out := &table.Table{Rows: ngroups}
 	names := newNamer(nil)
@@ -180,6 +187,10 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 					continue
 				}
 				emitted[name] = true
+				if o.tuple.picksRow {
+					out.Add(table.Column{Name: names.unique(name), Type: outputType(column.Type)}, x.pickRows(o.tuple.args[c], results))
+					continue
+				}
 				vector := sliceOf(ngroups, func(g int) any {
 					if tuple, ok := results[g].([]any); ok && c < len(tuple) {
 						return tuple[c]
@@ -202,6 +213,34 @@ func (x *executor) summarize(t *table.Table, op *syntax.Operator, e *env) (*tabl
 		out.Add(table.Column{Name: name, Type: outputType(o.expr.typ)}, vector)
 	}
 	return out, nil
+}
+
+// aggregatorCells is roughly what one group's aggregation state takes.
+const aggregatorCells = 4
+
+// pickRows reads c at the row each group's arg_max, arg_min or take_any
+// picked. A stored column is read through the row numbers, so summarizing
+// every column of a large table copies none of them.
+func (x *executor) pickRows(c *cexpr, picked []any) table.Vector {
+	if c.vector != nil {
+		rows := make([]int32, len(picked))
+		for g, row := range picked {
+			rows[g] = int32(row.(int64))
+		}
+		x.charge(len(rows) / 4)
+		return table.Select(c.vector, rows)
+	}
+	x.charge(len(picked))
+	return sliceOf(len(picked), func(g int) any {
+		x.check()
+		row := picked[g].(int64)
+		if row < 0 {
+			return nil
+		}
+		v := c.eval(int(row))
+		x.chargeValue(v)
+		return v
+	})
 }
 
 // syntaxText renders a literal argument for a column name.

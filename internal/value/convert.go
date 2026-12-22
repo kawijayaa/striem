@@ -133,7 +133,10 @@ func Convert(v any, t Type) any {
 		}
 	case Int:
 		if n, ok := ToLong(v); ok {
-			return int64(int32(n))
+			if n < math.MinInt32 || n > math.MaxInt32 {
+				return nil
+			}
+			return n
 		}
 	case Long:
 		if n, ok := ToLong(v); ok {

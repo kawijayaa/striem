@@ -381,8 +381,8 @@ func formatDatetime(t time.Time, format string) string {
 
 func pad(v, width int) string {
 	s := strconv.Itoa(v)
-	for len(s) < width {
-		s = "0" + s
+	if n := width - len(s); n > 0 {
+		s = strings.Repeat("0", n) + s
 	}
 	return s
 }

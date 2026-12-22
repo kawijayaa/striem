@@ -156,7 +156,12 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 		if !ok {
 			continue
 		}
-		index[string(key)] = append(index[string(key)], int32(i))
+		rows, seen := index[string(key)]
+		if !seen {
+			x.charge(3)
+			x.chargeBytes(len(key))
+		}
+		index[string(key)] = append(rows, int32(i))
 	}
 	x.charge(right.Rows)
 	seenLeft := map[string]bool{}
@@ -181,6 +186,8 @@ func (x *executor) join(left *table.Table, op *syntax.Operator, sc *scope, looku
 					continue
 				}
 				seenLeft[string(key)] = true
+				x.charge(2)
+				x.chargeBytes(len(key))
 			}
 			matches = index[string(key)]
 		}

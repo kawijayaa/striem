@@ -666,6 +666,17 @@ func (x *executor) bindArguments(n *syntax.CallExpression, f *syntax.FunctionDef
 			})
 			c = fold(converted, c)
 		}
+		if !c.isConst && c.vector == nil {
+			// A body reads its parameter as often as it names it, which
+			// nested calls multiply, so each read counts as a step.
+			checked := *c
+			inner := c.eval
+			checked.eval = func(i int) any {
+				x.check()
+				return inner(i)
+			}
+			c = &checked
+		}
 		sc.vars[name] = &binding{kind: bindExpr, expr: c}
 	}
 	return nil
