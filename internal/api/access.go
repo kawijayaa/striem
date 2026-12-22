@@ -259,6 +259,7 @@ button { background: #2458d3; border-color: #2458d3; color: #fff; cursor: pointe
 p { margin: 0 }
 </style>
 <body>
+<main>
 <form method="post" action="/access">
 <h1>Striem</h1>
 <label for="key">Access key from your organizers</label>
@@ -266,6 +267,7 @@ p { margin: 0 }
 <p role="alert">%s</p>
 <button>Sign in</button>
 </form>
+</main>
 <script src="/access.js"></script>
 </body>
 </html>
