@@ -186,3 +186,25 @@ Tailwind; one hand-written stylesheet.
     remains is the 3.2k-line parser and the Tier 1 and Tier 2 surface the
     gate requires. Reaching 15k would mean dropping required features; the
     line budget was dropped instead (2026-12-11).
+
+## Hardening (2026-12-22)
+
+An audit found single queries that crashed the server, exhausted its memory
+or never stopped, and imports that dropped malformed evidence silently. Point
+fixes cannot rule out the next such query, so evaluation moved into worker
+processes (`internal/worker`):
+
+- The server starts its own binary as `striem worker`, 2 to 4 of them, since
+  a deployment serves one team. A worker runs one query at a time, has a hard
+  heap limit (`RLIMIT_DATA`), and is killed a second past the deadline.
+- Memory is lent: a query gets up to half of it while others are idle, and
+  what is granted never exceeds the whole. Workers that grew are replaced,
+  which takes milliseconds, because the mapped segments live in the page
+  cache.
+- The engine still counts its own memory and time, so most of these queries
+  end with a clear error rather than a dead worker. `limits_test.go` keeps
+  every query the audit found.
+
+Under a 3 GB cap, the queries that used to kill the server left it and a
+teammate's queries unaffected, and 16 concurrent heavy queries peaked at
+1.6 GB. The hunts still match v1 on 189 of 199.

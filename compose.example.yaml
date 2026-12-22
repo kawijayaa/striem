@@ -1,0 +1,40 @@
+# One team's Striem. Start one project per team from this same file:
+#
+#   TEAM=red PORT=8101 STRIEM_ACCESS_KEY=$(openssl rand -hex 24) \
+#     docker compose -f compose.example.yaml -p striem-red up -d
+#
+# Every project gets its own volume, so its own progress and flag. Keep each
+# team's key, for example in an .env file per team, since restarting with
+# another key signs the team out.
+services:
+  striem:
+    # Pin the release the event was tested with.
+    image: ghcr.io/kawijayaa/striem:${STRIEM_VERSION:?set the release to run, such as 1.2.3}
+    restart: unless-stopped
+    ports:
+      # Only the reverse proxy on this host, which adds HTTPS, reaches it.
+      - "127.0.0.1:${PORT:?set a port per team}:8080"
+    environment:
+      STRIEM_CONFIG: /config/challenge.yaml
+      STRIEM_ACCESS_KEY: ${STRIEM_ACCESS_KEY:?set a key per team}
+      # The proxy must set this header itself, replacing what clients send.
+      STRIEM_CLIENT_IP_HEADER: X-Forwarded-For
+      STRIEM_LOG_FORMAT: json
+    volumes:
+      - data:/data
+      - ${CONFIG_DIR:-./config}:/config:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${MEMORY:-3g}
+    cpus: ${CPUS:-4}
+    pids_limit: 256
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    labels:
+      team: ${TEAM:?name the team}
+
+volumes:
+  data:

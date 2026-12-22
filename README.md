@@ -48,19 +48,24 @@ errors as you type. See [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
 | `STRIEM_ADDR` | `:8080` | Listen address |
 | `STRIEM_DATA_DIR` | `./data` | Segments and progress |
 | `STRIEM_MAX_INPUT_BYTES` | `4294967296` | Largest input file after decompression |
-| `GOMEMLIMIT` | `2GiB` | Go heap soft limit; each query's memory budget is derived from it |
+| `GOMEMLIMIT` | `2GiB`, or ⅔ of the container's memory if less | Memory all queries share |
+| `STRIEM_QUERY_WORKERS` | 2 to 4 | Queries that run at once |
 | `STRIEM_ACCESS_KEY` | unset | Key every visitor must present |
 | `STRIEM_CLIENT_IP_HEADER` | unset | Header a trusted proxy writes the client address to |
 | `STRIEM_RESULT_BUDGET_MB` | `50` | Result MiB each client receives per ten minutes; `0` turns it off |
 | `STRIEM_SECURE_COOKIES` | `false` | Trust `X-Forwarded-Proto: https` for the access cookie |
 | `STRIEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `STRIEM_LOG_FORMAT` | `text` | `text` or `json` |
 
 **Access.** Striem has no accounts. For team CTFs give each team its own
-deployment with `STRIEM_ACCESS_KEY` set to at least 16 random characters
-(`openssl rand -hex 24`) and share `https://host/?key=<key>`. Opening it sets
-an HttpOnly session cookie and drops the key from the address bar; scripts can
-send `Authorization: Bearer <key>`. Without the key every route except
-`/api/health` and `/api/ready` returns 401. Serve over HTTPS.
+deployment with its own `STRIEM_ACCESS_KEY` (`openssl rand -hex 24`; at least
+16 characters are required) and share `https://host/#key=<key>`. The part
+after `#` never leaves the browser, so proxies do not log the key, as they
+would with `/?key=<key>`, which also works. Opening the link, or typing the
+key into the sign-in page, sets an HttpOnly session cookie; scripts can send
+`Authorization: Bearer <key>`. Without the key every route except
+`/api/health` and `/api/ready` returns 401. To end every session, change the
+key and restart. Serve over HTTPS.
 
 **AI agents.** Requests whose user agent names a known AI crawler or
 assistant fetcher (GPTBot, ChatGPT-User, ClaudeBot, Claude-User,
@@ -78,6 +83,12 @@ client runs two queries at a time, with a few more waiting; free
 slots go to the client running fewest. Behind a reverse proxy set
 `STRIEM_CLIENT_IP_HEADER` (such as `CF-Connecting-IP` or `X-Forwarded-For`,
 whose last entry is used), and only when clients cannot reach Striem directly.
+
+**Workers.** Queries run in worker processes that Striem starts itself. One
+that runs out of memory or does not stop in time ends with its worker, which
+is replaced within milliseconds; the server, the team's progress and the
+other queries are unaffected. A query may take half of the shared memory
+while the other workers are idle, and less while they are busy.
 
 ## Manifest
 
@@ -119,6 +130,9 @@ datasets:
   key as `\.`, as in `host\.name`. A record without a valid
   timestamp fails the import unless the dataset sets
   `invalidTimestamps: skip`.
+- A malformed record, or a damaged part of an EVTX file, also fails the
+  import, and the error says where it is. `invalidRecords: skip` imports the
+  rest; the log and `/metrics` count what was left out.
 - `timestampFormat` is `auto` (the default), `rfc3339`, `unix`, `unix_ms` or
   a Go layout. `auto` reads common datetime text and Unix time, as a number
   or as text, in seconds, milliseconds, microseconds or nanoseconds, told
@@ -141,30 +155,60 @@ datasets:
 docker run --name striem --restart unless-stopped -p 8080:8080 \
   -v striem-data:/data -v "/path/to/config:/config:ro" \
   -e STRIEM_CONFIG=/config/challenge.yaml \
+  -e STRIEM_ACCESS_KEY="$KEY" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --memory 3g ghcr.io/kawijayaa/striem:latest
+  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:<version>
 ```
+
+Pin the version you tested the event with. `latest` is the newest release and
+`main` the newest build. [CHANGELOG.md](CHANGELOG.md) says what to do when
+upgrading.
 
 The image is `FROM scratch`: the binary, Go's time zone database and an empty
-`/data` owned by an unprivileged user. It has no shell or `wget`, so health
-checks run the binary itself:
+`/data` owned by an unprivileged user. It has no shell or `wget`, so its
+built-in health check runs the binary itself: `striem healthcheck` succeeds
+once `/api/ready` does, after the datasets are loaded. Build locally with
+`docker build -t striem .`.
 
-```yaml
-    healthcheck:
-      test: ["CMD", "/striem", "healthcheck"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 120s
+**A deployment per team.** [compose.example.yaml](compose.example.yaml) runs
+one team's instance; start it once per team with its own project name, port
+and key. Each has its own volume, and so its own progress and flag. The
+instances can share one read-only config directory. Plan for each team:
+
+| Resource | Suggested | Least |
+|---|---|---|
+| Memory | 3 GB | 1 GB: two queries at once, each with 170 to 340 MB |
+| CPU | 4 | 1 |
+| Disk | about the size of the uncompressed datasets | |
+
+An idle instance takes under 100 MB, and the rest is only used while queries
+run, so a host can carry more teams than the limits add up to. The first
+start imports the datasets, which takes roughly a minute for 2 GB; start the
+instances ahead of the event, a few at a time.
+
+**HTTPS.** Put a reverse proxy in front, such as Caddy, which obtains the
+certificates itself and sets `X-Forwarded-For` and `X-Forwarded-Proto`:
+
+```
+red.ctf.example {
+    reverse_proxy 127.0.0.1:8101
+}
 ```
 
-`striem healthcheck` succeeds once `/api/ready` does, after the datasets are
-loaded. Build locally with `docker build -t striem .`.
+**Monitoring.** `/metrics` has Prometheus metrics: queries by outcome and
+duration, queries waiting, worker restarts, records left out of the import,
+wrong access keys and questions solved. It needs the access key, as a bearer
+token. Watch `/api/ready`, growth of
+`striem_queries_total{outcome="failed"}`, and `striem_queries_waiting`
+staying above zero. Every query is logged with its client, outcome, duration
+and size, without its text.
 
 **State.** `/data/segments` holds the imported columns and can always be
-rebuilt from the manifest. `/data/progress.json` holds the team's progress;
+rebuilt from the manifest; damaged segments are detected and rebuilt at the
+next start. `/data/progress.json` holds the team's progress;
 it is replaced atomically on every change, so copying it is a safe backup.
-Delete it, with the container stopped, to reset progress.
+Delete it, with the container stopped, to reset progress. One server uses a
+data directory at a time.
 
 ## API
 
@@ -172,6 +216,7 @@ Delete it, with the container stopped, to reset progress.
 |---|---|
 | `GET /api/health` | Liveness |
 | `GET /api/ready` | 200 once the deployment is loaded, 503 before |
+| `GET /metrics` | Prometheus metrics |
 | `GET /api/schema` | Tables, columns, functions and operators |
 | `POST /api/query` | `{"query": "...", "timeRange": {"start", "end"}}` |
 | `POST /api/query/validate` | Checks a query without data |
@@ -186,6 +231,7 @@ integers beyond 2^53 are sent as strings.
 
 ```bash
 go test ./...
+docker build -t striem . && tools/smoke.sh striem
 cd web && npm run build && npm run budget && npx playwright test
 python3 -I tools/diff/diff.py tools/diff/hunts.kql tools/diff/golden-v1.json http://127.0.0.1:8080
 ```

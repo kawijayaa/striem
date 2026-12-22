@@ -28,7 +28,7 @@ time range, submit.
 
 - Queries stop after 5 seconds, at 32 KiB of source, and at a memory
   budget; the message says which limit was hit and how to stay under it.
-- Results show the first 1,000 rows (or 32 MiB) and say when they are cut.
+- Results show the first 1,000 rows (or 4 MiB) and say when they are cut.
 - Desktop only. No accounts; an optional access key admits a team.
 - The browser keeps the editor text, recent and saved hunts, the time
   range and settings in local storage. Never answers or the flag.
