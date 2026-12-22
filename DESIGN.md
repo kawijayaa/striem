@@ -6,9 +6,10 @@ CTF investigation.
 
 ## Layout
 
-- **Top line, 34 px:** product name, challenge name; `n/m ▸ task`, which
-  opens the task drawer; a green `⚑ Flag` pill once every task is
-  solved; the palette button.
+- **Header, 56 px:** the challenge name, with the product name small beside
+  it; a search field in the middle, which opens the palette over itself;
+  a green `⚑ Flag` pill once every task is solved; Tasks with `n/m`, which
+  opens the task drawer; Settings.
 - **Task drawer:** when the challenge is complete it opens with a flag
   panel above the tasks: the flag large and selectable, and a focused
   Copy flag button. The pill reopens it.
@@ -25,10 +26,10 @@ CTF investigation.
 - **Editor over results,** with a draggable split (also arrow keys). Blank
   lines separate queries; Ctrl+Enter or Shift+Enter runs the one under the
   cursor, or the selection.
-- **Histogram, 36 px:** only when the result has a datetime column.
+- **Histogram, 44 px:** only when the result has a datetime column.
   Complete results are binned in the browser; cut ones by two extra
   queries (extent, then bins). Dragging across it sets the time range.
-- **Results:** virtualized 28 px rows, tabular numbers, datetimes as
+- **Results:** virtualized 36 px rows, tabular numbers, datetimes as
   `2026-08-04 08:00:00.000` with trailing zeros dimmed, dynamic values as
   truncated highlighted JSON. Click a header to sort; `s` sorts the active
   column; arrows or `hjkl` move; Enter opens the row; `c` copies a cell.
@@ -47,6 +48,8 @@ CTF investigation.
 
 ## Visual system
 
+- Room over density: 20 px at the sides of every panel, 34 px controls,
+  32 px rows in the rail and the inspector, 36 px in results and menus.
 - 1 px rules, 4 px corners on controls, a soft shadow only on floating
   popups (palette, completion). No cards or gradients.
 - One neutral ramp (`--bg`, `--bg2`, `--bg3`, `--line`, `--fg`, `--fg2`,

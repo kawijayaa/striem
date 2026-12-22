@@ -9,11 +9,15 @@ import { menuButton, type MenuItem } from './menu';
 import { blockAt, type Block } from './kql';
 import { Palette, type Command } from './palette';
 import { Rail, type NestedKey } from './rail';
-import { Results } from './results';
+import { Results, headHeight, rowHeight } from './results';
 import { shareLink, takeShared, type Shared } from './share';
 import { Tasks } from './tasks';
 
 type Hunt = { name: string; query: string };
+
+/** An editor line, and the histogram with its margins, as in style.css. */
+const lineHeight = 26;
+const histogramSpace = 68;
 
 const root = document.getElementById('app')!;
 // Read before anything else, so an access key leaves the address bar at once.
@@ -83,14 +87,14 @@ function start(schema: Schema, initial: ChallengeState): void {
   let flash = 0;
 
   // Top line.
-  const taskButton = h('button', { type: 'button', class: 'task', title: 'Tasks (t)', 'aria-haspopup': 'true' });
+  const taskButton = h('button', { type: 'button', class: 'btn task', 'aria-haspopup': 'true' });
   const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
-    h('span', { class: 'brand' }, 'Striem'), h('span', { class: 'sep' }),
-    h('span', { class: 'name' }, schema.challengeName), taskButton, flagButton, h('span', { class: 'fill' }),
-    h('button', { type: 'button', class: 'kbd', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() }, 'Search  Ctrl K'),
-    menuButton('Settings ▾', { class: 'kbd', title: 'Settings' }, () => settingsItems()));
+    h('div', { class: 'title' }, h('span', { class: 'name', title: schema.challengeName }, schema.challengeName), h('span', { class: 'brand' }, 'Striem')),
+    h('button', { type: 'button', class: 'search', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() },
+      h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
+    h('div', { class: 'tools' }, flagButton, taskButton, menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
   // While a query runs, the Run button stops it.
   const runButton = h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, '▶ Run');
   let busy = false;
@@ -165,7 +169,7 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   const railOpen = store.get('rail', true);
   body.classList.toggle('norail', !railOpen);
-  editorWrap.style.height = `${store.get('editorHeight', 200)}px`;
+  editorWrap.style.height = `${store.get('editorHeight', 208)}px`;
 
   let saveTimer = 0;
   // Edits not yet saved are written when the page goes away.
@@ -227,12 +231,12 @@ function start(schema: Schema, initial: ChallengeState): void {
   split.addEventListener('keydown', e => {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      resizeEditor(editorWrap.offsetHeight + (e.key === 'ArrowUp' ? -26 : 26));
+      resizeEditor(editorWrap.offsetHeight + (e.key === 'ArrowUp' ? -lineHeight : lineHeight));
     }
   });
   /** The tallest the editor may grow while a few result rows stay in view. */
   function maxEditorHeight(): number {
-    const reserved = toolbar.offsetHeight + split.offsetHeight + 36 + 31 + 4 * 28;
+    const reserved = toolbar.offsetHeight + split.offsetHeight + histogramSpace + headHeight + 4 * rowHeight;
     return Math.max(80, main.clientHeight - reserved);
   }
   function resizeEditor(height: number): void {
@@ -251,9 +255,8 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   function renderTask(state: ChallengeState): void {
     const q = tasks.active;
-    taskButton.replaceChildren(
-      h('span', { class: state.completed ? 'ok' : '' }, `${state.solvedQuestions}/${state.totalQuestions}`),
-      ' ▸ ', state.completed ? 'Flag unlocked' : q ? q.title : 'No tasks');
+    taskButton.replaceChildren('Tasks', h('span', { class: 'tcount' + (state.completed ? ' ok' : '') }, `${state.solvedQuestions}/${state.totalQuestions}`));
+    taskButton.title = (state.completed ? 'All solved' : q ? `Next: ${q.title}` : 'No tasks') + ' (t)';
     taskButton.setAttribute('aria-expanded', String(tasks.isOpen));
     flagButton.hidden = !(state.completed && state.flag);
   }

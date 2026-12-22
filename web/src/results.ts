@@ -4,7 +4,11 @@ import type { Column, QueryResult } from './api';
 import { h } from './dom';
 import { isNumeric, plain, renderCell } from './format';
 
-const rowHeight = 28;
+/** The heights of a row and of the header, and the space beside a cell's
+ * text with room for the sort arrow, as in style.css. */
+export const rowHeight = 36;
+export const headHeight = 41;
+const cellSpace = 40;
 const overscan = 8;
 
 export type Sort = { column: number; desc: boolean } | null;
@@ -100,7 +104,7 @@ export class Results {
   }
 
   private width(column: Column, k: number): number {
-    if (column.type === 'datetime') return Math.ceil(23 * this.charWidth + 26);
+    if (column.type === 'datetime') return Math.ceil(23 * this.charWidth + cellSpace);
     let longest = column.name.length + 2;
     const sample = Math.min(this.rows.length, 200);
     for (let i = 0; i < sample; i++) {
@@ -108,7 +112,7 @@ export class Results {
       const n = typeof v === 'string' ? v.length : v === null || v === undefined ? 0 : typeof v === 'object' ? 60 : String(v).length;
       if (n > longest) longest = n;
     }
-    return Math.round(Math.min(Math.max(longest * this.charWidth + 26, 64), 460));
+    return Math.round(Math.min(Math.max(longest * this.charWidth + cellSpace, 80), 460));
   }
 
   private renderHead(): void {

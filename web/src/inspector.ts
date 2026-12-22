@@ -39,7 +39,6 @@ export class Inspector {
     this.emptyButton = h('button', { type: 'button', class: 'iempty', title: 'Show or hide empty fields (e)', onclick: () => this.toggleEmpty() });
     this.el = h('aside', { class: 'inspector', 'aria-label': 'Inspector' },
       h('div', { class: 'ihead' }, h('span', {}, 'Details'), this.emptyButton, h('span', { class: 'fill' }),
-        h('span', { class: 'keys', title: 'include, exclude, copy, add column, top values' }, '= - c p v'),
         h('button', { type: 'button', class: 'iclose', title: 'Close (Esc)', 'aria-label': 'Close details', onclick: () => this.actions.close() }, '×')),
       this.list);
     this.list.addEventListener('keydown', e => this.key(e));
@@ -128,7 +127,7 @@ export class Inspector {
         h('button', { 'data-act': 'c', title: 'Copy (c)', tabindex: -1 }, 'c'),
         h('button', { 'data-act': 'p', title: 'Add column (p)', tabindex: -1 }, 'p'),
         h('button', { 'data-act': 'v', title: 'Top values (v)', tabindex: -1 }, 'v')));
-      item.style.paddingLeft = `${12 + n.depth * 14}px`;
+      item.style.paddingLeft = `${16 + n.depth * 16}px`;
       return item;
     }));
     const active = this.list.children[this.active] as HTMLElement | undefined;

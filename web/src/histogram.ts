@@ -1,4 +1,4 @@
-// The 32 px histogram of events over time; dragging across it sets the
+// The histogram of events over time; dragging across it sets the
 // time range.
 
 import { h } from './dom';
