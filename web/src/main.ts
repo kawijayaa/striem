@@ -1,7 +1,7 @@
 import './style.css';
 import { accessRequired, api, APIError, readiness, type ChallengeState, type QueryResult, type Schema, type TimeRange } from './api';
 import { copyText, h, store, typing } from './dom';
-import { Editor, type Diagnostic } from './editor';
+import { Editor, hasCode, type Diagnostic, type Tracked } from './editor';
 import { count, kqlName } from './format';
 import { binTimes, Histogram, stepFor, stepLiteral } from './histogram';
 import { Inspector } from './inspector';
@@ -80,7 +80,9 @@ function start(schema: Schema, initial: ChallengeState): void {
   const key = (k: string) => `${schema.challengeName}.${k}`;
   let timeRange: TimeRange | null = store.get<TimeRange | null>(key('range'), null);
   let running: AbortController | null = null;
-  let lastBlock: Block | null = null;
+  // The query whose results are on screen, and the one now running.
+  let shown: Tracked | null = null;
+  let pending: Tracked | null = null;
   let generation = 0;
   let cursor = '';
   let message: Node | string = '';
@@ -144,10 +146,12 @@ function start(schema: Schema, initial: ChallengeState): void {
     filter: clause => refine(clause),
     addColumn: clause => refine(clause),
     copy: text => void copy(text),
-    topValues: by => topValues((lastBlock ?? ed.current()).text, by),
+    topValues: by => topValues((shown?.block ?? ed.current()).text, by),
     close: () => results.deselect(),
   });
   const results = new Results((row, columns) => {
+    // Hiding the pane would drop the focus, and the keys with it.
+    if (!row && inspector.el.contains(document.activeElement)) results.focus();
     inspector.show(row, columns);
     main.classList.toggle('inspecting', !!row);
   }, text => void copy(text));
@@ -170,7 +174,6 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   const railOpen = store.get('rail', true);
   body.classList.toggle('norail', !railOpen);
-  editorWrap.style.height = `${store.get('editorHeight', 208)}px`;
 
   let saveTimer = 0;
   // Edits not yet saved are written when the page goes away.
@@ -242,9 +245,13 @@ function start(schema: Schema, initial: ChallengeState): void {
   }
   function resizeEditor(height: number): void {
     const max = maxEditorHeight();
-    const v = Math.round(Math.min(Math.max(height, 66), max));
-    editorWrap.style.height = `${v}px`;
-    store.set('editorHeight', v);
+    editorHeight = Math.round(Math.min(Math.max(height, 66), max));
+    store.set('editorHeight', editorHeight);
+    fitEditor();
+  }
+  /** Applies the chosen height, or less while the window is too short for it. */
+  function fitEditor(): void {
+    editorWrap.style.height = `${Math.min(editorHeight, maxEditorHeight())}px`;
     describeSplit();
   }
   function describeSplit(): void {
@@ -252,7 +259,9 @@ function start(schema: Schema, initial: ChallengeState): void {
     split.setAttribute('aria-valuemax', String(maxEditorHeight()));
     split.setAttribute('aria-valuenow', String(editorWrap.offsetHeight));
   }
-  describeSplit();
+  let editorHeight = store.get('editorHeight', 208);
+  fitEditor();
+  new ResizeObserver(fitEditor).observe(main);
 
   function renderTask(state: ChallengeState): void {
     const q = tasks.active;
@@ -265,7 +274,9 @@ function start(schema: Schema, initial: ChallengeState): void {
   tasks.set(initial);
 
   function renderRange(): void {
-    rangeButton.textContent = `Time range: ${timeRange ? `${short(timeRange.start)} – ${short(timeRange.end)}` : 'All time'}`;
+    const text = `Time range: ${timeRange ? `${short(timeRange.start)} – ${short(timeRange.end)}` : 'All time'}`;
+    rangeButton.textContent = text;
+    rangeButton.title = `${text} (or drag across the histogram)`;
     rangeButton.classList.toggle('on', !!timeRange);
   }
   renderRange();
@@ -274,7 +285,11 @@ function start(schema: Schema, initial: ChallengeState): void {
     timeRange = range;
     store.set(key('range'), range);
     renderRange();
-    if (rerun && lastBlock) void run(lastBlock);
+    const last = pending ?? shown;
+    if (!rerun || !last) return;
+    // With any edits made since it ran, so the results match the editor.
+    const block = ed.latest(last) ?? ed.current();
+    if (hasCode(block.text)) void run(block);
   }
 
   /** Opens a query as a new block at the end of the editor and runs it. */
@@ -333,7 +348,7 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   /** Adds a clause to the query whose results are shown and runs it. */
   function refine(clause: string): void {
-    const block = ed.appendToBlock(clause, lastBlock);
+    const block = ed.appendToBlock(clause, shown && ed.latest(shown));
     void run(block);
   }
 
@@ -342,12 +357,18 @@ function start(schema: Schema, initial: ChallengeState): void {
     const controller = new AbortController();
     running = controller;
     const gen = ++generation;
-    lastBlock = block;
+    const tracked = ed.track(block);
+    pending = tracked;
+    const show = () => {
+      ed.untrack(shown);
+      shown = tracked;
+    };
     setMessage('Running…');
     setBusy(true);
     try {
       const result = await api.query(block.text, timeRange, controller.signal);
       if (gen !== generation) return;
+      show();
       results.set(result);
       remember(block.text);
       const parts = [`${count(result.rowCount)} row${result.rowCount === 1 ? '' : 's'}`, `${result.durationMs} ms`];
@@ -362,7 +383,10 @@ function start(schema: Schema, initial: ChallengeState): void {
     } catch (e) {
       if (gen !== generation || controller.signal.aborted) return;
       const text = e instanceof Error ? e.message : 'The query failed.';
-      if (e instanceof APIError && e.position) ed.showDiagnostic(diagnosticFor(block, e));
+      show();
+      // An edit made meanwhile may have moved the query, or changed it.
+      const now = ed.unedited(tracked);
+      if (now && e instanceof APIError && e.position) ed.showDiagnostic(diagnosticFor(now, e));
       results.message(text, true);
       histogram.set(null);
       setMessage(h('span', { class: 'err' }, e instanceof APIError && e.status === 429 ? 'Rate limited' : 'Query failed'));
@@ -371,6 +395,8 @@ function start(schema: Schema, initial: ChallengeState): void {
       // running stays set, so the next run also aborts this run's
       // histogram queries.
       if (gen === generation) setBusy(false);
+      if (pending === tracked) pending = null;
+      if (shown !== tracked) ed.untrack(tracked);
     }
   }
 
@@ -557,6 +583,11 @@ function start(schema: Schema, initial: ChallengeState): void {
       if (e.key === '1') ed.focus();
       else if (e.key === '2') results.focus();
       else inspector.focus();
+      return;
+    }
+    // From the editor too, where the focus stays after running a query.
+    if (e.key === 'Escape' && busy && !palette.isOpen && !mod && (e.target as HTMLElement).closest?.('.cm-editor')) {
+      cancel();
       return;
     }
     if (palette.isOpen || mod || e.altKey || typing(e)) return;

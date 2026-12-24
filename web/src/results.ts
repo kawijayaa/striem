@@ -1,7 +1,7 @@
 // The results grid: virtualized rows, header sorting and keyboard moves.
 
 import type { Column, QueryResult } from './api';
-import { h } from './dom';
+import { h, selecting } from './dom';
 import { isNumeric, plain, renderCell } from './format';
 
 /** The heights of a row and of the header, and the space beside a cell's
@@ -37,7 +37,10 @@ export class Results {
     this.el = h('div', { class: 'results' }, this.scroller, this.empty);
     this.scroller.addEventListener('scroll', () => this.schedule());
     this.scroller.addEventListener('keydown', e => this.key(e));
-    this.body.addEventListener('mousedown', e => {
+    // On click rather than mousedown, so dragging can select text and the
+    // right button only opens the browser's menu.
+    this.body.addEventListener('click', e => {
+      if (selecting(this.body)) return;
       const cell = (e.target as HTMLElement).closest('[data-c]') as HTMLElement | null;
       const row = (e.target as HTMLElement).closest('[data-r]') as HTMLElement | null;
       if (!row) return;

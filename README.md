@@ -1,7 +1,7 @@
 # Striem
 
 Striem is a KQL workspace over prepared security telemetry:
-JSON, NDJSON, CSV and Windows EVTX, plain or gzipped. It runs as an ordinary
+JSON, CSV, Windows EVTX, Zeek, IIS and plain text logs, plain or gzipped. It runs as an ordinary
 hunting workspace, or adds investigation tasks and a flag for team CTFs.
 
 It is one static Go binary (about 10 MB, no cgo) that evaluates KQL directly
@@ -49,7 +49,11 @@ Everything has a visible control; the keys are shortcuts.
 - `/` or Alt+1 focuses the editor, Alt+2 the results, Alt+3 the details.
 
 The editor completes tables, columns, functions and operators, and underlines
-errors as you type. See [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
+errors as you type. [DESIGN.md](DESIGN.md) describes the interface.
+
+Not supported: `hll` and `tdigest` sketches, `reduce`,
+`sliding_window_counts`, `declare query_parameters`, `declare pattern`, and
+management commands other than `.show tables`.
 
 ## Configure
 
@@ -130,7 +134,9 @@ datasets:
 ```
 
 - Paths are relative to the manifest and may not leave its directory.
-  `format` is `auto` (by extension), `json`, `csv` or `evtx`.
+  `*`, `?` and `[...]` in a path name several files, as in
+  `cloudtrail/*.json.gz`, which are read in the order of their names;
+  `STRIEM_MAX_INPUT_BYTES` applies to each. See [Formats](#formats).
 - Several datasets may share a `table`; `Events` is reserved for the union of
   all of them. Every table has `TimeGenerated`, `Source` and `RawData`, plus
   a column per top-level field. JSON held in strings, such as CSV cells or
@@ -160,6 +166,50 @@ datasets:
 - `fullTextIndex` and `indexedPaths` from v1 manifests are accepted and
   ignored: every segment has a term index.
 
+### Formats
+
+`format` is `auto` unless set: the file's extension decides, and for others,
+such as `.log`, its first bytes. UTF-16 files that start with a byte order
+mark, as Windows PowerShell writes them, are converted.
+
+| `format` | Reads |
+|---|---|
+| `json` | Objects one per line or one after another, or an array of them. `recordsPath: Records` reads the array at that path instead, as in CloudTrail's files; the rest of the object is left out. |
+| `csv`, `tsv` | A header, then records. `delimiter: ';'` sets another separator for `csv`. |
+| `evtx` | Windows event logs. |
+| `text` | One record per line, whole in the `Message` column. Blank lines are left out. |
+| `zeek` | Zeek's tab-separated logs, with their types. Use `timestampPath: ts`. |
+| `w3c` | IIS, CloudFront and other logs with a `#Fields:` line. Values are strings. `date` and `time` together become `timestamp`, for `timestampPath: timestamp`. |
+
+For `text`, the named groups of `pattern`, a
+[Go regular expression](https://pkg.go.dev/regexp/syntax), become columns too.
+A line it does not match is a malformed record, so
+`invalidRecords: skip` leaves it out. Without a pattern the lines have no
+timestamp; KQL's `parse` and `parse-kv` can still split them.
+
+```yaml
+  - name: Web server sign-ins
+    table: Auth
+    path: auth.log
+    pattern: '^(?P<time>\w{3} [ \d]\d [\d:]{8}) (?P<host>\S+) (?P<process>[^\[:]+)(?:\[(?P<pid>\d+)\])?: (?P<text>.*)$'
+    timestampPath: time
+    timestampFormat: Jan _2 15:04:05
+    timestampYear: 2024
+    timezone: Australia/Sydney
+  - name: Web server requests
+    table: Access
+    path: access.log*
+    pattern: '^(?P<client>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d+) (?P<bytes>\S+)(?: "(?P<referrer>(?:[^"\\]|\\.)*)" "(?P<agent>(?:[^"\\]|\\.)*)")?'
+    timestampPath: time
+    timestampFormat: 02/Jan/2006:15:04:05 -0700
+```
+
+`timezone` applies to timestamps that name no zone, which are otherwise
+UTC. `timestampYear` is the year of each file's first record, for formats
+without one; later records follow it past New Year. Give rotated files that
+start in different years a dataset each, with the same `table`. Both need a
+`timestampFormat` layout.
+
 ## Docker
 
 ```bash
@@ -168,7 +218,7 @@ docker run --name striem --restart unless-stopped -p 8080:8080 \
   -e STRIEM_CONFIG=/config/challenge.yaml \
   -e STRIEM_ACCESS_KEY="$KEY" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.0.0
+  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.1.0
 ```
 
 Pin the version you tested the event with. `latest` is the newest release and

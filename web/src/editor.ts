@@ -13,6 +13,9 @@ import type { Schema } from './api';
 import { h } from './dom';
 import { blockAt, context, keywords, kqlLanguage, type Block } from './kql';
 
+/** A query that was run, followed through later edits. */
+export type Tracked = { block: Block; from: number; to: number; gone: boolean; selection: boolean };
+
 export type Diagnostic = { from: number; to: number; message: string };
 
 const setDiagnostic = StateEffect.define<Diagnostic | null>();
@@ -64,6 +67,7 @@ export class Editor {
   private completer: Completer;
   private validation: AbortController | null = null;
   private timer = 0;
+  private tracked = new Set<Tracked>();
 
   constructor(parent: HTMLElement, private options: EditorOptions) {
     this.completer = new Completer(options.schema, options.keys);
@@ -88,7 +92,8 @@ export class Editor {
         { key: 'PageUp', run: () => completer.move(-8) },
         { key: 'Enter', run: v => completer.accept(v, true) },
         { key: 'Tab', run: v => completer.accept(v) },
-        { key: 'Escape', run: () => completer.close() },
+        // Stopped here, or the same key would also stop the running query.
+        { key: 'Escape', run: () => completer.close(), stopPropagation: true },
         { key: 'Mod-Enter', run: v => (self.run(v), true) },
         { key: 'Shift-Enter', run: v => (self.run(v), true) },
         { key: 'Ctrl-Space', run: v => (completer.open(v, true), true) },
@@ -101,6 +106,11 @@ export class Editor {
           update(u: ViewUpdate) {
             completer.update(u);
             if (u.docChanged) {
+              for (const t of self.tracked) {
+                t.from = u.changes.mapPos(t.from, 1);
+                t.to = u.changes.mapPos(t.to, -1);
+                if (t.from >= t.to) t.gone = true;
+              }
               self.options.onChange(u.state.doc.toString());
               self.scheduleValidate();
             }
@@ -130,6 +140,35 @@ export class Editor {
     return blockAt(state.doc.toString(), sel.head);
   }
 
+  /** Follows block through edits until untrack. */
+  track(block: Block): Tracked {
+    const whole = blockAt(this.text, block.from);
+    const t = { block, from: block.from, to: block.to, gone: false, selection: whole.from !== block.from || whole.to !== block.to };
+    this.tracked.add(t);
+    return t;
+  }
+
+  untrack(t: Tracked | null): void {
+    if (t) this.tracked.delete(t);
+  }
+
+  /** The tracked query where it is now, or null once its text was edited. */
+  unedited(t: Tracked): Block | null {
+    if (t.gone || this.view.state.sliceDoc(t.from, t.to) !== t.block.text) return null;
+    return { text: t.block.text, from: t.from, to: t.to };
+  }
+
+  /** The tracked query as it reads now, with any edits, or null once deleted. */
+  latest(t: Tracked): Block | null {
+    if (t.gone) return null;
+    // A selection that was run stays that selection while it is unedited.
+    if (t.selection) {
+      const same = this.unedited(t);
+      if (same) return same;
+    }
+    return blockAt(this.text, t.from);
+  }
+
   private run(_view: EditorView): void {
     this.completer.close();
     const block = this.current();
@@ -140,6 +179,8 @@ export class Editor {
   }
 
   private scheduleValidate(): void {
+    // A reply about the text before this edit would mark the wrong place.
+    this.validation?.abort();
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.validateNow(), 450);
   }
@@ -207,14 +248,13 @@ export class Editor {
     this.view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
   }
 
-  /** Appends a line to the current block. */
   /** Adds line to target, the block whose results are on screen, or to the
-   * block under the cursor when target has since been edited away. The line
+   * block under the cursor when target has since been deleted. The line
    * goes before a final take or limit, which only trims the preview, so a
    * filter searches every row rather than the sample. */
   appendToBlock(line: string, target: Block | null = null): Block {
     const doc = this.text;
-    const block = target && doc.slice(target.from, target.to) === target.text ? target : blockAt(doc, this.view.state.selection.main.head);
+    const block = target ?? blockAt(doc, this.view.state.selection.main.head);
     if (!block.text.trim()) {
       this.replaceBlock(line);
       return this.current();
@@ -273,6 +313,7 @@ class Completer {
 
   attach(view: EditorView): void {
     this.view = view;
+    view.scrollDOM.addEventListener('scroll', () => this.position(true));
   }
 
   update(u: ViewUpdate): void {
@@ -415,13 +456,19 @@ class Completer {
     content?.setAttribute('aria-activedescendant', `cm-complete-${this.selected}`);
   }
 
-  private position(): void {
+  /** Places the popup at its word; after a scroll, closes it if the word
+   * went out of view. */
+  private position(scrolled = false): void {
     if (!this.dom || !this.view) return;
     const from = this.from;
     // Layout may only be read in CodeMirror's measure phase.
     this.view.requestMeasure({
       key: this,
-      read: view => view.coordsAtPos(from),
+      read: view => {
+        const coords = view.coordsAtPos(from);
+        const box = view.scrollDOM.getBoundingClientRect();
+        return coords && scrolled && (coords.bottom <= box.top || coords.top >= box.bottom) ? null : coords;
+      },
       write: coords => {
         const dom = this.dom;
         if (!dom) return;

@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,10 +88,13 @@ func OpenCatalog(segments []Segment) (*catalog.Catalog, error) {
 
 type prepared struct {
 	config    Dataset
-	path      string // relative to the manifest directory
-	format    string
+	mapping   ingest.Mapping
+	files     []inputFile
 	signature string
 }
+
+// inputFile is a dataset's file, by its path in the manifest directory.
+type inputFile struct{ path, format string }
 
 // Load validates the manifest at path and builds or reuses each dataset's
 // segment under DataDir/segments. It locks DataDir until the deployment is
@@ -229,43 +234,96 @@ func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, erro
 		if err != nil || !filepath.IsLocal(relative) {
 			return fail("dataset %q path %q escapes the base directory", d.Name, d.Path)
 		}
-		format, err := ingest.FormatFor(relative, d.Format)
+		paths, several, err := expand(root, relative)
+		if err != nil {
+			return fail("dataset %q path %q: %v", d.Name, d.Path, err)
+		}
+		mapping, err := d.mapping()
 		if err != nil {
 			return fail("dataset %q: %v", d.Name, err)
 		}
-		// Root.Stat refuses symlinks that leave the directory.
-		info, err := root.Stat(relative)
-		if err != nil {
-			return fail("stat dataset %q: %v", d.Name, err)
+		var files []inputFile
+		for _, path := range paths {
+			// Root.Stat refuses symlinks that leave the directory.
+			info, err := root.Stat(path)
+			if err != nil {
+				return fail("stat dataset %q: %v", d.Name, err)
+			}
+			if several && info.IsDir() {
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				return fail("dataset %q must be a regular file", d.Name)
+			}
+			// Ingesting the manifest would publish the flag and answers.
+			if os.SameFile(info, manifestInfo) {
+				return fail("dataset %q path is the deployment manifest", d.Name)
+			}
+			format, err := d.formatOf(path)
+			if err != nil {
+				return fail("dataset %q: %v", d.Name, err)
+			}
+			files = append(files, inputFile{path, format})
 		}
-		if !info.Mode().IsRegular() {
-			return fail("dataset %q must be a regular file", d.Name)
+		if len(files) == 0 {
+			return fail("dataset %q path %q matches no files", d.Name, d.Path)
 		}
-		// Ingesting the manifest would publish the flag and answers.
-		if os.SameFile(info, manifestInfo) {
-			return fail("dataset %q path is the deployment manifest", d.Name)
-		}
-		signature, err := sign(d, root, relative, format)
+		signature, err := sign(d, root, files, several)
 		if err != nil {
 			return fail("read dataset %q: %v", d.Name, err)
 		}
-		out = append(out, prepared{config: d, path: relative, format: format, signature: signature})
+		out = append(out, prepared{config: d, mapping: mapping, files: files, signature: signature})
 	}
 	return out, root, nil
 }
 
-// sign identifies a dataset's configuration and content, so an edited
-// file or mapping rebuilds its segment.
-func sign(d Dataset, root *os.Root, path, format string) (string, error) {
-	input, err := root.Open(path)
+// expand returns the files path names. A path that exists is itself, even
+// with a wildcard's characters in it; several reports that it was a pattern.
+func expand(root *os.Root, path string) (paths []string, several bool, err error) {
+	if _, err := root.Stat(path); err == nil || !strings.ContainsAny(path, "*?[") {
+		return []string{path}, false, nil
+	}
+	paths, err = fs.Glob(root.FS(), filepath.ToSlash(path))
 	if err != nil {
-		return "", err
+		return nil, true, err
+	}
+	slices.Sort(paths)
+	return paths, true, nil
+}
+
+// signedFile identifies one file of several.
+type signedFile struct {
+	Format  string `json:"format"`
+	Size    int64  `json:"size"`
+	Content string `json:"content"`
+}
+
+func signFile(root *os.Root, file inputFile) (signedFile, error) {
+	input, err := root.Open(file.path)
+	if err != nil {
+		return signedFile{}, err
 	}
 	defer input.Close()
 	content := sha256.New()
 	size, err := io.Copy(content, input)
-	if err != nil {
-		return "", err
+	return signedFile{file.format, size, hex.EncodeToString(content.Sum(nil))}, err
+}
+
+// sign identifies a dataset's configuration and content, so an edited
+// file or mapping rebuilds its segment.
+func sign(d Dataset, root *os.Root, files []inputFile, several bool) (string, error) {
+	signed := make([]signedFile, len(files))
+	for i, file := range files {
+		var err error
+		if signed[i], err = signFile(root, file); err != nil {
+			return "", err
+		}
+	}
+	// A single file is written as it was before patterns existed, which
+	// keeps the segments imported then.
+	var one signedFile
+	if !several {
+		one, signed = signed[0], nil
 	}
 	payload, err := json.Marshal(struct {
 		Version         int    `json:"version"`
@@ -279,7 +337,15 @@ func sign(d Dataset, root *os.Root, path, format string) (string, error) {
 		InvalidRecords  string `json:"invalidRecords"`
 		Size            int64  `json:"size"`
 		Content         string `json:"content"`
-	}{formatVersion, store.FormatVersion, format, d.Source, d.SourcePath, d.TimestampPath, d.TimestampFormat, d.InvalidTimestamps, d.InvalidRecords, size, hex.EncodeToString(content.Sum(nil))})
+
+		Files         []signedFile `json:"files,omitempty"`
+		Timezone      string       `json:"timezone,omitempty"`
+		TimestampYear int          `json:"timestampYear,omitempty"`
+		Pattern       string       `json:"pattern,omitempty"`
+		Delimiter     string       `json:"delimiter,omitempty"`
+		RecordsPath   string       `json:"recordsPath,omitempty"`
+	}{formatVersion, store.FormatVersion, one.Format, d.Source, d.SourcePath, d.TimestampPath, d.TimestampFormat, d.InvalidTimestamps, d.InvalidRecords, one.Size, one.Content,
+		signed, d.Timezone, d.TimestampYear, d.Pattern, d.Delimiter, d.RecordsPath})
 	if err != nil {
 		return "", err
 	}
@@ -300,22 +366,13 @@ func build(ctx context.Context, root *os.Root, d prepared, segmentsDir string, m
 			os.RemoveAll(tmp)
 		}
 	}()
-	input, err := root.Open(d.path)
-	if err != nil {
-		return err
+	files := make([]ingest.File, len(d.files))
+	for i, file := range d.files {
+		files[i] = ingest.File{Name: file.path, Format: file.format, Open: func() (io.ReadCloser, error) { return root.Open(file.path) }}
 	}
-	defer input.Close()
-	_, err = ingest.Import(ctx, input, ingest.Mapping{
-		Format:                d.format,
-		Source:                d.config.Source,
-		SourcePath:            d.config.SourcePath,
-		TimestampPath:         d.config.TimestampPath,
-		TimestampFormat:       d.config.TimestampFormat,
-		SkipInvalidTimestamps: d.config.InvalidTimestamps == "skip",
-		SkipInvalidRecords:    d.config.InvalidRecords == "skip",
-		MaxInputBytes:         maxInput,
-	}, tmp)
-	if err != nil {
+	mapping := d.mapping
+	mapping.MaxInputBytes = maxInput
+	if _, err := ingest.ImportFiles(ctx, files, mapping, tmp); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, filepath.Join(segmentsDir, d.signature)); err != nil {

@@ -50,9 +50,6 @@ const (
 
 func decodeJSON(input io.Reader, in *importer) error {
 	reader := bufio.NewReaderSize(input, 1<<16)
-	if prefix, _ := reader.Peek(3); bytes.Equal(prefix, []byte{0xEF, 0xBB, 0xBF}) {
-		reader.Discard(3)
-	}
 	s := &jsonStream{in: in, line: 1, separated: true}
 	for {
 		fragment, readErr := reader.ReadSlice('\n')

@@ -3,10 +3,44 @@
 Releases follow [Semantic Versioning](https://semver.org/). Notes that need
 action when upgrading come first.
 
+## 2.1.0 - 2026-12-24
+
+### Added
+
+- Datasets from plain text logs, with an optional `pattern` that fills
+  columns; Zeek and W3C (IIS, CloudFront) logs; TSV and other delimiters;
+  and arrays inside a JSON object, such as CloudTrail's, by `recordsPath`.
+- `timezone` and `timestampYear` for timestamps that lack them, as syslog's.
+- Wildcards in a dataset's `path`, for several files of a kind.
+- UTF-16 files that start with a byte order mark.
+
+### Changed
+
+- With `format: auto`, a file whose extension is not a known one is told by
+  its content. Before, it was always read as JSON.
+
+### Fixed
+
+- Enter after a timespan such as `1d` no longer completes it to `1desc`.
+- The results stay in view when the window gets shorter than the editor
+  height chosen earlier.
+- A new time range runs the query as edited, not as it last ran.
+- After Stop, filters go to the query whose results are on screen.
+- The answer field keeps its focus when the tab returns, and the keyboard
+  its place after a filter from the details or a choice in the task list.
+- Text in the results and the details can be selected, and the right button
+  no longer opens a row.
+- Escape stops a running query from the editor too.
+- A long time range no longer pushes Save and Copy link out of view.
+- Errors mark the right word when the text was edited while the query ran.
+- Including an object matches it whatever numbers and keys it holds.
+- The completion popup follows the editor as it scrolls.
+- Row counts just under a million show as `1.0M`, not `1000k`.
+
 ## 2.0.0 - 2026-12-22
 
 v2 replaces the SQLite engine with one that evaluates KQL directly and
-rebuilds the interface. See `docs/V2_PLAN.md`.
+rebuilds the interface.
 
 ### Before upgrading
 

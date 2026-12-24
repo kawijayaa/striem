@@ -21,13 +21,20 @@ import (
 
 	"github.com/kawijayaa/striem/internal/store"
 	"github.com/kawijayaa/striem/internal/value"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // Formats.
 const (
 	FormatJSON = "json"
 	FormatCSV  = "csv"
+	FormatTSV  = "tsv"
 	FormatEVTX = "evtx"
+	FormatText = "text"
+	FormatZeek = "zeek"
+	FormatW3C  = "w3c"
+	// FormatAuto looks at the start of the file.
+	FormatAuto = "auto"
 )
 
 // MaxRecordSize bounds one record.
@@ -57,6 +64,17 @@ type Mapping struct {
 	SourcePath      string
 	TimestampPath   string
 	TimestampFormat string
+	// Location is the time zone of timestamps that name none; nil is UTC.
+	Location *time.Location
+	// TimestampYear is the year of a file's first record, for formats
+	// without one. Later records follow it across New Year.
+	TimestampYear int
+	// Pattern splits the lines of text files into columns.
+	Pattern string
+	// Delimiter separates CSV columns; 0 is a comma.
+	Delimiter rune
+	// RecordsPath names the array holding the records in JSON files.
+	RecordsPath string
 	// SkipInvalidTimestamps drops records whose timestamp is missing or
 	// malformed instead of failing.
 	SkipInvalidTimestamps bool
@@ -124,23 +142,25 @@ func (in *importer) damaged(where string, n int, reason error) error {
 	return fmt.Errorf("%s: %w; repair the file, or set invalidRecords: skip on the dataset to leave such records out", where, reason)
 }
 
+// File is one input file of a dataset.
+type File struct {
+	Name string
+	// Format replaces the mapping's.
+	Format string
+	Open   func() (io.ReadCloser, error)
+}
+
 // Import reads input into a new segment in dir.
-func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (result Result, err error) {
+func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (Result, error) {
+	open := func() (io.ReadCloser, error) { return io.NopCloser(input), nil }
+	return ImportFiles(ctx, []File{{Format: mapping.Format, Open: open}}, mapping, dir)
+}
+
+// ImportFiles reads files, in order, into one new segment in dir.
+func ImportFiles(ctx context.Context, files []File, mapping Mapping, dir string) (result Result, err error) {
 	if mapping.MaxInputBytes <= 0 {
 		mapping.MaxInputBytes = DefaultMaxInputBytes
 	}
-	buffered := bufio.NewReaderSize(input, 1<<16)
-	var reader io.Reader = buffered
-	if magic, _ := buffered.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		gz, err := gzip.NewReader(buffered)
-		if err != nil {
-			return result, fmt.Errorf("open gzip input: %w", err)
-		}
-		defer gz.Close()
-		reader = gz
-	}
-	reader = &boundedReader{r: reader, remaining: mapping.MaxInputBytes, limit: mapping.MaxInputBytes}
-
 	writer, err := store.NewWriter(dir)
 	if err != nil {
 		return result, err
@@ -154,6 +174,7 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 	sourcePath := splitPath(mapping.SourcePath)
 	var fields []store.Field
 	var arena []byte
+	var years yearTracker
 	consume := func(index int, raw []byte) error {
 		// Every decoder stops here, between records, once ctx ends.
 		if index%1024 == 1 {
@@ -197,7 +218,7 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 			fields[i].Encoded = arena[offset : offset+n : offset+n]
 			offset += n
 		}
-		ticks, err := parseTimestamp(timeValue, timeFound, mapping)
+		ticks, err := parseTimestamp(timeValue, timeFound, mapping, &years)
 		if err != nil {
 			if mapping.SkipInvalidTimestamps {
 				result.Skipped++
@@ -217,22 +238,87 @@ func Import(ctx context.Context, input io.Reader, mapping Mapping, dir string) (
 		}
 		return writer.Append(store.Row{Time: ticks, Fields: fields})
 	}
-	in := &importer{consume: consume, skip: mapping.SkipInvalidRecords}
-	switch mapping.Format {
-	case FormatCSV:
-		err = decodeCSV(reader, in)
-	case FormatEVTX:
-		err = decodeEVTX(reader, dir, in)
-	default:
-		err = decodeJSON(reader, in)
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		years = yearTracker{}
+		in := &importer{consume: consume, skip: mapping.SkipInvalidRecords}
+		if err := decodeFile(file, mapping, dir, in); err != nil {
+			if len(files) > 1 {
+				err = fmt.Errorf("%s: %w", file.Name, err)
+			}
+			return result, err
+		}
+		result.Invalid += in.lost
 	}
-	if err != nil {
-		return result, err
-	}
-	result.Invalid = in.lost
-	writer.Invalid = in.lost
+	writer.Invalid = result.Invalid
 	result.Meta, err = writer.Close(result.Skipped)
 	return result, err
+}
+
+// decodeFile unpacks file and passes its records to in.
+func decodeFile(file File, mapping Mapping, dir string, in *importer) error {
+	input, err := file.Open()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	buffered := bufio.NewReaderSize(input, 1<<16)
+	var reader io.Reader = buffered
+	if magic, _ := buffered.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+		gz, err := gzip.NewReader(buffered)
+		if err != nil {
+			return fmt.Errorf("open gzip input: %w", err)
+		}
+		defer gz.Close()
+		reader = gz
+	}
+	reader = &boundedReader{r: reader, remaining: mapping.MaxInputBytes, limit: mapping.MaxInputBytes}
+	format := file.Format
+	if format != FormatEVTX {
+		reader = decodeUnicode(reader)
+	}
+	if format == FormatAuto {
+		head := bufio.NewReaderSize(reader, 1<<16)
+		start, _ := head.Peek(1024)
+		if format, err = sniff(start); err != nil {
+			return err
+		}
+		reader = head
+	}
+	switch format {
+	case FormatCSV:
+		return decodeCSV(reader, in, mapping.Delimiter)
+	case FormatTSV:
+		return decodeCSV(reader, in, '\t')
+	case FormatEVTX:
+		return decodeEVTX(reader, dir, in)
+	case FormatText:
+		return decodeText(reader, in, mapping.Pattern)
+	case FormatZeek:
+		return decodeZeek(reader, in)
+	case FormatW3C:
+		return decodeW3C(reader, in)
+	}
+	if mapping.RecordsPath != "" {
+		return decodeRecords(reader, in, mapping.RecordsPath)
+	}
+	return decodeJSON(reader, in)
+}
+
+// decodeUnicode drops a byte order mark, and turns UTF-16 announced by one,
+// as Windows PowerShell writes it, into UTF-8.
+func decodeUnicode(input io.Reader) io.Reader {
+	reader := bufio.NewReaderSize(input, 1<<16)
+	mark, _ := reader.Peek(3)
+	switch {
+	case bytes.HasPrefix(mark, []byte{0xEF, 0xBB, 0xBF}):
+		reader.Discard(3)
+	case bytes.HasPrefix(mark, []byte{0xFF, 0xFE}), bytes.HasPrefix(mark, []byte{0xFE, 0xFF}):
+		return unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewDecoder().Reader(reader)
+	}
+	return reader
 }
 
 // encodeField encodes one top-level value. Strings holding JSON objects or
@@ -357,7 +443,7 @@ func lookup(decoded any, raw []byte, keys []string) (any, bool) {
 	return current, current != nil
 }
 
-func parseTimestamp(v any, found bool, mapping Mapping) (int64, error) {
+func parseTimestamp(v any, found bool, mapping Mapping, years *yearTracker) (int64, error) {
 	if mapping.TimestampPath == "" {
 		return 0, nil
 	}
@@ -414,15 +500,58 @@ func parseTimestamp(v any, found bool, mapping Mapping) (int64, error) {
 		}
 		return int64(math.Round(ticks)), nil
 	default:
-		t, err = time.Parse(format, text)
+		location := mapping.Location
+		if location == nil {
+			location = time.UTC
+		}
+		t, err = time.ParseInLocation(format, text, location)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("timestamp %q does not match %q", text, format)
+	}
+	// Go reads a format without a year as year 0.
+	if t.Year() == 0 {
+		if mapping.TimestampYear == 0 {
+			return 0, fmt.Errorf("timestamp %q has no year; set timestampYear on the dataset", text)
+		}
+		var ok bool
+		if t, ok = years.place(t, mapping.TimestampYear); !ok {
+			return 0, fmt.Errorf("timestamp %q is not a date in %d", text, t.Year())
+		}
 	}
 	if t.Year() < 1 || t.Year() > 9999 {
 		return 0, fmt.Errorf("timestamp %q is outside years 1 to 9999", text)
 	}
 	return int64(value.FromTime(t)), nil
+}
+
+// yearTracker gives years to the timestamps of one file that lack them.
+type yearTracker struct{ last time.Time }
+
+// place puts t in the year of the record before, or first for the first
+// record. A jump back of more than half a year is a New Year passed, and one
+// ahead of nearly a year a late record from before it. It reports whether
+// that year has the date.
+func (y *yearTracker) place(t time.Time, first int) (time.Time, bool) {
+	in := func(year int) time.Time {
+		return time.Date(year, t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	}
+	const day = 24 * time.Hour
+	year := first
+	if !y.last.IsZero() {
+		year = y.last.Year()
+		if ahead := in(year).Sub(y.last); ahead < -183*day {
+			year++
+		} else if ahead > 335*day {
+			year--
+		}
+	}
+	placed := in(year)
+	if placed.Day() != t.Day() {
+		return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), false // February 29
+	}
+	y.last = placed
+	return placed, true
 }
 
 // inDatetimeRange reports whether ticks since the Unix epoch fall within
@@ -506,12 +635,11 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func decodeCSV(input io.Reader, in *importer) error {
-	buffered := bufio.NewReader(input)
-	if prefix, _ := buffered.Peek(3); bytes.Equal(prefix, []byte{0xEF, 0xBB, 0xBF}) {
-		buffered.Discard(3)
+func decodeCSV(input io.Reader, in *importer, delimiter rune) error {
+	reader := csv.NewReader(input)
+	if delimiter != 0 {
+		reader.Comma = delimiter
 	}
-	reader := csv.NewReader(buffered)
 	reader.ReuseRecord = true
 	header, err := reader.Read()
 	if errors.Is(err, io.EOF) {
@@ -567,7 +695,8 @@ func decodeCSV(input io.Reader, in *importer) error {
 	}
 }
 
-// FormatFor infers a format from a file name when none is configured.
+// FormatFor infers a format from a file name when none is configured: auto
+// when the name does not tell.
 func FormatFor(path, configured string) (string, error) {
 	format := strings.ToLower(strings.TrimSpace(configured))
 	switch format {
@@ -577,16 +706,20 @@ func FormatFor(path, configured string) (string, error) {
 		switch {
 		case strings.HasSuffix(base, ".csv"):
 			return FormatCSV, nil
+		case strings.HasSuffix(base, ".tsv"):
+			return FormatTSV, nil
 		case strings.HasSuffix(base, ".evtx"):
 			return FormatEVTX, nil
+		case strings.HasSuffix(base, ".json"), strings.HasSuffix(base, ".ndjson"), strings.HasSuffix(base, ".jsonl"):
+			return FormatJSON, nil
 		}
-		return FormatJSON, nil
+		return FormatAuto, nil
 	case FormatJSON, "ndjson", "jsonl":
 		return FormatJSON, nil
-	case FormatCSV, FormatEVTX:
+	case FormatCSV, FormatTSV, FormatEVTX, FormatText, FormatZeek, FormatW3C:
 		return format, nil
 	}
-	return "", fmt.Errorf("unsupported format %q; expected auto, json, csv or evtx", configured)
+	return "", fmt.Errorf("unsupported format %q; expected auto, json, csv, tsv, evtx, text, zeek or w3c", configured)
 }
 
 // MaxInputBytesFromEnv reads STRIEM_MAX_INPUT_BYTES.
