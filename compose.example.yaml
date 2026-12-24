@@ -9,7 +9,7 @@
 services:
   striem:
     # Pin the release the event was tested with.
-    image: ghcr.io/kawijayaa/striem:${STRIEM_VERSION:?set the release to run, such as 2.1.0}
+    image: ghcr.io/kawijayaa/striem:${STRIEM_VERSION:?set the release to run, such as 2.2.0}
     restart: unless-stopped
     ports:
       # Only the reverse proxy on this host, which adds HTTPS, reaches it.

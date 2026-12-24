@@ -3,6 +3,31 @@
 Releases follow [Semantic Versioning](https://semver.org/). Notes that need
 action when upgrading come first.
 
+## 2.2.0 - 2026-12-25
+
+### Added
+
+- Striem Desktop: drop log files on a window and query them, with no
+  manifest, server or network. It has named workspaces, each with its own
+  files and saved queries, and exports whole results to CSV or JSON. The
+  release has an AppImage for Linux and an installer for Windows, both
+  unsigned. The Windows build is a preview: its tests pass on Windows, but
+  its window has not been tried there.
+- Saved queries have names, and can be renamed, replaced and deleted.
+- A licence: MIT.
+
+### Changed
+
+- Clicking a table or a query goes to it if the editor has it, or takes the
+  place of an opened one that was not edited. Before, it was always added
+  below.
+- Buttons, highlights, menus and dialogs are consistent, and symbols no
+  longer depend on the system's fonts.
+
+### Fixed
+
+- Text selected on the current line looks selected.
+
 ## 2.1.0 - 2026-12-24
 
 ### Added

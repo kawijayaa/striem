@@ -221,7 +221,7 @@ docker run --name striem --restart unless-stopped -p 8080:8080 \
   -e STRIEM_CONFIG=/config/challenge.yaml \
   -e STRIEM_ACCESS_KEY="$KEY" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.1.0
+  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.2.0
 ```
 
 Pin the version you tested the event with. `latest` is the newest release and
@@ -295,7 +295,9 @@ integers beyond 2^53 are sent as strings.
 
 `desktop/` is the workspace as an application: drop log files on its window
 and query them, with no manifest, server or network. The log files are only
-read. Build its packages for 64-bit Linux and Windows into `dist/`:
+read. Packages for 64-bit Linux and Windows are with each
+[release](https://github.com/kawijayaa/striem/releases). To build them into
+`dist/`:
 
 ```bash
 docker build -f desktop/Dockerfile --build-arg VERSION=2.2.0 -o dist .
@@ -309,6 +311,7 @@ docker build -f desktop/Dockerfile --build-arg VERSION=2.2.0 -o dist .
   "Open with" for log files. The window needs the WebView2 Runtime, which
   Windows 11 and updated Windows 10 have.
 
+The Windows build is a preview: its window has not been tried on a real PC.
 The packages are not signed, so Windows warns before it runs the installer.
 Removing Striem leaves its workspaces and imported copies.
 
