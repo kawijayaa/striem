@@ -2,10 +2,13 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing/fstest"
 
 	// Queries name time zones, and not every desktop has the data installed.
@@ -15,6 +18,12 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
+
+// appID names the application to the desktop, as do the files in linux/.
+const appID = "io.github.kawijayaa.Striem"
+
+//go:embed icon.png
+var icon []byte
 
 func main() {
 	// The query workers are this executable; they must never start the GUI.
@@ -34,6 +43,27 @@ func main() {
 // run shows the window, offering to open the files named by paths.
 func run(paths []string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// If the application is open already, newApp gives it these arguments and
+	// ends this process. That comes before anything only one may hold.
+	d := &desktop{}
+	var app *application.App
+	var window *application.WebviewWindow
+	ready := make(chan struct{})
+	app = newApp(func(next http.Handler) http.Handler {
+		// The workspace exists by the time the window asks for anything.
+		handler := sync.OnceValue(func() http.Handler { return d.Handler()(next) })
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler().ServeHTTP(w, r) })
+	}, logger, &application.SingleInstanceOptions{
+		UniqueID: appID,
+		OnSecondInstanceLaunch: func(second application.SecondInstanceData) {
+			<-ready
+			if paths := argumentPaths(second); len(paths) > 0 {
+				receive(app, window, d, paths)
+			}
+			window.UnMinimise()
+			window.Focus()
+		},
+	})
 	dataDir, err := defaultDataDir()
 	if err != nil {
 		return err
@@ -51,25 +81,29 @@ func run(paths []string) error {
 	if err != nil {
 		return err
 	}
-	d := &desktop{workspace: w, recent: recent}
+	d.workspace, d.recent = w, recent
 	if err := d.Add(paths); err != nil {
 		return err
 	}
-	app := newApp(d.Handler(), logger)
-	newWindow(app, d, "")
+	window = newWindow(app, d, "")
+	close(ready)
 	return app.Run()
 }
 
 // newApp serves handler to the window over Wails' own URL scheme, so
-// nothing listens on the network.
-func newApp(handler application.Middleware, logger *slog.Logger) *application.App {
+// nothing listens on the network. If single is set and the application runs
+// already, it hands over to that and ends the process.
+func newApp(handler application.Middleware, logger *slog.Logger, single *application.SingleInstanceOptions) *application.App {
 	return application.New(application.Options{
 		Name:        "Striem",
 		Description: "Query log files with KQL",
 		Logger:      logger,
 		LogLevel:    slog.LevelWarn,
 		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(fstest.MapFS{}), Middleware: handler, DisableLogging: true},
-		Linux:       application.LinuxOptions{ApplicationID: "io.github.kawijayaa.Striem"},
+		Linux:       application.LinuxOptions{ApplicationID: appID},
+		Icon:        icon,
+
+		SingleInstance: single,
 	})
 }
 
@@ -84,11 +118,34 @@ func newWindow(app *application.App, d *desktop, js string) *application.Webview
 	d.pick = func() ([]string, error) {
 		return app.Dialog.OpenFile().SetTitle("Open log files").CanChooseFiles(true).AttachToWindow(window).PromptForMultipleSelection()
 	}
+	d.save = func(name string) (string, error) {
+		return app.Dialog.SaveFile().SetFilename(name).SetButtonText("Export").CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
+	}
 	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
-		if err := d.Add(event.Context().DroppedFiles()); err != nil {
-			app.Dialog.Error().SetTitle("Striem").SetMessage(err.Error()).AttachToWindow(window).Show()
-		}
-		d.arrived()
+		receive(app, window, d, event.Context().DroppedFiles())
 	})
 	return window
+}
+
+// receive offers to open files given to a window that is already showing.
+func receive(app *application.App, window *application.WebviewWindow, d *desktop, paths []string) {
+	if err := d.Add(paths); err != nil {
+		app.Dialog.Error().SetTitle("Striem").SetMessage(err.Error()).AttachToWindow(window).Show()
+	}
+	d.arrived()
+}
+
+// argumentPaths are the files another start of the application was given.
+func argumentPaths(second application.SecondInstanceData) []string {
+	var paths []string
+	for i, path := range second.Args {
+		if i == 0 {
+			continue
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(second.WorkingDir, path)
+		}
+		paths = append(paths, path)
+	}
+	return paths
 }

@@ -45,6 +45,7 @@ type probeReport struct {
 	Recent     string            `json:"recent"`
 	Reopened   string            `json:"reopened"`
 	Buttons    []string          `json:"buttons"`
+	Exported   string            `json:"exported"`
 	Error      string            `json:"error"`
 }
 
@@ -113,8 +114,9 @@ func runProbe(dir string) error {
 			}
 		})
 	}, d.Handler())
-	app = newApp(handler, logger)
+	app = newApp(handler, logger, nil)
 	window = newWindow(app, d, probe)
+	d.save = func(name string) (string, error) { return filepath.Join(dir, name), nil }
 	return app.Run()
 }
 
@@ -236,6 +238,12 @@ func checkShell(t *testing.T, dir string, run int) {
 	}
 	if report.Cell != "12" {
 		t.Errorf("failed sign-ins: %q, want 12", report.Cell)
+	}
+	if report.Exported != "Exported 60 rows to results.csv" {
+		t.Errorf("export: %q", report.Exported)
+	}
+	if csv, err := os.ReadFile(filepath.Join(dir, "results.csv")); err != nil || strings.Count(string(csv), "\n") != 61 {
+		t.Errorf("exported file: %v\n%s", err, csv)
 	}
 	if report.Large.Status != http.StatusOK || !strings.Contains(report.Large.Body, "30000") {
 		t.Errorf("large query: %d %.200s", report.Large.Status, report.Large.Body)

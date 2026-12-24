@@ -39,6 +39,8 @@ type workspace struct {
 	opening sync.Mutex // held while files are opened and the old ones closed
 	queries *queries   // nil while no files are open
 	used    []deploy.Segment
+
+	exporting sync.Mutex // held during an export
 }
 
 func defaultDataDir() (string, error) {
@@ -116,7 +118,7 @@ func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset, progres
 		return nil, err
 	}
 	old := w.queries
-	w.queries, w.used = &queries{pool: pool}, d.Segments
+	w.queries, w.used = newQueries(pool), d.Segments
 	out.Queries = w.queries
 	w.server.SetDeployment(out)
 	if old != nil {
@@ -163,6 +165,9 @@ func (w *workspace) Close() {
 	if w.queries != nil {
 		w.queries.pool.Close()
 	}
+	// An export that was under way removes its unfinished file.
+	w.exporting.Lock()
+	defer w.exporting.Unlock()
 	w.lock.Close()
 }
 
@@ -171,6 +176,9 @@ type queries struct {
 	mu     sync.RWMutex // held for reading by each query
 	pool   *worker.Pool
 	closed bool
+	// ending ends exports, which would hold up Close for long.
+	ending context.Context
+	end    context.CancelFunc
 }
 
 func (q *queries) Run(ctx context.Context, request query.Request) query.Response {
@@ -179,12 +187,25 @@ func (q *queries) Run(ctx context.Context, request query.Request) query.Response
 	if q.closed {
 		return query.Fail(query.Canceled)
 	}
+	if request.Export != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(q.ending, cancel)()
+	}
 	return q.pool.Run(ctx, request)
 }
 
-// Close waits for the running queries, which have a time limit, and ends
-// the workers.
+func newQueries(pool *worker.Pool) *queries {
+	q := &queries{pool: pool}
+	q.ending, q.end = context.WithCancel(context.Background())
+	return q
+}
+
+// Close ends exports, waits for the other running queries, which have a short
+// time limit, and ends the workers.
 func (q *queries) Close() {
+	q.end()
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.closed = true

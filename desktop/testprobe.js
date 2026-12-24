@@ -81,6 +81,11 @@
     await run('Signins | where result == "failure" | count', /^1 row ·/);
     report.cell = await until('a cell', () => document.querySelector('.grow[data-r="0"] .gcell')?.textContent);
 
+    await run('Signins', /^60 rows ·/);
+    [...document.querySelectorAll('.toolbar button')].find(b => b.textContent === 'Export').click();
+    [...document.querySelectorAll('.menu .mitem')].find(b => b.textContent.includes('CSV')).click();
+    report.exported = await until('the export', () => /^(?!Exporting|60 rows)/.test(status()) && status());
+
     // A body near the 32 KiB query limit arrives whole.
     const padding = '/'.repeat(30000);
     const large = await post('/api/query', JSON.stringify({ query: `print n = strlen("${padding}")` }));

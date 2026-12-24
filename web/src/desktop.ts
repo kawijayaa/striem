@@ -2,9 +2,10 @@
 // that opens files. Loaded only there.
 
 import './desktop.css';
-import { APIError, request } from './api';
+import { APIError, request, type TimeRange } from './api';
 import { h, store } from './dom';
 import { count } from './format';
+import { menuButton } from './menu';
 
 type Settings = {
   table: string;
@@ -127,6 +128,39 @@ async function forget(w: Recent, el: HTMLElement): Promise<void> {
 export function filesButton(): HTMLElement {
   return h('button', { type: 'button', class: 'btn', title: 'Add, change or remove files', onclick: () => void manage() },
     'Files', workspace.leftOut > 0 && h('span', { class: 'warn' }, `${count(workspace.leftOut)} left out`));
+}
+
+/** The result on screen: its query, and when and over what range it ran. */
+export type Shown = { query: string; timeRange: TimeRange | null; at: string };
+
+/** A button that saves the whole result on screen, not only the rows shown.
+ * While that runs, it stops it. */
+export function exportButton(shown: () => Shown | null, tell: (m: Node | string) => void): HTMLElement {
+  let running = false;
+  const save = async (format: string) => {
+    const result = shown();
+    if (!result) return tell('Run a query first, then export its result.');
+    running = true;
+    menu.hidden = true;
+    stop.hidden = false;
+    tell('Exporting…');
+    try {
+      const done = await post<{ name: string; rows: number } | null>('export', { ...result, format });
+      tell(done ? `Exported ${count(done.rows)} ${done.rows === 1 ? 'row' : 'rows'} to ${done.name}` : 'Nothing was exported.');
+    } catch (e) {
+      tell(h('span', { class: 'err' }, messageOf(e)));
+    } finally {
+      running = false;
+      menu.hidden = false;
+      stop.hidden = true;
+    }
+  };
+  const menu = menuButton('Export', { class: 'btn', title: 'Save every row of the result on screen to a file' }, () => [
+    { label: 'CSV…', run: () => void save('csv') },
+    { label: 'JSON…', run: () => void save('json') },
+  ]);
+  const stop = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => running && void post('export/cancel').catch(() => {}) }, 'Stop export');
+  return h('span', {}, menu, stop);
 }
 
 /** Asks for files, then shows how they would be imported. */

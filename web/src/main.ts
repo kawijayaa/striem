@@ -97,6 +97,8 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
   // The query whose results are on screen, and the one now running.
   let shown: Tracked | null = null;
   let pending: Tracked | null = null;
+  // What the desktop application would export.
+  let exportable: import('./desktop').Shown | null = null;
   let generation = 0;
   let cursor = '';
   let message: Node | string = '';
@@ -128,6 +130,10 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     runButton,
     rangeButton, h('span', { class: 'fill' }),
     h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
+    desktop?.exportButton(() => exportable, m => {
+      clearTimeout(flash);
+      setMessage(m);
+    }),
     !desktop && h('button', { type: 'button', class: 'btn', title: 'Copy a link to the query under the cursor and its time range', onclick: () => share() }, 'Copy link'));
 
   // Status line.
@@ -382,10 +388,12 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     };
     setMessage('Running…');
     setBusy(true);
+    const ran = { query: block.text, timeRange, at: new Date().toISOString() };
     try {
       const result = await api.query(block.text, timeRange, controller.signal);
       if (gen !== generation) return;
       show();
+      exportable = ran;
       results.set(result);
       remember(block.text);
       const parts = [`${count(result.rowCount)} row${result.rowCount === 1 ? '' : 's'}`, `${result.durationMs} ms`];
@@ -401,6 +409,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
       if (gen !== generation || controller.signal.aborted) return;
       const text = e instanceof Error ? e.message : 'The query failed.';
       show();
+      exportable = null;
       // An edit made meanwhile may have moved the query, or changed it.
       const now = ed.unedited(tracked);
       if (now && e instanceof APIError && e.position) ed.showDiagnostic(diagnosticFor(now, e));

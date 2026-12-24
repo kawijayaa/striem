@@ -39,6 +39,8 @@ type desktop struct {
 	recent    *recentList
 	// pick asks the user for files.
 	pick func() ([]string, error)
+	// save asks where to save a file, suggesting a name.
+	save func(name string) (string, error)
 	// arrived tells the page that files were added.
 	arrived func()
 
@@ -52,6 +54,8 @@ type desktop struct {
 	// importing is how far an import has come, and cancel ends it.
 	importing deploy.Progress
 	cancel    context.CancelFunc
+	// cancelExport ends an export, if one is under way.
+	cancelExport context.CancelFunc
 }
 
 type chosenFile struct {
@@ -549,6 +553,29 @@ func (d *desktop) Handler() application.Middleware {
 			reply(w, http.StatusUnprocessableEntity, refused)
 			return
 		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	own.HandleFunc("POST /api/desktop/export", func(w http.ResponseWriter, r *http.Request) {
+		var request exportRequest
+		if !read(w, r, &request) {
+			return
+		}
+		done, err := d.export(r.Context(), request)
+		switch {
+		case err != nil:
+			refuse(w, err)
+		case done == nil:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			reply(w, http.StatusOK, done)
+		}
+	})
+	own.HandleFunc("POST /api/desktop/export/cancel", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		if d.cancelExport != nil {
+			d.cancelExport()
+		}
+		d.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
 	own.HandleFunc("POST /api/desktop/dismiss", func(w http.ResponseWriter, r *http.Request) {
