@@ -1,11 +1,5 @@
 # Security
 
-## Reporting
-
-Report a vulnerability privately through GitHub: the repository's Security
-tab, then "Report a vulnerability". Please do not open a public issue for it.
-Fixes go into the latest release only.
-
 ## What Striem defends
 
 A deployment serves one team. Everyone with its access key is trusted to see
