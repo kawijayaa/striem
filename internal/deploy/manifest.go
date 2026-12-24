@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kawijayaa/striem/internal/catalog"
+	"github.com/kawijayaa/striem/internal/ingest"
 	"github.com/kawijayaa/striem/internal/progress"
 	"gopkg.in/yaml.v3"
 )
@@ -38,16 +39,29 @@ type Question struct {
 	CaseSensitive   bool     `json:"caseSensitive" yaml:"caseSensitive"`
 }
 
-// Dataset is one evidence file.
+// Dataset is one evidence file, or several of a kind.
 type Dataset struct {
-	Name            string `json:"name" yaml:"name"`
-	Table           string `json:"table" yaml:"table"`
+	Name  string `json:"name" yaml:"name"`
+	Table string `json:"table" yaml:"table"`
+	// Path names a file, or several with *, ? and [...].
 	Path            string `json:"path" yaml:"path"`
 	Format          string `json:"format" yaml:"format"`
 	Source          string `json:"source" yaml:"source"`
 	SourcePath      string `json:"sourcePath" yaml:"sourcePath"`
 	TimestampPath   string `json:"timestampPath" yaml:"timestampPath"`
 	TimestampFormat string `json:"timestampFormat" yaml:"timestampFormat"`
+	// Timezone is the IANA name of the zone of timestamps that name none,
+	// and TimestampYear the year of a file's first record; both are for
+	// timestampFormat layouts that lack them.
+	Timezone      string `json:"timezone" yaml:"timezone"`
+	TimestampYear int    `json:"timestampYear" yaml:"timestampYear"`
+	// Pattern is a regular expression whose named groups become the columns
+	// of a text file's lines.
+	Pattern string `json:"pattern" yaml:"pattern"`
+	// Delimiter separates the columns of a CSV file: one character, or tab.
+	Delimiter string `json:"delimiter" yaml:"delimiter"`
+	// RecordsPath names the array holding the records of a JSON file.
+	RecordsPath string `json:"recordsPath" yaml:"recordsPath"`
 	// InvalidTimestamps is "fail" (the default) or "skip".
 	InvalidTimestamps string `json:"invalidTimestamps" yaml:"invalidTimestamps"`
 	// InvalidRecords says what to do with malformed or damaged records:
@@ -55,6 +69,77 @@ type Dataset struct {
 	InvalidRecords string `json:"invalidRecords" yaml:"invalidRecords"`
 	// IndexedPaths is accepted for compatibility; v2 indexes on its own.
 	IndexedPaths []string `json:"indexedPaths" yaml:"indexedPaths"`
+}
+
+// mapping checks the dataset's settings and returns how to read its files.
+func (d Dataset) mapping() (ingest.Mapping, error) {
+	m := ingest.Mapping{
+		Source:                d.Source,
+		SourcePath:            d.SourcePath,
+		TimestampPath:         d.TimestampPath,
+		TimestampFormat:       d.TimestampFormat,
+		TimestampYear:         d.TimestampYear,
+		Pattern:               d.Pattern,
+		RecordsPath:           d.RecordsPath,
+		SkipInvalidTimestamps: d.InvalidTimestamps == "skip",
+		SkipInvalidRecords:    d.InvalidRecords == "skip",
+	}
+	if d.Timezone != "" || d.TimestampYear != 0 {
+		switch strings.ToLower(strings.TrimSpace(d.TimestampFormat)) {
+		case "", "auto", "rfc3339", "unix", "unix_ms":
+			return m, fmt.Errorf("timezone and timestampYear need a timestampFormat layout, such as Jan _2 15:04:05")
+		}
+	}
+	if d.TimestampYear < 0 || d.TimestampYear > 9998 {
+		return m, fmt.Errorf("timestampYear must be between 1 and 9998")
+	}
+	if d.Timezone != "" {
+		location, err := time.LoadLocation(d.Timezone)
+		if err != nil || d.Timezone == "Local" {
+			return m, fmt.Errorf("timezone %q is not an IANA name, such as Europe/Berlin", d.Timezone)
+		}
+		m.Location = location
+	}
+	if d.Pattern != "" {
+		if _, err := ingest.CompilePattern(d.Pattern); err != nil {
+			return m, err
+		}
+	}
+	switch delimiter := []rune(d.Delimiter); {
+	case d.Delimiter == "":
+	case d.Delimiter == "tab":
+		m.Delimiter = '\t'
+	case len(delimiter) != 1 || strings.ContainsRune("\"\r\n\x00\ufeff\ufffd", delimiter[0]):
+		return m, fmt.Errorf("delimiter must be one character other than a quote, or tab")
+	default:
+		m.Delimiter = delimiter[0]
+	}
+	return m, nil
+}
+
+// formatOf returns the format of one of the dataset's files. A setting that
+// belongs to one format decides where the file's name does not.
+func (d Dataset) formatOf(path string) (string, error) {
+	format, err := ingest.FormatFor(path, d.Format)
+	if err != nil {
+		return "", err
+	}
+	for _, setting := range []struct{ name, value, format string }{
+		{"pattern", d.Pattern, ingest.FormatText},
+		{"delimiter", d.Delimiter, ingest.FormatCSV},
+		{"recordsPath", d.RecordsPath, ingest.FormatJSON},
+	} {
+		if setting.value == "" {
+			continue
+		}
+		if format == ingest.FormatAuto {
+			format = setting.format
+		}
+		if format != setting.format {
+			return "", fmt.Errorf("%s is for format %s, not %s", setting.name, setting.format, format)
+		}
+	}
+	return format, nil
 }
 
 // MaxManifestBytes bounds the manifest file.

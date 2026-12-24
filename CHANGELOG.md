@@ -5,6 +5,20 @@ action when upgrading come first.
 
 ## Unreleased
 
+### Added
+
+- Datasets from plain text logs, with an optional `pattern` that fills
+  columns; Zeek and W3C (IIS, CloudFront) logs; TSV and other delimiters;
+  and arrays inside a JSON object, such as CloudTrail's, by `recordsPath`.
+- `timezone` and `timestampYear` for timestamps that lack them, as syslog's.
+- Wildcards in a dataset's `path`, for several files of a kind.
+- UTF-16 files that start with a byte order mark.
+
+### Changed
+
+- With `format: auto`, a file whose extension is not a known one is told by
+  its content. Before, it was always read as JSON.
+
 ### Fixed
 
 - Enter after a timespan such as `1d` no longer completes it to `1desc`.
