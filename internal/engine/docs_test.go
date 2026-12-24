@@ -18,10 +18,10 @@ import (
 // The documentation golden corpus: the 330 examples from Microsoft's Kusto
 // query docs whose published output v1 reproduced. tools/docs-conformance
 // explains how it was built. The release gate: every example matches except
-// those for features the plan drops, and at least 85% match overall.
+// those for features Striem leaves out, and at least 85% match overall.
 
 // docKnown lists the examples that do not match, by index: all of them use
-// features V2_PLAN.md drops. The test fails when a listed example starts to
+// features Striem leaves out. The test fails when a listed example starts to
 // match, so the list stays accurate.
 var docKnown = map[int]string{
 	114: "dropped", // hll-merge-function.md
@@ -160,10 +160,10 @@ func TestDocumentationGoldens(t *testing.T) {
 		}
 	}
 	t.Logf("documentation goldens: %d/%d match", len(examples)-failed, len(examples))
-	// The release gate in docs/V2_PLAN.md.
+	// The release gate.
 	for i, reason := range docKnown {
 		if reason != "dropped" {
-			t.Errorf("example %d must match: only features the plan drops may fail", i)
+			t.Errorf("example %d must match: only features Striem leaves out may fail", i)
 		}
 	}
 	if 100*(len(examples)-failed) < 85*len(examples) {

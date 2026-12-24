@@ -49,7 +49,11 @@ Everything has a visible control; the keys are shortcuts.
 - `/` or Alt+1 focuses the editor, Alt+2 the results, Alt+3 the details.
 
 The editor completes tables, columns, functions and operators, and underlines
-errors as you type. See [DESIGN.md](DESIGN.md) and [PRODUCT.md](PRODUCT.md).
+errors as you type. [DESIGN.md](DESIGN.md) describes the interface.
+
+Not supported: `hll` and `tdigest` sketches, `reduce`,
+`sliding_window_counts`, `declare query_parameters`, `declare pattern`, and
+management commands other than `.show tables`.
 
 ## Configure
 
