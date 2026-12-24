@@ -186,6 +186,7 @@ export class Rail {
 /** Row counts in a narrow column: 1234, 12.3k, 4.5M. */
 export function compact(n: number): string {
   if (n < 10000) return String(n);
-  if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e5 ? 1 : 0)}k`;
-  return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M`;
+  // The limits are where rounding would reach the next size.
+  if (n < 999500) return `${(n / 1e3).toFixed(n < 99950 ? 1 : 0)}k`;
+  return `${(n / 1e6).toFixed(n < 9.95e6 ? 1 : 0)}M`;
 }

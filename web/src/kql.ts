@@ -170,6 +170,14 @@ export function context(text: string, offset: number, tableNames: Set<string>): 
       i++;
       continue;
     }
+    // A number with its unit, such as 1d, is not a word to complete.
+    if (/[0-9]/.test(c)) {
+      while (i < text.length && /[\w.]/.test(text[i])) i++;
+      expectOperator = false;
+      lastWord = '';
+      wordStart = -1;
+      continue;
+    }
     if (/[A-Za-z_.]/.test(c)) {
       let j = i + 1;
       while (j < text.length && /[A-Za-z0-9_-]/.test(text[j])) j++;

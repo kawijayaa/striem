@@ -55,6 +55,12 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/** True when text inside el is selected, as after dragging across it. */
+export function selecting(el: HTMLElement): boolean {
+  const s = getSelection();
+  return !!s && !s.isCollapsed && el.contains(s.anchorNode);
+}
+
 /** True when the event comes from a text input, where letter keys type. */
 export function typing(event: KeyboardEvent): boolean {
   const t = event.target as HTMLElement | null;

@@ -9,6 +9,8 @@ export class Tasks {
   private detail: HTMLElement;
   state: ChallengeState | null = null;
   private current = '';
+  // The question on screen, which current may already have left.
+  private shown = '';
   private cooldowns = new Map<string, number>();
   private timer = 0;
   // Feedback per question, so a late reply lands on its own question.
@@ -34,10 +36,11 @@ export class Tasks {
   }
 
   set(state: ChallengeState): void {
+    const changed = JSON.stringify(state) !== JSON.stringify(this.state);
     this.state = state;
     if (!state.questions.some(q => q.id === this.current)) this.current = (state.questions.find(q => !q.solved) ?? state.questions[0])?.id ?? '';
     this.onChange(state);
-    if (this.isOpen) this.render();
+    if (changed && this.isOpen) this.render();
   }
 
   /** Opens the drawer at the flag. */
@@ -80,6 +83,7 @@ export class Tasks {
   private render(): void {
     const s = this.state;
     if (!s) return;
+    const restore = this.keepFocus();
     this.list.replaceChildren(...s.questions.map((q, i) => {
       const item = h('button', {
         class: 'titem' + (q.id === this.current ? ' active' : '') + (q.solved ? ' solved' : ''), role: 'option',
@@ -123,6 +127,24 @@ export class Tasks {
       parts.push(h('p', { class: 'tmeta' }, `${q.attempts} attempt${q.attempts === 1 ? '' : 's'}`));
     }
     this.detail.replaceChildren(...parts);
+    this.shown = this.current;
+    restore();
+  }
+
+  /** Returns a function that puts the focus, and the caret in the answer,
+   * back on what replaces the focused element. */
+  private keepFocus(): () => void {
+    const el = document.activeElement;
+    const item = [...this.list.children].indexOf(el as Element);
+    if (item >= 0) return () => (this.list.children[item] as HTMLElement | undefined)?.focus();
+    if (!el || !this.detail.contains(el) || this.shown !== this.current) return () => {};
+    if (!(el instanceof HTMLInputElement)) return () => this.detail.querySelector('input')?.focus();
+    const { selectionStart, selectionEnd } = el;
+    return () => {
+      const input = this.detail.querySelector('input');
+      input?.focus();
+      input?.setSelectionRange(selectionStart, selectionEnd);
+    };
   }
 
   private tick(q: Question, submit: HTMLButtonElement, status: HTMLElement): void {

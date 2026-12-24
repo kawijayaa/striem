@@ -3,7 +3,7 @@
 // hidden unless shown (e), since merged tables leave most fields null.
 
 import type { Column } from './api';
-import { h, store } from './dom';
+import { h, selecting, store } from './dom';
 import { datetimeParts, isNumeric, kqlName, kqlPath, kqlString, plain, renderJSON } from './format';
 
 type Node = {
@@ -46,11 +46,17 @@ export class Inspector {
       const t = e.target as HTMLElement;
       const item = t.closest('[data-i]') as HTMLElement | null;
       if (!item) return;
-      this.active = Number(item.dataset.i);
       const act = t.dataset.act;
+      const twisty = !!t.closest('.twisty');
+      // Drawing the tree again would drop the text just selected.
+      if (!act && !twisty && selecting(this.list)) return;
+      this.active = Number(item.dataset.i);
       if (act) this.act(act);
-      else if (t.closest('.twisty')) this.toggle();
+      else if (twisty) this.toggle();
+      const focused = this.list.contains(document.activeElement);
       this.render();
+      // The clicked button is gone; keep the keys working.
+      if (focused) this.list.focus({ preventScroll: true });
     });
     this.el.hidden = true;
   }
@@ -214,7 +220,9 @@ export function filterClause(n: Node, negate: boolean): string {
   if (typeof v === 'number' || typeof v === 'boolean') return `| where ${p} ${op} ${literalNumber(v)}`;
   if (typeof v === 'object' && isRaw(v)) return `| where ${p} ${op} ${JSON.stringify(v)}`;
   if (typeof v === 'string') return `| where tostring(${p}) ${op} ${kqlString(v)}`;
-  return `| where tostring(${p}) ${op} ${kqlString(JSON.stringify(v))}`;
+  // The server writes both sides, as it formats numbers and orders keys
+  // differently from the browser.
+  return `| where tostring(${p}) ${op} tostring(parse_json(${kqlString(JSON.stringify(v))}))`;
 }
 
 function literalNumber(v: unknown): string {
