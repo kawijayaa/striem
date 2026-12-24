@@ -26,6 +26,7 @@ func importText(t *testing.T, input []byte, mapping Mapping) (*store.Segment, Re
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Close)
 	return s, result, nil
 }
 

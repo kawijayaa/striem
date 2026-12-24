@@ -104,8 +104,9 @@ func TestExportResult(t *testing.T) {
 }
 
 func TestArgumentPaths(t *testing.T) {
-	got := argumentPaths(application.SecondInstanceData{Args: []string{"striem-desktop", "a.json", "/logs/b.evtx"}, WorkingDir: "/home/user"})
-	if want := []string{"/home/user/a.json", "/logs/b.evtx"}; !reflect.DeepEqual(got, want) {
+	home, logs := t.TempDir(), filepath.Join(t.TempDir(), "b.evtx")
+	got := argumentPaths(application.SecondInstanceData{Args: []string{"striem-desktop", "a.json", logs}, WorkingDir: home})
+	if want := []string{filepath.Join(home, "a.json"), logs}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

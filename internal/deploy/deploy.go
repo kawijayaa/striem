@@ -37,6 +37,9 @@ type Options struct {
 	// KeepUnused leaves the segments of other datasets in place, for the
 	// caller to remove with RemoveUnused.
 	KeepUnused bool
+	// SchemaOnly leaves the catalog without rows and the segments closed, for
+	// a process that has others query them.
+	SchemaOnly bool
 	// Progress, if set, is told often how far LoadFiles has come.
 	Progress func(Progress)
 	// LeftOut, if set, is told of the records an import leaves out. A
@@ -283,6 +286,13 @@ func load(ctx context.Context, manifest Manifest, datasets []prepared, root file
 	}
 	keep := map[string]bool{}
 	var parts []catalog.Dataset
+	defer func() {
+		if err != nil || options.SchemaOnly {
+			for _, part := range parts {
+				part.Segment.Close()
+			}
+		}
+	}()
 	var segments []Segment
 	var infos []DatasetInfo
 	for index, d := range datasets {
@@ -321,7 +331,11 @@ func load(ctx context.Context, manifest Manifest, datasets []prepared, root file
 	if !options.KeepUnused {
 		removeUnused(segmentsDir, keep, logger)
 	}
-	return &Deployment{Manifest: manifest, Catalog: catalog.New(parts), Datasets: infos, Segments: segments, lock: lock}, nil
+	tables := catalog.New(parts)
+	if options.SchemaOnly {
+		tables = tables.Empty()
+	}
+	return &Deployment{Manifest: manifest, Catalog: tables, Datasets: infos, Segments: segments, lock: lock}, nil
 }
 
 func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, error) {

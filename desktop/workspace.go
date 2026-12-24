@@ -87,7 +87,7 @@ func (w *workspace) Open(ctx context.Context, name string, datasets []deploy.Dat
 		return nil, err
 	}
 	d, err := deploy.LoadFiles(ctx, name, datasets, deploy.Options{
-		DataDir: w.dataDir, MaxInputBytes: maxInput, Logger: w.logger, Locked: true, KeepUnused: true,
+		DataDir: w.dataDir, MaxInputBytes: maxInput, Logger: w.logger, Locked: true, KeepUnused: true, SchemaOnly: true,
 		Progress: progressed, LeftOut: leftOut,
 	})
 	if err != nil {

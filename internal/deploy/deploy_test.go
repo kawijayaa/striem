@@ -188,23 +188,23 @@ func TestDataDirectoryLock(t *testing.T) {
 	defer func(wait, retry time.Duration) { lockWait, lockRetry = wait, retry }(lockWait, lockRetry)
 	lockWait, lockRetry = 300*time.Millisecond, 10*time.Millisecond
 	manifest, data := setup(t, base, map[string]string{"logs.json": records})
-	first, err := Load(context.Background(), manifest, Options{DataDir: data})
+	first, err := Load(context.Background(), manifest, Options{DataDir: data, SchemaOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(context.Background(), manifest, Options{DataDir: data}); err == nil || !strings.Contains(err.Error(), "in use") {
+	if _, err := Load(context.Background(), manifest, Options{DataDir: data, SchemaOnly: true}); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Fatalf("second server: %v", err)
 	}
 	time.AfterFunc(50*time.Millisecond, func() { first.Close() })
 	lockWait = 10 * time.Second
-	second, err := Load(context.Background(), manifest, Options{DataDir: data})
+	second, err := Load(context.Background(), manifest, Options{DataDir: data, SchemaOnly: true})
 	if err != nil {
 		t.Fatalf("after the first closed: %v", err)
 	}
 	second.Close()
 	// A failed load releases the lock.
 	os.WriteFile(filepath.Join(filepath.Dir(manifest), "logs.json"), []byte("nope"), 0o644)
-	if _, err := Load(context.Background(), manifest, Options{DataDir: data}); err == nil {
+	if _, err := Load(context.Background(), manifest, Options{DataDir: data, SchemaOnly: true}); err == nil {
 		t.Fatal("bad data loaded")
 	}
 	f, err := lockDataDir(context.Background(), data, slog.New(slog.DiscardHandler))

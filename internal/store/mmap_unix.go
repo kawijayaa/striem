@@ -7,8 +7,7 @@ import (
 	"syscall"
 )
 
-// mapFile maps a file read-only. Mappings live for the process lifetime,
-// since strings read from a segment point into them.
+// mapFile maps a file read-only, until unmapFile.
 func mapFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -23,4 +22,10 @@ func mapFile(path string) ([]byte, error) {
 		return []byte{}, nil
 	}
 	return syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
+}
+
+func unmapFile(data []byte) {
+	if len(data) > 0 {
+		syscall.Munmap(data)
+	}
 }
