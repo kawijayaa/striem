@@ -59,7 +59,7 @@ export type TimeRange = { start: string; end: string };
 /** Dispatched on window when the server wants the access link. */
 export const accessRequired = 'striem:access';
 
-async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.method && init.method !== 'GET') {
     headers.set('X-Striem-Request', '1');
@@ -100,7 +100,7 @@ export const api = {
 
 // readiness polls without treating 503 as an error, so it can report the
 // loading and error states.
-export async function readiness(): Promise<{ status: string; challengeName?: string; error?: string }> {
+export async function readiness(): Promise<{ status: string; challengeName?: string; error?: string; desktop?: boolean }> {
   const response = await fetch('/api/ready');
   if (response.status === 401) window.dispatchEvent(new Event(accessRequired));
   try {

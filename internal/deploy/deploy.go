@@ -31,7 +31,25 @@ type Options struct {
 	DataDir       string
 	MaxInputBytes int64
 	Logger        *slog.Logger
+	// Locked says that the caller holds the lock on DataDir, from LockDir,
+	// as one does that loads again while a deployment is open.
+	Locked bool
+	// KeepUnused leaves the segments of other datasets in place, for the
+	// caller to remove with RemoveUnused.
+	KeepUnused bool
 }
+
+// files opens datasets: an *os.Root for a manifest's, which must not leave
+// its directory, or anyFile for those the user chose one by one.
+type files interface {
+	Open(path string) (*os.File, error)
+	Stat(path string) (os.FileInfo, error)
+}
+
+type anyFile struct{}
+
+func (anyFile) Open(path string) (*os.File, error)    { return os.Open(path) }
+func (anyFile) Stat(path string) (os.FileInfo, error) { return os.Stat(path) }
 
 // DatasetInfo describes a loaded dataset.
 type DatasetInfo struct {
@@ -99,11 +117,7 @@ type inputFile struct{ path, format string }
 // Load validates the manifest at path and builds or reuses each dataset's
 // segment under DataDir/segments. It locks DataDir until the deployment is
 // closed or the process ends.
-func Load(ctx context.Context, manifestPath string, options Options) (loaded *Deployment, err error) {
-	logger := options.Logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
+func Load(ctx context.Context, manifestPath string, options Options) (*Deployment, error) {
 	manifest, err := ReadManifest(manifestPath)
 	if err != nil {
 		return nil, err
@@ -116,20 +130,76 @@ func Load(ctx context.Context, manifestPath string, options Options) (loaded *De
 		return nil, err
 	}
 	defer root.Close()
+	return load(ctx, manifest, datasets, root, options)
+}
 
+// LoadFiles loads datasets without a manifest. Their paths name one file
+// each, anywhere, and have no wildcards.
+func LoadFiles(ctx context.Context, name string, datasets []Dataset, options Options) (*Deployment, error) {
+	prepared, err := check(datasets, anyFile{}, nil, func(d Dataset) ([]string, bool, error) {
+		if !filepath.IsAbs(d.Path) {
+			return nil, false, fmt.Errorf("dataset %q path %q is not absolute", d.Name, d.Path)
+		}
+		return []string{d.Path}, false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return load(ctx, Manifest{ChallengeName: name, Datasets: datasets}, prepared, anyFile{}, options)
+}
+
+// Sample reads the first limit records of the file at d.Path, which is
+// taken as LoadFiles takes it.
+func Sample(ctx context.Context, d Dataset, limit int, maxInput int64) (ingest.Sampled, ingest.Mapping, error) {
+	mapping, err := d.mapping()
+	if err != nil {
+		return ingest.Sampled{}, mapping, err
+	}
+	mapping.MaxInputBytes = maxInput
+	format, err := d.formatOf(d.Path)
+	if err != nil {
+		return ingest.Sampled{}, mapping, err
+	}
+	sampled, err := ingest.Sample(ctx, ingest.File{
+		Name: d.Path, Format: format, Open: func() (io.ReadCloser, error) { return os.Open(d.Path) },
+	}, mapping, limit)
+	return sampled, mapping, err
+}
+
+// LockDir locks dir for this process until the file is closed.
+func LockDir(ctx context.Context, dir string, logger *slog.Logger) (*os.File, error) {
+	return lockDataDir(ctx, dir, logger)
+}
+
+// RemoveUnused deletes the segments in dataDir that are not among used.
+func RemoveUnused(dataDir string, used []Segment, logger *slog.Logger) {
+	keep := map[string]bool{}
+	for _, s := range used {
+		keep[filepath.Base(s.Dir)] = true
+	}
+	removeUnused(filepath.Join(dataDir, "segments"), keep, logger)
+}
+
+func load(ctx context.Context, manifest Manifest, datasets []prepared, root files, options Options) (loaded *Deployment, err error) {
+	logger := options.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	segmentsDir := filepath.Join(options.DataDir, "segments")
 	if err := os.MkdirAll(segmentsDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create segment directory: %w", err)
 	}
-	lock, err := lockDataDir(ctx, options.DataDir, logger)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
-			lock.Close()
+	var lock *os.File
+	if !options.Locked {
+		if lock, err = lockDataDir(ctx, options.DataDir, logger); err != nil {
+			return nil, err
 		}
-	}()
+		defer func() {
+			if err != nil {
+				lock.Close()
+			}
+		}()
+	}
 	keep := map[string]bool{}
 	var parts []catalog.Dataset
 	var segments []Segment
@@ -166,7 +236,9 @@ func Load(ctx context.Context, manifestPath string, options Options) (loaded *De
 		segments = append(segments, Segment{Name: d.config.Name, Table: d.config.Table, Source: d.config.Source, Dir: dir})
 		infos = append(infos, DatasetInfo{Name: d.config.Name, Table: d.config.Table, Rows: meta.Rows, Skipped: meta.Skipped, Invalid: meta.Invalid})
 	}
-	removeUnused(segmentsDir, keep, logger)
+	if !options.KeepUnused {
+		removeUnused(segmentsDir, keep, logger)
+	}
 	return &Deployment{Manifest: manifest, Catalog: catalog.New(parts), Datasets: infos, Segments: segments, lock: lock}, nil
 }
 
@@ -187,14 +259,39 @@ func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, erro
 		root.Close()
 		return nil, nil, fmt.Errorf("stat deployment manifest: %w", err)
 	}
-	fail := func(format string, args ...any) ([]prepared, *os.Root, error) {
+	datasets, err := check(manifest.Datasets, root, manifestInfo, func(d Dataset) ([]string, bool, error) {
+		path := d.Path
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(base, path)
+		}
+		relative, err := filepath.Rel(base, filepath.Clean(path))
+		if err != nil || !filepath.IsLocal(relative) {
+			return nil, false, fmt.Errorf("dataset %q path %q escapes the base directory", d.Name, d.Path)
+		}
+		paths, several, err := expand(root, relative)
+		if err != nil {
+			return nil, false, fmt.Errorf("dataset %q path %q: %v", d.Name, d.Path, err)
+		}
+		return paths, several, nil
+	})
+	if err != nil {
 		root.Close()
-		return nil, nil, fmt.Errorf(format, args...)
+		return nil, nil, err
+	}
+	return datasets, root, nil
+}
+
+// check validates datasets and identifies their content. resolve returns
+// the files a dataset's path names, for root to open, and whether it is a
+// pattern. None of them may be the manifest, if there is one.
+func check(datasets []Dataset, root files, manifest os.FileInfo, resolve func(Dataset) ([]string, bool, error)) ([]prepared, error) {
+	fail := func(format string, args ...any) ([]prepared, error) {
+		return nil, fmt.Errorf(format, args...)
 	}
 	names := map[string]bool{}
 	tables := map[string]string{}
 	var out []prepared
-	for index, d := range manifest.Datasets {
+	for index, d := range datasets {
 		if strings.TrimSpace(d.Name) == "" {
 			return fail("dataset %d has no name", index+1)
 		}
@@ -226,23 +323,15 @@ func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, erro
 		default:
 			return fail("dataset %q invalidRecords must be fail or skip", d.Name)
 		}
-		path := d.Path
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(base, path)
-		}
-		relative, err := filepath.Rel(base, filepath.Clean(path))
-		if err != nil || !filepath.IsLocal(relative) {
-			return fail("dataset %q path %q escapes the base directory", d.Name, d.Path)
-		}
-		paths, several, err := expand(root, relative)
+		paths, several, err := resolve(d)
 		if err != nil {
-			return fail("dataset %q path %q: %v", d.Name, d.Path, err)
+			return nil, err
 		}
 		mapping, err := d.mapping()
 		if err != nil {
 			return fail("dataset %q: %v", d.Name, err)
 		}
-		var files []inputFile
+		var inputs []inputFile
 		for _, path := range paths {
 			// Root.Stat refuses symlinks that leave the directory.
 			info, err := root.Stat(path)
@@ -256,25 +345,25 @@ func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, erro
 				return fail("dataset %q must be a regular file", d.Name)
 			}
 			// Ingesting the manifest would publish the flag and answers.
-			if os.SameFile(info, manifestInfo) {
+			if manifest != nil && os.SameFile(info, manifest) {
 				return fail("dataset %q path is the deployment manifest", d.Name)
 			}
 			format, err := d.formatOf(path)
 			if err != nil {
 				return fail("dataset %q: %v", d.Name, err)
 			}
-			files = append(files, inputFile{path, format})
+			inputs = append(inputs, inputFile{path, format})
 		}
-		if len(files) == 0 {
+		if len(inputs) == 0 {
 			return fail("dataset %q path %q matches no files", d.Name, d.Path)
 		}
-		signature, err := sign(d, root, files, several)
+		signature, err := sign(d, root, inputs, several)
 		if err != nil {
 			return fail("read dataset %q: %v", d.Name, err)
 		}
-		out = append(out, prepared{config: d, mapping: mapping, files: files, signature: signature})
+		out = append(out, prepared{config: d, mapping: mapping, files: inputs, signature: signature})
 	}
-	return out, root, nil
+	return out, nil
 }
 
 // expand returns the files path names. A path that exists is itself, even
@@ -298,7 +387,7 @@ type signedFile struct {
 	Content string `json:"content"`
 }
 
-func signFile(root *os.Root, file inputFile) (signedFile, error) {
+func signFile(root files, file inputFile) (signedFile, error) {
 	input, err := root.Open(file.path)
 	if err != nil {
 		return signedFile{}, err
@@ -311,9 +400,9 @@ func signFile(root *os.Root, file inputFile) (signedFile, error) {
 
 // sign identifies a dataset's configuration and content, so an edited
 // file or mapping rebuilds its segment.
-func sign(d Dataset, root *os.Root, files []inputFile, several bool) (string, error) {
-	signed := make([]signedFile, len(files))
-	for i, file := range files {
+func sign(d Dataset, root files, inputs []inputFile, several bool) (string, error) {
+	signed := make([]signedFile, len(inputs))
+	for i, file := range inputs {
 		var err error
 		if signed[i], err = signFile(root, file); err != nil {
 			return "", err
@@ -355,7 +444,7 @@ func sign(d Dataset, root *os.Root, files []inputFile, several bool) (string, er
 
 // build imports a dataset into a temporary directory and renames it into
 // place, so a crash never leaves a partial segment under its final name.
-func build(ctx context.Context, root *os.Root, d prepared, segmentsDir string, maxInput int64) (err error) {
+func build(ctx context.Context, root files, d prepared, segmentsDir string, maxInput int64) (err error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
@@ -366,13 +455,13 @@ func build(ctx context.Context, root *os.Root, d prepared, segmentsDir string, m
 			os.RemoveAll(tmp)
 		}
 	}()
-	files := make([]ingest.File, len(d.files))
+	inputs := make([]ingest.File, len(d.files))
 	for i, file := range d.files {
-		files[i] = ingest.File{Name: file.path, Format: file.format, Open: func() (io.ReadCloser, error) { return root.Open(file.path) }}
+		inputs[i] = ingest.File{Name: file.path, Format: file.format, Open: func() (io.ReadCloser, error) { return root.Open(file.path) }}
 	}
 	mapping := d.mapping
 	mapping.MaxInputBytes = maxInput
-	if _, err := ingest.ImportFiles(ctx, files, mapping, tmp); err != nil {
+	if _, err := ingest.ImportFiles(ctx, inputs, mapping, tmp); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, filepath.Join(segmentsDir, d.signature)); err != nil {

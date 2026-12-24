@@ -257,25 +257,29 @@ func ImportFiles(ctx context.Context, files []File, mapping Mapping, dir string)
 	return result, err
 }
 
-// decodeFile unpacks file and passes its records to in.
-func decodeFile(file File, mapping Mapping, dir string, in *importer) error {
+// openFile unpacks file and tells its format, reading its first bytes when
+// the file says auto.
+func openFile(file File, mapping Mapping) (reader io.Reader, format string, closer func(), err error) {
 	input, err := file.Open()
 	if err != nil {
-		return err
+		return nil, "", nil, err
 	}
-	defer input.Close()
+	defer func() {
+		if err != nil {
+			input.Close()
+		}
+	}()
 	buffered := bufio.NewReaderSize(input, 1<<16)
-	var reader io.Reader = buffered
+	reader = buffered
 	if magic, _ := buffered.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
 		gz, err := gzip.NewReader(buffered)
 		if err != nil {
-			return fmt.Errorf("open gzip input: %w", err)
+			return nil, "", nil, fmt.Errorf("open gzip input: %w", err)
 		}
-		defer gz.Close()
 		reader = gz
 	}
 	reader = &boundedReader{r: reader, remaining: mapping.MaxInputBytes, limit: mapping.MaxInputBytes}
-	format := file.Format
+	format = file.Format
 	if format != FormatEVTX {
 		reader = decodeUnicode(reader)
 	}
@@ -283,10 +287,20 @@ func decodeFile(file File, mapping Mapping, dir string, in *importer) error {
 		head := bufio.NewReaderSize(reader, 1<<16)
 		start, _ := head.Peek(1024)
 		if format, err = sniff(start); err != nil {
-			return err
+			return nil, "", nil, err
 		}
 		reader = head
 	}
+	return reader, format, func() { input.Close() }, nil
+}
+
+// decodeFile unpacks file and passes its records to in.
+func decodeFile(file File, mapping Mapping, dir string, in *importer) error {
+	reader, format, closer, err := openFile(file, mapping)
+	if err != nil {
+		return err
+	}
+	defer closer()
 	switch format {
 	case FormatCSV:
 		return decodeCSV(reader, in, mapping.Delimiter)

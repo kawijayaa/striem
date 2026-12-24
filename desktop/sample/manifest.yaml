@@ -1,8 +1,0 @@
-challengeName: Sample workspace
-datasets:
-  - name: Sign-ins
-    table: SignIns
-    path: signins.ndjson
-    format: json
-    timestampPath: timestamp
-    timestampFormat: rfc3339

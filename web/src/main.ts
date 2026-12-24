@@ -13,6 +13,9 @@ import { Results, headHeight, rowHeight } from './results';
 import { shareLink, takeShared, type Shared } from './share';
 import { Tasks } from './tasks';
 
+/** The desktop application's own interface, when running in its window. */
+type Desktop = typeof import('./desktop');
+
 type Hunt = { name: string; query: string };
 
 /** An editor line, and the histogram with its margins, as in style.css. */
@@ -51,6 +54,7 @@ function screen(title: string, text: string, error = false): void {
 
 async function boot(): Promise<void> {
   screen('Striem', 'Loading…');
+  let desktop: Desktop | null = null;
   for (let delay = 400; ; delay = Math.min(delay * 1.5, 3000)) {
     let ready: Awaited<ReturnType<typeof readiness>>;
     try {
@@ -60,7 +64,12 @@ async function boot(): Promise<void> {
     }
     if (accessDenied) return;
     if (ready.challengeName) document.title = `${ready.challengeName} · Striem`;
+    if (ready.desktop) desktop ??= await import('./desktop');
     if (ready.status === 'ok') break;
+    if (desktop && ready.status === 'empty') {
+      desktop.welcome(root);
+      return void desktop.connect();
+    }
     if (ready.status === 'error') {
       screen(ready.challengeName || 'Striem', `The deployment could not load: ${ready.error ?? 'unknown error'}`, true);
       return;
@@ -70,13 +79,14 @@ async function boot(): Promise<void> {
   }
   try {
     const [schema, state] = await Promise.all([api.schema(), api.questions()]);
-    start(schema, state);
+    start(schema, state, desktop);
+    void desktop?.connect();
   } catch (e) {
     if (!accessDenied) screen('Striem', e instanceof Error ? e.message : 'Could not load.', true);
   }
 }
 
-function start(schema: Schema, initial: ChallengeState): void {
+function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null): void {
   const key = (k: string) => `${schema.challengeName}.${k}`;
   let timeRange: TimeRange | null = store.get<TimeRange | null>(key('range'), null);
   let running: AbortController | null = null;
@@ -97,7 +107,10 @@ function start(schema: Schema, initial: ChallengeState): void {
       h('span', { class: 'name', title: schema.challengeName }, schema.challengeName)),
     h('button', { type: 'button', class: 'search', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() },
       h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
-    h('div', { class: 'tools' }, flagButton, taskButton, menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
+    h('div', { class: 'tools' }, flagButton,
+      // The desktop application has files where a deployment has tasks.
+      desktop ? h('button', { type: 'button', class: 'btn', title: 'Open other log files', onclick: () => void desktop.pick() }, 'Open files…') : taskButton,
+      menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
   // While a query runs, the Run button stops it.
   const runButton = h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, '▶ Run');
   let busy = false;
@@ -111,7 +124,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     runButton,
     rangeButton, h('span', { class: 'fill' }),
     h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
-    h('button', { type: 'button', class: 'btn', title: 'Copy a link to the query under the cursor and its time range', onclick: () => share() }, 'Copy link'));
+    !desktop && h('button', { type: 'button', class: 'btn', title: 'Copy a link to the query under the cursor and its time range', onclick: () => share() }, 'Copy link'));
 
   // Status line.
   const statusLeft = h('span', { class: 'smsg', role: 'status', 'aria-live': 'polite' });
@@ -518,8 +531,12 @@ function start(schema: Schema, initial: ChallengeState): void {
     const action = (label: string, run: () => void, detail?: string) => out.push({ group: 'Actions', label, run, detail });
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
     action('Save query as hunt', saveHunt);
-    action('Copy link to query', share);
-    action('Open tasks', () => tasks.open(), 't');
+    if (desktop) {
+      action('Open files', () => void desktop.pick());
+    } else {
+      action('Copy link to query', share);
+      action('Open tasks', () => tasks.open(), 't');
+    }
     action('Toggle rail', toggleRail, 'Ctrl+B');
     const theme = store.get('theme', 'auto');
     action(`Theme: ${theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'follow system'}`, () => {
@@ -591,7 +608,7 @@ function start(schema: Schema, initial: ChallengeState): void {
       return;
     }
     if (palette.isOpen || mod || e.altKey || typing(e)) return;
-    if (e.key === 't') {
+    if (e.key === 't' && !desktop) {
       e.preventDefault();
       tasks.toggle();
     } else if (e.key === '/') {

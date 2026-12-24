@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,21 +24,27 @@ import (
 var probe string
 
 type probeReport struct {
-	Origin     string   `json:"origin"`
-	Tables     string   `json:"tables"`
-	Cell       string   `json:"cell"`
-	Large      reply    `json:"large"`
-	Zone       reply    `json:"zone"`
-	Unmarked   int      `json:"unmarked"`
-	InlineRan  bool     `json:"inlineRan"`
-	Outside    string   `json:"outside"`
-	Violations []string `json:"violations"`
-	Fonts      []string `json:"fonts"`
-	Runs       int      `json:"runs"`
-	Error      string   `json:"error"`
+	Origin     string            `json:"origin"`
+	Tables     string            `json:"tables"`
+	Cell       string            `json:"cell"`
+	Large      answer            `json:"large"`
+	Zone       answer            `json:"zone"`
+	Unmarked   int               `json:"unmarked"`
+	InlineRan  bool              `json:"inlineRan"`
+	Outside    string            `json:"outside"`
+	Violations []string          `json:"violations"`
+	Fonts      []string          `json:"fonts"`
+	Runs       int               `json:"runs"`
+	Title      string            `json:"title"`
+	Settings   map[string]string `json:"settings"`
+	Preview    string            `json:"preview"`
+	Refused    string            `json:"refused"`
+	Closed     bool              `json:"closed"`
+	Buttons    []string          `json:"buttons"`
+	Error      string            `json:"error"`
 }
 
-type reply struct {
+type answer struct {
 	Status int    `json:"status"`
 	Body   string `json:"body"`
 }
@@ -63,11 +70,52 @@ func TestMain(m *testing.M) {
 
 func runProbe(dir string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	w, err := openSample(filepath.Join(dir, "data"), logger)
+	w, err := newWorkspace(filepath.Join(dir, "data"), logger)
 	if err != nil {
 		return err
 	}
 	defer w.Close()
+	d := &desktop{workspace: w}
+	if path := os.Getenv("STRIEM_DESKTOP_PROBE_OPEN"); path != "" {
+		if err := d.Add([]string{path}); err != nil {
+			return err
+		}
+	}
+	var app *application.App
+	var window *application.WebviewWindow
+	handler := application.ChainMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/probe/drop":
+				// From where GTK hands over a dropped file.
+				var name string
+				if err := json.NewDecoder(r.Body).Decode(&name); err != nil {
+					logger.Error("probe drop", "error", err)
+				}
+				go window.InitiateFrontendDropProcessing([]string{filepath.Join(dir, name)}, 300, 300)
+				rw.WriteHeader(http.StatusNoContent)
+			case "/probe":
+				if err := saveReport(dir, r.Body); err != nil {
+					logger.Error("probe report", "error", err)
+				}
+				rw.WriteHeader(http.StatusNoContent)
+				go app.Quit()
+			default:
+				next.ServeHTTP(rw, r)
+			}
+		})
+	}, d.Handler())
+	app = newApp(handler, logger)
+	window = newWindow(app, d, probe)
+	return app.Run()
+}
+
+// saveReport writes the page's report, and which workers run.
+func saveReport(dir string, body io.Reader) error {
+	report, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
 	workers, err := childProcesses()
 	if err != nil {
 		return err
@@ -75,30 +123,7 @@ func runProbe(dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, "workers"), []byte(strings.Join(workers, " ")), 0o600); err != nil {
 		return err
 	}
-	var app *application.App
-	handler := application.ChainMiddleware(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/probe" {
-				next.ServeHTTP(rw, r)
-				return
-			}
-			var report json.RawMessage
-			err := json.NewDecoder(r.Body).Decode(&report)
-			if err == nil {
-				err = os.WriteFile(filepath.Join(dir, "report.json"), report, 0o600)
-			}
-			if err != nil {
-				logger.Error("probe report", "error", err)
-			}
-			rw.WriteHeader(http.StatusNoContent)
-			go app.Quit()
-		})
-	}, w.Handler())
-	app = newApp(handler, logger)
-	options := windowOptions()
-	options.JS = probe
-	app.Window.NewWithOptions(options)
-	return app.Run()
+	return os.WriteFile(filepath.Join(dir, "report.json"), report, 0o600)
 }
 
 // childProcesses lists the process ids of this process's children.
@@ -125,6 +150,15 @@ func TestShell(t *testing.T) {
 		t.Skip("set STRIEM_DESKTOP_GUI=1 to open windows")
 	}
 	dir := t.TempDir()
+	signins, err := os.ReadFile("testdata/signins.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string][]byte{"signins.ndjson": signins, "bad.json": []byte("{\"a\":1}\n{broken\n")} {
+		if err := os.WriteFile(filepath.Join(dir, name), text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for run := 1; run <= 2; run++ {
 		t.Run(strconv.Itoa(run), func(t *testing.T) { checkShell(t, dir, run) })
 	}
@@ -135,6 +169,9 @@ func checkShell(t *testing.T, dir string, run int) {
 	command := exec.CommandContext(t.Context(), os.Args[0])
 	command.Env = append(os.Environ(), "STRIEM_DESKTOP_PROBE_DIR="+dir,
 		"XDG_DATA_HOME="+filepath.Join(dir, "share"), "XDG_CACHE_HOME="+filepath.Join(dir, "cache"))
+	if run > 1 {
+		command.Env = append(command.Env, "STRIEM_DESKTOP_PROBE_OPEN="+filepath.Join(dir, "signins.ndjson"))
+	}
 	var output strings.Builder
 	command.Stdout, command.Stderr = &output, &output
 	if err := command.Start(); err != nil {
@@ -162,8 +199,23 @@ func checkShell(t *testing.T, dir string, run int) {
 	if report.Origin != "wails://localhost" {
 		t.Errorf("origin %q; saved hunts are tied to it", report.Origin)
 	}
-	if !strings.Contains(report.Tables, "SignIns") {
+	if !strings.Contains(report.Tables, "Signins") {
 		t.Errorf("tables: %q", report.Tables)
+	}
+	if report.Title != "Drop a log file" {
+		t.Errorf("first screen: %q", report.Title)
+	}
+	if s := report.Settings; s["table"] != "Signins" || s["format"] != "json" || s["timestampPath"] != "timestamp" {
+		t.Errorf("suggested settings: %v", s)
+	}
+	if !strings.Contains(report.Preview, "TimeGenerated") || !strings.Contains(report.Preview, "2026-08-04 08:00:00") {
+		t.Errorf("preview: %q", report.Preview)
+	}
+	if !strings.Contains(report.Refused, "bad.json") || !strings.Contains(report.Refused, "line 2") || !report.Closed {
+		t.Errorf("bad file: %q, dialog closed %v", report.Refused, report.Closed)
+	}
+	if buttons := strings.Join(report.Buttons, "|"); !strings.Contains(buttons, "Open files") || strings.Contains(buttons, "Copy link") || strings.Contains(buttons, "Tasks") {
+		t.Errorf("buttons: %s", buttons)
 	}
 	if report.Cell != "12" {
 		t.Errorf("failed sign-ins: %q, want 12", report.Cell)

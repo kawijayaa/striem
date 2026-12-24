@@ -1,6 +1,8 @@
 // Drives the interface inside the webview and posts what it saw to /probe.
 (async () => {
   const report = { origin: location.origin, violations: [], runs: 0 };
+  // Opening files reloads the page, and this script with it.
+  Object.assign(report, JSON.parse(sessionStorage.getItem('probe') ?? '{}'));
   document.addEventListener('securitypolicyviolation', e => report.violations.push(`${e.violatedDirective} ${e.blockedURI}`));
   const until = async (what, check) => {
     for (let i = 0; i < 150; i++) {
@@ -13,7 +15,28 @@
   const post = (path, body, headers = { 'X-Striem-Request': '1' }) =>
     fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
   const status = () => document.querySelector('.status .smsg')?.textContent ?? '';
+  const dialog = () => document.querySelector('dialog.import');
+  const press = text => [...dialog().querySelectorAll('button')].find(b => b.textContent === text).click();
+  const settings = () => Object.fromEntries([...dialog().querySelectorAll('[name]')].map(x => [x.name, x.value]));
+  const drop = async file => {
+    await post('/probe/drop', JSON.stringify(file));
+    await until(`the dialog for ${file}`, () => dialog()?.textContent.includes(file));
+  };
   try {
+    if (!report.opened) {
+      // The first run drops a file on the first screen; the second starts
+      // with one.
+      const title = await until('the first screen', () => document.querySelector('.screen h1')?.textContent);
+      report.title = title;
+      if (!localStorage.getItem('striem.v2.probe-runs')) await drop('signins.ndjson');
+      else await until('the dialog', dialog);
+      report.settings = settings();
+      report.preview = dialog().querySelector('.itable').textContent;
+      report.opened = true;
+      sessionStorage.setItem('probe', JSON.stringify(report));
+      press('Open');
+      return;
+    }
     await until('the first result', () => /^\d+ rows? ·/.test(status()));
     report.tables = document.querySelector('.rail')?.textContent ?? '';
 
@@ -28,8 +51,8 @@
       editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true }));
       await until(query, () => result.test(status()));
     };
-    await run('SignIns | take 7', /^7 rows ·/);
-    await run('SignIns | where result == "failure" | count', /^1 row ·/);
+    await run('Signins | take 7', /^7 rows ·/);
+    await run('Signins | where result == "failure" | count', /^1 row ·/);
     report.cell = await until('a cell', () => document.querySelector('.grow[data-r="0"] .gcell')?.textContent);
 
     // A body near the 32 KiB query limit arrives whole.
@@ -49,8 +72,17 @@
     await document.fonts.ready;
     report.fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family);
 
-    report.runs = Number(localStorage.getItem('probe-runs') ?? 0) + 1;
-    localStorage.setItem('probe-runs', String(report.runs));
+    report.runs = Number(localStorage.getItem('striem.v2.probe-runs') ?? 0) + 1;
+    localStorage.setItem('striem.v2.probe-runs', String(report.runs));
+
+    // A bad file is refused by name, and what was open stays.
+    await drop('bad.json');
+    press('Open');
+    report.refused = await until('the refusal', () => dialog().querySelector('.ifail').textContent);
+    press('Cancel');
+    report.closed = !dialog();
+    await run('Signins | take 5', /^5 rows ·/);
+    report.buttons = [...document.querySelectorAll('.top button,.toolbar button')].map(b => b.textContent);
   } catch (error) {
     report.error = `${error} (status line: ${status()})`;
   }

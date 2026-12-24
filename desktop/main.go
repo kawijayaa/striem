@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"testing/fstest"
 
 	// Queries name time zones, and not every desktop has the data installed.
 	_ "time/tzdata"
 
 	"github.com/kawijayaa/striem/internal/worker"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 func main() {
@@ -22,25 +24,30 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "striem-desktop:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+// run shows the window, offering to open the files named by paths.
+func run(paths []string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	dataDir, err := defaultDataDir()
 	if err != nil {
 		return err
 	}
-	w, err := openSample(dataDir, logger)
+	w, err := newWorkspace(dataDir, logger)
 	if err != nil {
 		return err
 	}
 	defer w.Close()
-	app := newApp(w.Handler(), logger)
-	app.Window.NewWithOptions(windowOptions())
+	d := &desktop{workspace: w}
+	if err := d.Add(paths); err != nil {
+		return err
+	}
+	app := newApp(d.Handler(), logger)
+	newWindow(app, d, "")
 	return app.Run()
 }
 
@@ -52,14 +59,27 @@ func newApp(handler application.Middleware, logger *slog.Logger) *application.Ap
 		Description: "Query log files with KQL",
 		Logger:      logger,
 		LogLevel:    slog.LevelWarn,
-		Assets:      application.AssetOptions{Middleware: handler, DisableLogging: true},
+		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(fstest.MapFS{}), Middleware: handler, DisableLogging: true},
 		Linux:       application.LinuxOptions{ApplicationID: "io.github.kawijayaa.Striem"},
 	})
 }
 
-func windowOptions() application.WebviewWindowOptions {
-	return application.WebviewWindowOptions{
-		Name: "main", Title: "Striem",
+// newWindow shows the window and connects it to d. js runs in the page.
+func newWindow(app *application.App, d *desktop, js string) *application.WebviewWindow {
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "main", Title: "Striem", JS: js,
 		Width: 1440, Height: 900, MinWidth: 800, MinHeight: 500,
+		EnableFileDrop: true,
+	})
+	d.arrived = func() { window.ExecJS(`window.dispatchEvent(new Event("striem:files"))`) }
+	d.pick = func() ([]string, error) {
+		return app.Dialog.OpenFile().SetTitle("Open log files").CanChooseFiles(true).AttachToWindow(window).PromptForMultipleSelection()
 	}
+	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		if err := d.Add(event.Context().DroppedFiles()); err != nil {
+			app.Dialog.Error().SetTitle("Striem").SetMessage(err.Error()).AttachToWindow(window).Show()
+		}
+		d.arrived()
+	})
+	return window
 }
