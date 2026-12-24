@@ -1,7 +1,7 @@
 name: Desktop
 
-# Tests the desktop application and builds its packages. They are unsigned,
-# and kept with the run rather than released.
+# Tests the desktop application and builds its packages, which are unsigned.
+# For a release, run it on the tag with the version and attach what it built.
 on:
   pull_request:
     paths:
