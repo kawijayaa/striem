@@ -1,0 +1,34 @@
+name: Update the website
+
+# Rebuilds the website when a release is published. The site looks up the
+# latest release as it builds. NETLIFY_BUILD_HOOK is the address of a build
+# hook, from the site's Netlify settings.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Wait for the release's Docker image
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          until docker manifest inspect "ghcr.io/kawijayaa/striem:${TAG#v}" > /dev/null; do
+            sleep 15
+          done
+      - name: Start the build
+        env:
+          HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Set the NETLIFY_BUILD_HOOK secret to the build hook's address"
+            exit 1
+          fi
+          curl --fail --silent --show-error --retry 3 -X POST -d '{}' "$HOOK"
