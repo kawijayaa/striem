@@ -77,11 +77,11 @@ func run(paths []string) error {
 	if err != nil {
 		return err
 	}
-	recent, err := openRecent(filepath.Join(config, "striem-desktop", "recent.json"))
+	saved, err := openLibrary(filepath.Join(config, "striem-desktop", "workspaces.json"))
 	if err != nil {
 		return err
 	}
-	d.workspace, d.recent = w, recent
+	d.workspace, d.library = w, saved
 	if err := d.Add(paths); err != nil {
 		return err
 	}

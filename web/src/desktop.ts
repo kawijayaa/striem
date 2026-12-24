@@ -1,11 +1,11 @@
-// What only the desktop application shows: a first screen, and the dialog
+// What only the desktop application shows: its workspaces, and the dialog
 // that opens files. Loaded only there.
 
 import './desktop.css';
 import { APIError, request, type TimeRange } from './api';
 import { h, store } from './dom';
 import { count } from './format';
-import { menuButton } from './menu';
+import { menuButton, type MenuItem } from './menu';
 
 type Settings = {
   table: string;
@@ -30,6 +30,13 @@ type Preview = {
   note?: string;
   error?: string;
   open: boolean;
+  /** It belongs to the workspace, idle if it is not imported. */
+  saved: boolean;
+  idle: boolean;
+  /** It waits for the user to open it. */
+  fresh: boolean;
+  /** The space its imported copy takes. */
+  stored: number;
   imported: { rows: number; leftOut: number; problems?: string[] };
   fields: string[];
   columns: string[];
@@ -38,14 +45,16 @@ type Preview = {
   timeError?: string;
 };
 
-type Recent = { id: string; name: string; opened: string; paths: string[] };
+type Workspace = { id: string; name: string; opened: string; paths: string[]; stored: number };
+
+type Workspaces = { workspaces: Workspace[]; stored: number };
 
 type Progress = { dataset: string; index: number; count: number; importing: boolean; read: number; size: number };
 
 /** Why an import failed: at which file, and what could be left out. */
 type Refusal = { error: string; file?: number; skip?: 'records' | 'times' };
 
-type Chosen = { preview: Preview; settings: Settings; loading: boolean; turn: number };
+type Chosen = { preview: Preview; settings: Settings; idle: boolean; loading: boolean; turn: number };
 
 const formats: [string, string][] = [
   ['json', 'JSON'], ['csv', 'CSV'], ['tsv', 'TSV'], ['evtx', 'Windows event log (EVTX)'],
@@ -62,7 +71,11 @@ let current = 0;
 let opening = false;
 const removed = new Set<number>();
 let dialog: HTMLDialogElement | null = null;
-let workspace = { workspace: '', leftOut: 0 };
+let workspace = { workspace: '', name: '', files: 0, leftOut: 0 };
+let others: Workspace[] = [];
+let newName = '';
+// The page still shows a workspace that has been closed.
+let left = false;
 
 /** Tells which workspace is open, if any. */
 export function opened(w: typeof workspace): void {
@@ -76,52 +89,146 @@ export const scope = () => `files.${workspace.workspace}`;
 export async function connect(): Promise<void> {
   window.addEventListener('striem:files', () => void refresh());
   document.body.setAttribute('data-file-drop-target', '');
+  void workspaces().then(w => (others = w.workspaces), () => {});
   await refresh();
   // The runtime passes dropped files on. It exists only in the window.
   const runtime = '/wails/runtime.js';
   await import(/* @vite-ignore */ runtime);
 }
 
-/** The first screen, before any file is open. */
+const workspaces = () => request<Workspaces>('/api/desktop/workspaces');
+
+/** The screen without open files: the workspaces, or an empty one. */
 export function welcome(root: HTMLElement): void {
+  if (workspace.workspace) return emptyWorkspace(root);
+  const list = h('div', { class: 'spaces' });
   const button = h('button', { type: 'button', class: 'btn primary', onclick: () => void pick() }, 'Open files…');
-  const recent = h('div', { class: 'recent' });
-  root.replaceChildren(h('div', { class: 'screen' },
+  root.replaceChildren(h('div', { class: 'screen home' },
     h('h1', {}, 'Drop a log file'),
     h('p', {}, 'Drop one or more files on this window to query them with KQL. JSON, CSV, EVTX, Zeek, W3C and plain text logs work, gzipped or not. The files are only read.'),
-    button, recent));
+    h('div', { class: 'actions' }, button, h('button', { type: 'button', class: 'btn', onclick: create }, 'New workspace…')),
+    list));
   button.focus();
-  void listRecent(recent);
+  void listWorkspaces(list);
 }
 
-async function listRecent(el: HTMLElement): Promise<void> {
-  const list = await request<Recent[]>('/api/desktop/recent').catch(() => []);
-  if (!list.length) return el.replaceChildren();
-  el.replaceChildren(h('h2', {}, 'Recent'), h('ul', {}, ...list.map(w => h('li', {},
-    h('button', { type: 'button', class: 'ropen', title: w.paths.join('\n'), onclick: () => void restore(w) },
-      h('span', {}, w.name), h('span', { class: 'dim' }, new Date(w.opened).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))),
-    h('button', { type: 'button', class: 'rforget', title: 'Forget these files and their saved queries. The files stay.', 'aria-label': `Forget ${w.name}`, onclick: () => void forget(w, el) }, '✕')))));
+function emptyWorkspace(root: HTMLElement): void {
+  const n = workspace.files;
+  const button = h('button', { type: 'button', class: 'btn primary', onclick: () => void (n ? manage(true) : pick()) }, n ? 'Open its files…' : 'Add files…');
+  root.replaceChildren(h('div', { class: 'screen home' },
+    h('h1', {}, workspace.name),
+    h('p', {}, n ? `${n === 1 ? 'The file' : `The ${count(n)} files`} of this workspace ${n === 1 ? 'is' : 'are'} not open. Any without an imported copy will be imported again.`
+      : 'This workspace has no files yet. Drop log files on this window to add them.'),
+    h('div', { class: 'actions' }, button,
+      n > 0 && h('button', { type: 'button', class: 'btn', onclick: () => void pick() }, 'Add files…'),
+      h('button', { type: 'button', class: 'btn', onclick: rename }, 'Rename…'),
+      h('button', { type: 'button', class: 'btn', onclick: () => void shut() }, 'All workspaces'))));
+  button.focus();
 }
 
-/** Opens a recent workspace as it was. The dialog stays if that fails. */
-async function restore(w: Recent): Promise<void> {
+async function listWorkspaces(el: HTMLElement, note = ''): Promise<void> {
+  const all = await workspaces().catch((): Workspaces => ({ workspaces: [], stored: 0 }));
+  if (!all.workspaces.length) return el.replaceChildren();
+  el.replaceChildren(
+    h('h2', {}, 'Workspaces'),
+    h('ul', {}, ...all.workspaces.map(w => h('li', {},
+      h('button', { type: 'button', class: 'sopen', title: w.paths.join('\n') || 'No files', onclick: () => void enter(w.id) },
+        h('span', { class: 'sname' }, w.name),
+        h('span', { class: 'dim' }, [`${w.paths.length} ${w.paths.length === 1 ? 'file' : 'files'}`, w.stored ? size(w.stored) : w.paths.length ? 'not imported' : '',
+          new Date(w.opened).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · '))),
+      menuButton('⋯', { class: 'smore', title: `Actions for ${w.name}`, 'aria-label': `Actions for ${w.name}` }, () => [
+        { label: 'Rename…', run: () => ask(`Rename ${w.name}`, '', 'Rename', w.name, async name => {
+          await post('workspaces/rename', { id: w.id, name });
+          await listWorkspaces(el);
+        }) },
+        ...(w.stored ? [{ label: 'Free up space', detail: size(w.stored), run: () => void free(w, el) }] : []),
+        'separator',
+        { label: 'Delete…', run: () => ask(`Delete ${w.name}?`, 'This deletes the workspace, its saved hunts and its imported copies. The log files stay where they are.', 'Delete', null, async () => {
+          await post('workspaces/delete', { id: w.id });
+          store.drop(`files.${w.id}.`);
+          await listWorkspaces(el);
+        }) },
+      ])))),
+    h('p', { class: 'dim', role: 'status' }, note || (all.stored ? `Imported copies take ${size(all.stored)}.` : 'Nothing is imported, so no space is used.')));
+}
+
+/** Deletes the imported copies of a workspace. */
+async function free(w: Workspace, el: HTMLElement): Promise<void> {
   try {
-    show(await post<Preview[]>('restore', { id: w.id }));
+    const { freed } = await post<{ freed: number }>('workspaces/free', { id: w.id });
+    const rest = w.stored - freed;
+    await listWorkspaces(el, `${freed ? `Freed ${size(freed)}.` : 'Nothing was freed yet.'}${rest > 0 ? ` ${freed ? size(rest) : 'The copy'} stays while another workspace uses it.` : ''} ${w.name} keeps its files and hunts, and can import them again.`);
+  } catch (e) {
+    fail(messageOf(e));
+  }
+}
+
+/** Goes to another workspace and opens its files as they were. */
+async function enter(id: string): Promise<void> {
+  try {
+    const files = await post<Preview[]>('workspaces/enter', { id });
+    left = true;
+    workspace = { ...workspace, workspace: id };
+    if (!files.some(f => !f.idle)) return location.reload();
+    show(files, true);
   } catch (e) {
     return fail(messageOf(e));
   }
   await open();
 }
 
-async function forget(w: Recent, el: HTMLElement): Promise<void> {
-  try {
-    await post('forget', { id: w.id });
-    store.drop(`files.${w.id}.`);
-  } catch (e) {
-    return fail(messageOf(e));
-  }
-  await listRecent(el);
-  (el.querySelector<HTMLElement>('.ropen') ?? el.parentElement?.querySelector<HTMLElement>('.btn'))?.focus();
+export function create(): void {
+  ask('New workspace', 'It has its own files and saved hunts.', 'Create', '', async name => {
+    await post('workspaces/create', { name });
+    location.reload();
+  });
+}
+
+export function rename(): void {
+  ask(`Rename ${workspace.name}`, '', 'Rename', workspace.name, async name => {
+    await post('workspaces/rename', { id: workspace.workspace, name });
+    location.reload();
+  });
+}
+
+/** The workspace's name, as a menu that leads to the others. */
+export function title(): HTMLElement {
+  return menuButton(workspace.name, { class: 'name', title: 'Switch or rename the workspace' }, (): MenuItem[] => [
+    { label: workspace.name, checked: true, run: () => {} },
+    ...others.filter(w => w.id !== workspace.workspace).slice(0, 9).map(w => ({ label: w.name, checked: false, run: () => void enter(w.id) })),
+    'separator',
+    { label: 'New workspace…', run: create },
+    { label: 'Rename…', run: rename },
+    { label: 'All workspaces', detail: 'Delete, free up space', run: () => void shut() },
+  ]);
+}
+
+/** Asks for a name, or only to go ahead if value is null. The dialog stays
+ * open with the reason if act fails. */
+function ask(heading: string, text: string, action: string, value: string | null, act: (value: string) => Promise<void>): void {
+  const input = h('input', { name: 'name', maxlength: 80, 'aria-label': 'Workspace name', placeholder: 'Workspace name', autocomplete: 'off', spellcheck: 'false' });
+  input.value = value ?? '';
+  const error = h('p', { class: 'err', role: 'alert' });
+  const go = h('button', { class: 'btn primary' }, action);
+  const cancel = h('button', { type: 'button', class: 'btn', onclick: () => box.remove() }, 'Cancel');
+  const box = h('dialog', { class: 'import small', 'aria-labelledby': 'ask-title' }, h('form', { onsubmit: async e => {
+    e.preventDefault();
+    go.disabled = true;
+    try {
+      await act(input.value);
+      box.remove();
+    } catch (e) {
+      error.textContent = messageOf(e);
+      go.disabled = false;
+      if (value !== null) input.focus();
+    }
+  } } as Record<string, EventListener>, h('h2', { id: 'ask-title' }, heading), text && h('p', {}, text),
+  value !== null && h('div', { class: 'iname' }, input), error, h('footer', {}, cancel, go)));
+  box.addEventListener('cancel', () => box.remove());
+  document.body.append(box);
+  box.showModal();
+  if (value === null) cancel.focus();
+  else input.select();
 }
 
 /** The button that shows the open files, and whether records are missing. */
@@ -172,16 +279,18 @@ export async function pick(): Promise<void> {
   }
 }
 
-/** Shows the open files. */
-export async function manage(): Promise<void> {
+/** Shows the workspace's files, set to be imported again if wake is set. */
+export async function manage(wake = false): Promise<void> {
   try {
     show(await request<Preview[]>('/api/desktop/files'), true);
+    if (wake) chosen.forEach(c => (c.idle = false));
+    render();
   } catch (e) {
     fail(messageOf(e));
   }
 }
 
-/** Closes the open files and returns to the first screen. */
+/** Closes the workspace and returns to the first screen. */
 export async function shut(): Promise<void> {
   try {
     await post('close');
@@ -200,15 +309,15 @@ async function refresh(): Promise<void> {
 }
 
 /** Adds previews to the dialog, keeping what was set for those in it.
- * Unless always is set it opens only for files that are not open yet. */
+ * Unless always is set it opens only for files that wait for the user. */
 function show(previews: Preview[], always = false): void {
-  if (opening || !previews.length || !(always || previews.some(p => !p.open))) return;
+  if (opening || !previews.length || !(always || previews.some(p => p.fresh))) return;
   const known = new Map(chosen.map(c => [c.preview.id, c]));
   // Those taken off the list in this dialog stay off it.
   const listed = previews.filter(p => !removed.has(p.id));
   if (!listed.length) return;
-  chosen = listed.map(preview => known.get(preview.id) ?? { preview, settings: { ...preview.settings }, loading: false, turn: 0 });
-  const added = chosen.findIndex(c => !c.preview.open && !known.has(c.preview.id));
+  chosen = listed.map(preview => known.get(preview.id) ?? { preview, settings: { ...preview.settings }, idle: preview.idle, loading: false, turn: 0 });
+  const added = chosen.findIndex(c => c.preview.fresh && !known.has(c.preview.id));
   if (added >= 0) current = added;
   current = Math.min(current, chosen.length - 1);
   if (!dialog) {
@@ -231,7 +340,8 @@ function close(): void {
   chosen = [];
   removed.clear();
   current = 0;
-  void post('dismiss').catch(() => {});
+  newName = '';
+  void post('dismiss').catch(() => {}).then(() => left && location.reload());
 }
 
 function fail(text: string): void {
@@ -254,6 +364,9 @@ function render(): void {
   if (!dialog) return;
   const c = chosen[current];
   const isOpen = !!workspace.workspace;
+  const name = h('input', { name: 'workspace', maxlength: 80, placeholder: chosen[0].preview.name, autocomplete: 'off', spellcheck: 'false' });
+  name.value = newName;
+  name.addEventListener('input', () => (newName = name.value));
   const files = chosen.length > 1 && h('ul', { class: 'ifiles', 'aria-label': 'Files' }, ...chosen.map((x, i) =>
     h('li', {}, h('button', {
       type: 'button', class: 'ifile' + (i === current ? ' active' : ''), 'aria-current': i === current ? 'true' : undefined, title: x.preview.path,
@@ -261,20 +374,36 @@ function render(): void {
         current = i;
         render();
       },
-    }, h('span', {}, x.preview.name), x.preview.error ? h('span', { class: 'err' }, 'Problem') : h('span', { class: 'dim' }, x.settings.table
-      + (isOpen && !x.preview.open ? ' · new' : x.preview.open && x.preview.imported.leftOut ? ` · ${count(x.preview.imported.leftOut)} left out` : ''))))));
+    }, h('span', {}, x.preview.name), fileState(x)))));
   dialog.replaceChildren(
     h('h2', { id: 'import-title' }, isOpen ? 'Files' : chosen.length > 1 ? `Open ${chosen.length} files` : 'Open file'),
+    isOpen ? '' : h('label', { class: 'iname' }, h('span', {}, 'Workspace name'), name),
     h('div', { class: 'ibody' }, files, h('div', { class: 'idetail' },
-      h('p', { class: 'ipath', title: c.preview.path }, h('b', {}, c.preview.name), ` · ${size(c.preview.size)}`), form(c), leftOut(c), h('div', { class: 'ipreview', 'aria-live': 'polite' }))),
+      h('p', { class: 'ipath', title: c.preview.path }, h('b', {}, c.preview.name), [c.preview.size ? ` · ${size(c.preview.size)}` : '', c.preview.stored ? ` · imported copy ${size(c.preview.stored)}` : ''].join('')),
+      ...(c.idle ? [h('p', {}, c.preview.idle ? 'This file is not imported, so it takes no space and cannot be queried.' : 'Its imported copy will be deleted, and its table with it. The log file, and these settings, stay.')]
+        : [form(c), leftOut(c), h('div', { class: 'ipreview', 'aria-live': 'polite' })]))),
     h('footer', {},
-      isOpen && h('button', { type: 'button', class: 'btn', title: 'Close every file and return to the first screen', onclick: () => void shut() }, 'Close files'),
+      isOpen && h('button', { type: 'button', class: 'btn', title: 'Return to all workspaces', onclick: () => void shut() }, 'Close workspace'),
       h('div', { class: 'ifail err', role: 'alert' }),
-      chosen.length > 1 && h('button', { type: 'button', class: 'btn', onclick: remove }, 'Remove file'),
+      c.preview.saved && h('button', { type: 'button', class: 'btn ifree', title: c.idle ? 'Import the file so that it can be queried' : 'Delete the imported copy but keep the file in the workspace', onclick: () => {
+        c.idle = !c.idle;
+        render();
+        dialog?.querySelector<HTMLElement>('.ifree')?.focus();
+      } }, c.idle ? 'Import again' : 'Free up space'),
+      chosen.length > 1 && h('button', { type: 'button', class: 'btn', title: 'Take the file out of the workspace. The log file stays.', onclick: remove }, 'Remove file'),
       h('button', { type: 'button', class: 'btn', onclick: () => void pick() }, 'Add files…'),
       h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'),
       h('button', { type: 'button', class: 'btn primary iopen', onclick: () => void open() }, isOpen ? 'Apply' : 'Open')));
   renderPreview(c);
+}
+
+/** What the list says about a file. */
+function fileState(c: Chosen): HTMLElement {
+  const p = c.preview;
+  if (c.idle) return h('span', { class: 'dim' }, p.idle ? 'Not imported' : `Frees ${size(p.stored)}`);
+  if (p.error) return h('span', { class: 'err' }, 'Problem');
+  const more = p.open ? p.imported.leftOut && ` · ${count(p.imported.leftOut)} left out` : p.idle ? ' · to import' : !p.saved && workspace.workspace && ' · new';
+  return h('span', { class: 'dim' }, c.settings.table + (more || ''));
 }
 
 /** What was left out of a file that is open. */
@@ -392,7 +521,7 @@ async function open(): Promise<void> {
   opening = true;
   const footer = dialog.querySelector('footer')!;
   const buttons = [...footer.childNodes];
-  const controls = [...dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('.ibody :is(button,input,select)')];
+  const controls = [...dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>(':is(.ibody,.iname) :is(button,input,select)')];
   controls.forEach(x => (x.disabled = true));
   const bar = h('progress', { max: 1, 'aria-label': 'Import progress' });
   const text = h('span', { class: 'istate' }, 'Starting…');
@@ -412,7 +541,7 @@ async function open(): Promise<void> {
     text.textContent = `${p.importing ? 'Importing' : 'Checking'} ${p.dataset}${which}${done < 1 ? ` · ${Math.floor(done * 100)}%` : ''}`;
   }, () => {}), 200);
   try {
-    await post('open', { files: chosen.map(c => ({ id: c.preview.id, settings: c.settings })) });
+    await post('open', { name: newName, files: chosen.map(c => ({ id: c.preview.id, settings: c.settings, idle: c.idle })) });
     // The workspace starts afresh with the new tables.
     location.reload();
   } catch (e) {

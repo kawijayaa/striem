@@ -1,12 +1,12 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,7 +36,7 @@ const (
 // the user's choices add to them, so it cannot name files of its own.
 type desktop struct {
 	workspace *workspace
-	recent    *recentList
+	library   *library
 	// pick asks the user for files.
 	pick func() ([]string, error)
 	// save asks where to save a file, suggesting a name.
@@ -47,10 +47,10 @@ type desktop struct {
 	mu    sync.Mutex
 	next  int
 	files []*chosenFile
-	// id and name are the open workspace's, or empty, and nextID that of
-	// one about to be opened again.
-	id, name, nextID string
-	leftOut          int
+	// id and name are the open workspace's, or empty. It may have no files,
+	// or none that are imported.
+	id, name string
+	leftOut  int
 	// importing is how far an import has come, and cancel ends it.
 	importing deploy.Progress
 	cancel    context.CancelFunc
@@ -69,6 +69,10 @@ type chosenFile struct {
 	// open says that it is now.
 	set  *settings
 	open bool
+	// saved says that the file belongs to the workspace, and idle that it is
+	// not to be imported. Choosing an idle file again wakes it.
+	saved, idle, woken bool
+	segment            string
 	imported
 }
 
@@ -84,7 +88,11 @@ func (d *desktop) Add(paths []string) error {
 		if i := slices.IndexFunc(d.files, func(f *chosenFile) bool { return f.path == path }); i >= 0 {
 			// A new number brings it back if the dialog took it off its list.
 			d.next++
-			d.files[i].id = d.next
+			f := d.files[i]
+			f.id = d.next
+			if f.idle {
+				f.idle, f.woken = false, true
+			}
 			continue
 		}
 		if len(d.files) >= maxFiles {
@@ -164,7 +172,14 @@ type preview struct {
 	Note     string   `json:"note,omitempty"`
 	Error    string   `json:"error,omitempty"`
 	// Open says that the file is open, with what was imported of it.
-	Open     bool     `json:"open"`
+	Open bool `json:"open"`
+	// Saved says that it belongs to the workspace, Idle that it does but is
+	// not imported, and Fresh that it waits for the user to open it.
+	Saved bool `json:"saved"`
+	Idle  bool `json:"idle"`
+	Fresh bool `json:"fresh"`
+	// Stored is the space the imported copy takes.
+	Stored   int64    `json:"stored"`
 	Imported imported `json:"imported"`
 	// Fields are the paths that could hold the time.
 	Fields  []string   `json:"fields"`
@@ -178,9 +193,12 @@ type preview struct {
 
 // preview reads the start of a file by s, or as suggested without it.
 func (d *desktop) preview(ctx context.Context, f *chosenFile, s *settings) preview {
-	out := preview{ID: f.id, Name: filepath.Base(f.path), Path: f.path, Fields: []string{}, Columns: []string{}, Rows: [][]string{}, Times: []string{}, Open: f.open, Imported: f.imported}
+	out := preview{ID: f.id, Name: filepath.Base(f.path), Path: f.path, Fields: []string{}, Columns: []string{}, Rows: [][]string{}, Times: []string{}, Open: f.open, Imported: f.imported,
+		Saved: f.saved, Idle: f.idle, Fresh: !f.saved || f.woken, Stored: d.workspace.Stored(f.segment)}
 	info, err := os.Stat(f.path)
 	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		out.Error = missing(f.path)
 	case err != nil:
 		out.Error = err.Error()
 	case info.IsDir():
@@ -189,6 +207,9 @@ func (d *desktop) preview(ctx context.Context, f *chosenFile, s *settings) previ
 		out.Error = "This is not a regular file."
 	}
 	if out.Error != "" {
+		if f.set != nil {
+			out.Settings = *f.set
+		}
 		return out
 	}
 	out.Size = info.Size()
@@ -247,6 +268,10 @@ func (d *desktop) preview(ctx context.Context, f *chosenFile, s *settings) previ
 	return out
 }
 
+func missing(path string) string {
+	return filepath.Base(path) + " is no longer in " + filepath.Dir(path) + "."
+}
+
 const tableRule = "A table name has letters, digits and _, does not start with a digit, and is not Events, which holds every table."
 
 func cell(text string) string {
@@ -269,23 +294,31 @@ type refusal struct {
 	Skip string `json:"skip,omitempty"`
 }
 
-// openChosen opens the chosen files as they are set, in place of those that
-// are open. One that is open already with the same settings comes from the
-// store.
-func (d *desktop) openChosen(ctx context.Context, chosen []openFile) *refusal {
+// openChosen makes the chosen files those of the workspace and opens the ones
+// that are not idle, set as they are. Without an open workspace it makes one
+// called name. A file that is open already with the same settings comes from
+// the store.
+func (d *desktop) openChosen(ctx context.Context, name string, chosen []openFile) *refusal {
 	if len(chosen) == 0 {
 		return &refusal{Error: "No files are chosen."}
 	}
-	datasets := make([]deploy.Dataset, len(chosen))
 	files := make([]*chosenFile, len(chosen))
-	names, tables := map[string]int{}, map[string]string{}
 	paths := make([]string, len(chosen))
+	var datasets []deploy.Dataset
+	var active []int // the index in chosen of each dataset
+	names, tables := map[string]int{}, map[string]string{}
 	for i, c := range chosen {
 		f := d.file(c.ID)
 		if f == nil {
 			return &refusal{Error: "A chosen file is no longer known. Choose it again."}
 		}
 		files[i], paths[i] = f, f.path
+		if c.Idle {
+			continue
+		}
+		if _, err := os.Stat(f.path); errors.Is(err, fs.ErrNotExist) {
+			return &refusal{Error: missing(f.path) + " Put it back, or remove the file here.", File: f.id}
+		}
 		dataset := c.Settings.dataset(f.path)
 		if !deploy.ValidTableName(dataset.Table) {
 			return &refusal{Error: dataset.Name + ": " + tableRule, File: f.id}
@@ -302,7 +335,7 @@ func (d *desktop) openChosen(ctx context.Context, chosen []openFile) *refusal {
 			dataset.Name = fmt.Sprintf("%s (%d)", base, names[base])
 		}
 		names[dataset.Name]++
-		datasets[i] = dataset
+		datasets, active = append(datasets, dataset), append(active, i)
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -313,7 +346,7 @@ func (d *desktop) openChosen(ctx context.Context, chosen []openFile) *refusal {
 		return &refusal{Error: "Files are being imported already."}
 	}
 	d.cancel, d.importing = cancel, deploy.Progress{}
-	id := cmp.Or(d.id, d.nextID)
+	id := d.id
 	d.mu.Unlock()
 	defer func() {
 		d.mu.Lock()
@@ -321,48 +354,90 @@ func (d *desktop) openChosen(ctx context.Context, chosen []openFile) *refusal {
 		d.mu.Unlock()
 	}()
 
-	problems := map[string][]string{}
-	loaded, err := d.workspace.Open(ctx, datasets, func(p deploy.Progress) {
-		d.mu.Lock()
-		d.importing = p
-		d.mu.Unlock()
-	}, func(dataset, where string, n int, reason error) {
-		if len(problems[dataset]) < maxProblems {
-			problems[dataset] = append(problems[dataset], where+": "+explain(reason))
-		}
-	})
+	w, err := d.target(id, name, paths)
 	if err != nil {
-		return d.refuse(err, datasets, files)
+		return &refusal{Error: err.Error()}
 	}
-
-	if id == "" {
-		id = cmp.Or(d.recent.IDFor(paths), rand.Text())
+	w.Opened, w.Files = time.Now().UTC(), make([]savedFile, len(chosen))
+	for i, c := range chosen {
+		w.Files[i] = savedFile{Path: paths[i], Settings: c.Settings}
 	}
-	w := recentWorkspace{ID: id, Name: loaded.Manifest.ChallengeName, Opened: time.Now().UTC()}
 	leftOut := 0
-	for i, info := range loaded.Datasets {
-		segment := filepath.Base(loaded.Segments[i].Dir)
-		result := imported{Rows: info.Rows, LeftOut: info.Skipped + info.Invalid, Problems: problems[info.Name]}
-		if result.LeftOut > 0 && result.Problems == nil {
-			result.Problems = d.recent.Problems(segment)
+	if len(datasets) == 0 {
+		d.workspace.Shut()
+	} else {
+		problems := map[string][]string{}
+		loaded, err := d.workspace.Open(ctx, w.Name, datasets, func(p deploy.Progress) {
+			d.mu.Lock()
+			d.importing = p
+			d.mu.Unlock()
+		}, func(dataset, where string, n int, reason error) {
+			if len(problems[dataset]) < maxProblems {
+				problems[dataset] = append(problems[dataset], where+": "+explain(reason))
+			}
+		})
+		if err != nil {
+			opened := make([]*chosenFile, len(active))
+			for k, i := range active {
+				opened[k] = files[i]
+			}
+			return d.refuse(err, datasets, opened)
 		}
-		leftOut += result.LeftOut
-		w.Files = append(w.Files, recentFile{Path: paths[i], Settings: chosen[i].Settings, Segment: segment, imported: result})
+		for k, info := range loaded.Datasets {
+			segment := filepath.Base(loaded.Segments[k].Dir)
+			result := imported{Rows: info.Rows, LeftOut: info.Skipped + info.Invalid, Problems: problems[info.Name]}
+			if result.LeftOut > 0 && result.Problems == nil {
+				result.Problems = d.library.Problems(segment)
+			}
+			leftOut += result.LeftOut
+			w.Files[active[k]].Segment, w.Files[active[k]].imported = segment, result
+		}
 	}
-	if err := d.recent.Put(w); err != nil {
-		d.workspace.logger.Warn("could not remember the open files", "error", err)
+	saveErr := d.library.Put(w)
+	if saveErr == nil {
+		d.workspace.Prune(d.library.Segments())
 	}
-	d.workspace.Prune(d.recent.Segments())
-
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.id, d.name, d.nextID, d.leftOut = w.ID, w.Name, "", leftOut
-	d.files = nil
-	for i, f := range files {
-		d.next++
-		d.files = append(d.files, &chosenFile{id: d.next, path: f.path, set: &w.Files[i].Settings, open: true, imported: w.Files[i].imported})
+	d.id, d.name, d.leftOut = w.ID, w.Name, leftOut
+	d.list(w, true)
+	if saveErr != nil {
+		return &refusal{Error: "The files are open, but the workspace could not be saved: " + saveErr.Error()}
 	}
 	return nil
+}
+
+// target is the workspace to open files in: the open one, or a new one. One
+// without a name is that which was made for these very files, if there is
+// one, so opening a log twice does not make two.
+func (d *desktop) target(id, name string, paths []string) (savedWorkspace, error) {
+	if id == "" && strings.TrimSpace(name) == "" {
+		id = d.library.IDFor(paths)
+	}
+	if id != "" {
+		w, ok := d.library.Get(id)
+		if !ok {
+			return w, errNoWorkspace
+		}
+		return w, nil
+	}
+	if strings.TrimSpace(name) == "" {
+		return savedWorkspace{ID: rand.Text(), Name: d.library.freeName(filepath.Base(paths[0]))}, nil
+	}
+	name, err := d.library.checkName(name, "")
+	return savedWorkspace{ID: rand.Text(), Name: name}, err
+}
+
+// list makes the files of w those of the application. d.mu is held.
+func (d *desktop) list(w savedWorkspace, open bool) {
+	d.files = nil
+	for _, f := range w.Files {
+		d.next++
+		idle := f.Segment == ""
+		d.files = append(d.files, &chosenFile{
+			id: d.next, path: f.Path, set: &f.Settings, open: open && !idle, saved: true, idle: idle, segment: f.Segment, imported: f.imported,
+		})
+	}
 }
 
 // refuse explains a failed import and what would let it pass.
@@ -384,59 +459,97 @@ func (d *desktop) refuse(err error, datasets []deploy.Dataset, files []*chosenFi
 	return out
 }
 
-// forget drops a recent workspace and what is stored of it.
-func (d *desktop) forget(id string) error {
+// away returns an error if the workspace id is open, or files are being
+// imported, which may be into it.
+func (d *desktop) away(id string) error {
 	d.mu.Lock()
-	busy := d.cancel != nil || d.id == id
-	d.mu.Unlock()
-	if busy {
-		return errors.New("the files are open")
+	defer d.mu.Unlock()
+	switch {
+	case d.cancel != nil:
+		return errImporting
+	case d.id == id:
+		return errors.New("the workspace is open; close it first")
 	}
-	if err := d.recent.Forget(id); err != nil {
+	return nil
+}
+
+// remove deletes a workspace and what is stored of it, but not its logs.
+func (d *desktop) remove(id string) error {
+	if err := d.away(id); err != nil {
 		return err
 	}
-	d.workspace.Prune(d.recent.Segments())
+	if err := d.library.Delete(id); err != nil {
+		return err
+	}
+	d.workspace.Prune(d.library.Segments())
 	return nil
+}
+
+// free deletes the imported copies of a workspace's files and returns the
+// space that gave back. Copies another workspace uses stay.
+func (d *desktop) free(id string) (int64, error) {
+	if err := d.away(id); err != nil {
+		return 0, err
+	}
+	before := d.workspace.StoredAll()
+	if err := d.library.Free(id); err != nil {
+		return 0, err
+	}
+	d.workspace.Prune(d.library.Segments())
+	return before - d.workspace.StoredAll(), nil
 }
 
 // dismiss forgets the files that were chosen but not opened.
 func (d *desktop) dismiss() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.files = slices.DeleteFunc(d.files, func(f *chosenFile) bool { return !f.open })
-	d.nextID = ""
+	d.files = slices.DeleteFunc(d.files, func(f *chosenFile) bool { return !f.saved })
+	for _, f := range d.files {
+		if f.woken {
+			f.idle, f.woken = true, false
+		}
+	}
 }
 
-// shut closes the open files.
-func (d *desktop) shut() {
+// shut closes the open workspace.
+func (d *desktop) shut() error {
+	d.mu.Lock()
+	busy := d.cancel != nil
+	d.mu.Unlock()
+	if busy {
+		return errImporting
+	}
 	d.workspace.Shut()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.files, d.id, d.name, d.nextID, d.leftOut = nil, "", "", "", 0
+	d.files, d.id, d.name, d.leftOut = nil, "", "", 0
+	return nil
 }
 
-// restore chooses the files of a recent workspace, set as they were.
-func (d *desktop) restore(id string) error {
-	w, ok := d.recent.Get(id)
+var errImporting = errors.New("files are being imported; cancel that first")
+
+// enter closes the open workspace and goes to another, whose files are then
+// to be opened as they were.
+func (d *desktop) enter(id string) error {
+	w, ok := d.library.Get(id)
 	if !ok {
-		return errors.New("these files are no longer remembered; choose them again")
+		return errNoWorkspace
+	}
+	if err := d.shut(); err != nil {
+		return err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.id != "" {
-		return errors.New("close the open files first")
-	}
-	d.files, d.nextID = nil, id
-	for _, f := range w.Files {
-		d.next++
-		d.files = append(d.files, &chosenFile{id: d.next, path: f.Path, set: &f.Settings})
-	}
+	d.id, d.name = w.ID, w.Name
+	d.list(w, false)
 	return nil
 }
 
 type openFile struct {
 	ID       int      `json:"id"`
 	Settings settings `json:"settings"`
+	// Idle keeps the file in the workspace without importing it.
+	Idle bool `json:"idle"`
 }
 
 // Handler serves the interface: the application's own API under
@@ -448,30 +561,39 @@ func (d *desktop) Handler() application.Middleware {
 	own.HandleFunc("GET /api/ready", func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		status := "ok"
-		if d.id == "" {
-			status = "empty"
+		status := "empty"
+		if slices.ContainsFunc(d.files, func(f *chosenFile) bool { return f.open }) {
+			status = "ok"
 		}
 		reply(w, http.StatusOK, map[string]any{
-			"status": status, "challengeName": d.name, "desktop": map[string]any{"workspace": d.id, "leftOut": d.leftOut},
+			"status": status, "challengeName": d.name,
+			"desktop": map[string]any{"workspace": d.id, "name": d.name, "files": len(d.files), "leftOut": d.leftOut},
 		})
 	})
-	own.HandleFunc("GET /api/desktop/recent", func(w http.ResponseWriter, r *http.Request) {
+	own.HandleFunc("GET /api/desktop/workspaces", func(w http.ResponseWriter, r *http.Request) {
 		type item struct {
 			ID     string    `json:"id"`
 			Name   string    `json:"name"`
 			Opened time.Time `json:"opened"`
 			Paths  []string  `json:"paths"`
+			// Stored is the space its imported copies take.
+			Stored int64 `json:"stored"`
 		}
 		list := []item{}
-		for _, w := range d.recent.All() {
-			i := item{w.ID, w.Name, w.Opened, nil}
+		for _, w := range d.library.All() {
+			i := item{w.ID, w.Name, w.Opened, []string{}, 0}
+			seen := map[string]bool{"": true}
 			for _, f := range w.Files {
 				i.Paths = append(i.Paths, f.Path)
+				if !seen[f.Segment] {
+					seen[f.Segment] = true
+					i.Stored += d.workspace.Stored(f.Segment)
+				}
 			}
 			list = append(list, i)
 		}
-		reply(w, http.StatusOK, list)
+		// Workspaces can share copies, so the total is not their sum.
+		reply(w, http.StatusOK, map[string]any{"workspaces": list, "stored": d.workspace.StoredAll()})
 	})
 	own.HandleFunc("GET /api/desktop/progress", func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
@@ -487,35 +609,62 @@ func (d *desktop) Handler() application.Middleware {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	own.HandleFunc("POST /api/desktop/close", func(w http.ResponseWriter, r *http.Request) {
-		d.shut()
-		w.WriteHeader(http.StatusNoContent)
-	})
-	own.HandleFunc("POST /api/desktop/restore", func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			ID string `json:"id"`
-		}
-		if !read(w, r, &request) {
-			return
-		}
-		if err := d.restore(request.ID); err != nil {
-			refuse(w, err)
-			return
-		}
-		reply(w, http.StatusOK, d.previews(r.Context()))
-	})
-	own.HandleFunc("POST /api/desktop/forget", func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			ID string `json:"id"`
-		}
-		if !read(w, r, &request) {
-			return
-		}
-		if err := d.forget(request.ID); err != nil {
+		if err := d.shut(); err != nil {
 			refuse(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// These name a workspace, and answer with what the page needs next.
+	type target struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	for path, act := range map[string]func(context.Context, target) (any, error){
+		"create": func(_ context.Context, t target) (any, error) {
+			created, err := d.library.Create(t.Name)
+			if err != nil {
+				return nil, err
+			}
+			return nil, d.enter(created.ID)
+		},
+		"rename": func(_ context.Context, t target) (any, error) {
+			name, err := d.library.Rename(t.ID, t.Name)
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if err == nil && d.id == t.ID {
+				d.name = name
+			}
+			return nil, err
+		},
+		"enter": func(ctx context.Context, t target) (any, error) {
+			if err := d.enter(t.ID); err != nil {
+				return nil, err
+			}
+			return d.previews(ctx), nil
+		},
+		"free": func(_ context.Context, t target) (any, error) {
+			freed, err := d.free(t.ID)
+			return map[string]int64{"freed": freed}, err
+		},
+		"delete": func(_ context.Context, t target) (any, error) { return nil, d.remove(t.ID) },
+	} {
+		own.HandleFunc("POST /api/desktop/workspaces/"+path, func(w http.ResponseWriter, r *http.Request) {
+			var request target
+			if !read(w, r, &request) {
+				return
+			}
+			answer, err := act(r.Context(), request)
+			switch {
+			case err != nil:
+				refuse(w, err)
+			case answer == nil:
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				reply(w, http.StatusOK, answer)
+			}
+		})
+	}
 	own.HandleFunc("GET /api/desktop/files", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, d.previews(r.Context()))
 	})
@@ -544,12 +693,14 @@ func (d *desktop) Handler() application.Middleware {
 	})
 	own.HandleFunc("POST /api/desktop/open", func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
+			// Name is for a new workspace, when none is open.
+			Name  string     `json:"name"`
 			Files []openFile `json:"files"`
 		}
 		if !read(w, r, &request) {
 			return
 		}
-		if refused := d.openChosen(r.Context(), request.Files); refused != nil {
+		if refused := d.openChosen(r.Context(), request.Name, request.Files); refused != nil {
 			reply(w, http.StatusUnprocessableEntity, refused)
 			return
 		}

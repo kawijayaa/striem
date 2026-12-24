@@ -90,7 +90,7 @@ async function boot(): Promise<void> {
 }
 
 function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null): void {
-  // In the desktop application the name changes with the files.
+  // A desktop workspace can be renamed.
   const key = (k: string) => `${desktop?.scope() ?? schema.challengeName}.${k}`;
   let timeRange: TimeRange | null = store.get<TimeRange | null>(key('range'), null);
   let running: AbortController | null = null;
@@ -110,7 +110,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
     h('div', { class: 'title' }, h('img', { src: '/icon.svg', alt: '', width: '24', height: '24' }),
-      h('span', { class: 'name', title: schema.challengeName }, schema.challengeName)),
+      desktop ? desktop.title() : h('span', { class: 'name', title: schema.challengeName }, schema.challengeName)),
     h('button', { type: 'button', class: 'search', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() },
       h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
     h('div', { class: 'tools' }, flagButton,
@@ -547,7 +547,9 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     if (desktop) {
       action('Add files', () => void desktop.pick());
       action('Change or remove files', () => void desktop.manage());
-      action('Close files', () => void desktop.shut());
+      action('New workspace', desktop.create);
+      action('Rename workspace', desktop.rename);
+      action('Close workspace', () => void desktop.shut());
     } else {
       action('Copy link to query', share);
       action('Open tasks', () => tasks.open(), 't');

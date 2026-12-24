@@ -30,11 +30,11 @@ func newClient(t *testing.T) *client {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.Close)
-	recent, err := openRecent(filepath.Join(t.TempDir(), "config", "recent.json"))
+	saved, err := openLibrary(filepath.Join(t.TempDir(), "config", "workspaces.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &desktop{workspace: w, recent: recent, pick: func() ([]string, error) { return nil, nil }}
+	d := &desktop{workspace: w, library: saved, pick: func() ([]string, error) { return nil, nil }}
 	return &client{t: t, d: d, h: d.Handler()(http.NotFoundHandler())}
 }
 
@@ -66,7 +66,7 @@ func (c *client) choose(paths ...string) []openFile {
 	previews := c.files()
 	files := make([]openFile, len(previews))
 	for i, p := range previews {
-		files[i] = openFile{p.ID, p.Settings}
+		files[i] = openFile{p.ID, p.Settings, p.Idle}
 	}
 	return files
 }
@@ -100,6 +100,11 @@ func (c *client) close() {
 	if code, body := c.call("POST", "/api/desktop/close", nil, nil); code != http.StatusNoContent {
 		c.t.Fatal(code, body)
 	}
+}
+
+func (c *client) workspaces(act, id, name string, into any) (int, string) {
+	c.t.Helper()
+	return c.call("POST", "/api/desktop/workspaces/"+act, map[string]string{"id": id, "name": name}, into)
 }
 
 func (c *client) workspaceID() string {
@@ -198,7 +203,7 @@ func TestPreview(t *testing.T) {
 	if files[0].Settings.Table != "App" || files[0].Settings.Format != "csv" || len(files[0].Rows) != 2 || !strings.HasSuffix(files[0].Rows[1][1], "é…") {
 		t.Errorf("%+v", files[0])
 	}
-	change := openFile{files[0].ID, files[0].Settings}
+	change := openFile{ID: files[0].ID, Settings: files[0].Settings}
 	change.Settings.TimestampPath = "when"
 	var p preview
 	c.call("POST", "/api/desktop/preview", change, &p)
@@ -286,13 +291,14 @@ func TestReopen(t *testing.T) {
 		t.Error("files are still open")
 	}
 	var restored []preview
-	if code, body := c.call("POST", "/api/desktop/restore", map[string]string{"id": id}, &restored); code != http.StatusOK || len(restored) != 1 || restored[0].Settings.Table != "First" || restored[0].Open {
+	if code, body := c.workspaces("enter", id, "", &restored); code != http.StatusOK || len(restored) != 1 || restored[0].Settings.Table != "First" || restored[0].Open || restored[0].Fresh {
 		t.Fatal(code, body)
 	}
 	c.d.dismiss()
-	if len(c.files()) != 0 {
-		t.Error("cancelling keeps the restored files")
+	if len(c.files()) != 1 || c.workspaceID() != id {
+		t.Error("cancelling lost the workspace's files")
 	}
+	c.close()
 	// Choosing the same files finds the same workspace.
 	files = c.choose(one)
 	files[0].Settings.SkipInvalidRecords = true
@@ -301,19 +307,19 @@ func TestReopen(t *testing.T) {
 		t.Error("the same files got another workspace")
 	}
 
-	// The list outlives the process; forgetting removes what is stored.
-	again, err := openRecent(c.d.recent.path)
+	// The list outlives the process; deleting removes what is stored.
+	again, err := openLibrary(c.d.library.path)
 	if err != nil || len(again.All()) != 1 || again.All()[0].Files[0].LeftOut != 1 {
 		t.Fatalf("%+v, %v", again, err)
 	}
-	if code, _ := c.call("POST", "/api/desktop/forget", map[string]string{"id": id}, nil); code == http.StatusNoContent {
-		t.Error("open files were forgotten")
+	if code, _ := c.workspaces("delete", id, "", nil); code == http.StatusNoContent {
+		t.Error("an open workspace was deleted")
 	}
 	c.close()
-	if code, body := c.call("POST", "/api/desktop/forget", map[string]string{"id": id}, nil); code != http.StatusNoContent {
+	if code, body := c.workspaces("delete", id, "", nil); code != http.StatusNoContent {
 		t.Error(code, body)
 	}
-	if n := c.segments(); n != 0 || len(c.d.recent.All()) != 0 {
+	if n := c.segments(); n != 0 || len(c.d.library.All()) != 0 {
 		t.Errorf("%d segments remain", n)
 	}
 }
@@ -379,9 +385,9 @@ func TestCancelImport(t *testing.T) {
 	}
 }
 
-func TestDamagedRecentList(t *testing.T) {
-	path := write(t, "recent.json", "{")
-	r, err := openRecent(path)
+func TestDamagedLibrary(t *testing.T) {
+	path := write(t, "workspaces.json", "{")
+	r, err := openLibrary(path)
 	if err != nil || len(r.All()) != 0 {
 		t.Fatal(r, err)
 	}

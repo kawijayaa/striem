@@ -27,6 +27,13 @@
     report.step = step;
     sessionStorage.setItem('probe', JSON.stringify(report));
   };
+  const click = (within, text) => [...document.querySelectorAll(within)].find(b => b.textContent.includes(text)).click();
+  // What the left rail lists as saved.
+  const queries = async () => {
+    click('.rail button', 'Queries');
+    await new Promise(r => setTimeout(r, 100));
+    return document.querySelector('.rail').textContent;
+  };
   const files = () => [...document.querySelectorAll('.top .btn')].map(b => b.textContent).join('|');
   const firstScreen = () => until('the first screen', () => document.querySelector('.screen h1')?.textContent);
   try {
@@ -48,11 +55,11 @@
       [...document.querySelectorAll('.top .btn')].find(b => b.textContent.startsWith('Files')).click();
       report.leftOut = (await until('the files', () => dialog()?.querySelector('.ifiles') && (dialog().querySelectorAll('.ifile')[1].click(), dialog().querySelector('.ileft')))).textContent;
       next('closed');
-      return press('Close files');
+      return press('Close workspace');
     }
     if (report.step === 'closed') {
       await firstScreen();
-      const recent = await until('the recent files', () => document.querySelector('.ropen'));
+      const recent = await until('the workspaces', () => document.querySelector('.sopen'));
       report.recent = recent.textContent;
       next('reopened');
       return recent.click();
@@ -60,6 +67,63 @@
     if (report.step === 'reopened') {
       await until('the first result', () => /^\d+ rows? ·/.test(status()));
       report.reopened = document.querySelector('.rail').textContent;
+      // Free the space of one file. It stays in the workspace.
+      [...document.querySelectorAll('.top .btn')].find(b => b.textContent.startsWith('Files')).click();
+      (await until('the files', () => dialog()?.querySelectorAll('.ifile')[1])).click();
+      press('Free up space');
+      next('freed');
+      return press('Apply');
+    }
+    if (report.step === 'freed') {
+      await until('the first result', () => /^\d+ rows? ·/.test(status()));
+      report.freed = document.querySelector('.rail').textContent;
+      [...document.querySelectorAll('.top .btn')].find(b => b.textContent.startsWith('Files')).click();
+      report.freed += (await until('the files', () => dialog()?.querySelectorAll('.ifile')[1])).textContent;
+      press('Cancel');
+      // Save a hunt here, then make another workspace.
+      click('.toolbar button', 'Save');
+      report.hunts = [await queries()];
+      report.name = document.querySelector('.top .name').textContent;
+      document.querySelector('.top .name').click();
+      click('.menu .mitem', 'New workspace…');
+      dialog().querySelector('input').value = `Case ${report.runs}`;
+      next('created');
+      return press('Create');
+    }
+    if (report.step === 'created') {
+      report.created = await firstScreen();
+      await drop('signins.ndjson');
+      next('second');
+      return press('Apply');
+    }
+    if (report.step === 'second') {
+      await until('the first result', () => /^\d+ rows? ·/.test(status()));
+      report.hunts.push(await queries());
+      document.querySelector('.top .name').click();
+      next('home');
+      return click('.menu .mitem', 'All workspaces');
+    }
+    if (report.step === 'home') {
+      // Free the first workspace's space, and import its files again.
+      const row = () => [...document.querySelectorAll('.spaces li')].find(li => li.querySelector('.sname').textContent === report.name);
+      (await until('the workspaces', row)).querySelector('.smore').click();
+      click('.menu .mitem', 'Free up space');
+      report.note = await until('the space', () => /.*freed.*/i.exec(document.querySelector('.spaces p').textContent)?.[0]);
+      report.row = row().textContent;
+      next('empty');
+      return row().querySelector('.sopen').click();
+    }
+    if (report.step === 'empty') {
+      report.empty = await firstScreen();
+      click('.screen button', 'Open its files…');
+      await until('the dialog', () => dialog()?.querySelectorAll('.ifile').length === 2);
+      next('again');
+      return press('Apply');
+    }
+    if (report.step === 'again') {
+      await until('the first result', () => /^\d+ rows? ·/.test(status()));
+      report.again = document.querySelector('.rail').textContent;
+      report.hunts.push(await queries());
       await post('/probe', JSON.stringify(report));
       return;
     }

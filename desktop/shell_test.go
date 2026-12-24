@@ -44,6 +44,14 @@ type probeReport struct {
 	Kept       string            `json:"kept"`
 	Recent     string            `json:"recent"`
 	Reopened   string            `json:"reopened"`
+	Freed      string            `json:"freed"`
+	Hunts      []string          `json:"hunts"`
+	Name       string            `json:"name"`
+	Created    string            `json:"created"`
+	Note       string            `json:"note"`
+	Row        string            `json:"row"`
+	Empty      string            `json:"empty"`
+	Again      string            `json:"again"`
 	Buttons    []string          `json:"buttons"`
 	Exported   string            `json:"exported"`
 	Error      string            `json:"error"`
@@ -80,11 +88,11 @@ func runProbe(dir string) error {
 		return err
 	}
 	defer w.Close()
-	recent, err := openRecent(filepath.Join(dir, "recent.json"))
+	saved, err := openLibrary(filepath.Join(dir, "workspaces.json"))
 	if err != nil {
 		return err
 	}
-	d := &desktop{workspace: w, recent: recent}
+	d := &desktop{workspace: w, library: saved}
 	if path := os.Getenv("STRIEM_DESKTOP_PROBE_OPEN"); path != "" {
 		if err := d.Add([]string{path}); err != nil {
 			return err
@@ -230,8 +238,23 @@ func checkShell(t *testing.T, dir string, run int) {
 	if !strings.Contains(report.Kept, "Signins") {
 		t.Errorf("the editor lost its text when a file was added: %q", report.Kept)
 	}
-	if !strings.Contains(report.Recent, "signins.ndjson and 1 more") || !strings.Contains(report.Reopened, "Bad") {
+	if !strings.Contains(report.Recent, "2 files") || !strings.Contains(report.Reopened, "Bad") {
 		t.Errorf("reopened: %q, %q", report.Recent, report.Reopened)
+	}
+	if strings.Contains(report.Freed, "Bad") || !strings.Contains(report.Freed, "Signins") || !strings.Contains(report.Freed, "Not imported") {
+		t.Errorf("after freeing a file: %q", report.Freed)
+	}
+	if want := fmt.Sprintf("Case %d", run); report.Created != want {
+		t.Errorf("new workspace %q, want %q", report.Created, want)
+	}
+	if h := report.Hunts; len(h) != 3 || !strings.Contains(h[0], "SavedSignins | take 5") || strings.Contains(h[1], "take 5") || !strings.Contains(h[2], "SavedSignins | take 5") {
+		t.Errorf("saved hunts of the first, second and first workspace: %q", h)
+	}
+	if !strings.HasPrefix(report.Note, "Nothing was freed") || !strings.Contains(report.Row, "not imported") || report.Empty != report.Name {
+		t.Errorf("after freeing a workspace: %q, %q, %q", report.Note, report.Row, report.Empty)
+	}
+	if !strings.Contains(report.Again, "Signins") || !strings.Contains(report.Again, "Bad") {
+		t.Errorf("after importing again: %q", report.Again)
 	}
 	if buttons := strings.Join(report.Buttons, "|"); !strings.Contains(buttons, "Files") || strings.Contains(buttons, "Copy link") || strings.Contains(buttons, "Tasks") {
 		t.Errorf("buttons: %s", buttons)

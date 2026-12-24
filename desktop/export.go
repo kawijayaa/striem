@@ -82,7 +82,7 @@ func (d *desktop) isLog(path string) bool {
 		paths = append(paths, f.path)
 	}
 	d.mu.Unlock()
-	for _, w := range d.recent.All() {
+	for _, w := range d.library.All() {
 		for _, f := range w.Files {
 			paths = append(paths, f.Path)
 		}

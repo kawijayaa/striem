@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -76,7 +76,7 @@ func newWorkspace(dataDir string, logger *slog.Logger) (*workspace, error) {
 // Open replaces the open files with datasets and returns what was loaded.
 // If it fails, those that were open stay so. The segments it no longer needs
 // stay too, for the caller to remove.
-func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset, progressed func(deploy.Progress), leftOut func(dataset, where string, n int, reason error)) (*deploy.Deployment, error) {
+func (w *workspace) Open(ctx context.Context, name string, datasets []deploy.Dataset, progressed func(deploy.Progress), leftOut func(dataset, where string, n int, reason error)) (*deploy.Deployment, error) {
 	w.opening.Lock()
 	defer w.opening.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
@@ -86,7 +86,6 @@ func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset, progres
 	if err != nil {
 		return nil, err
 	}
-	name := workspaceName(datasets)
 	d, err := deploy.LoadFiles(ctx, name, datasets, deploy.Options{
 		DataDir: w.dataDir, MaxInputBytes: maxInput, Logger: w.logger, Locked: true, KeepUnused: true,
 		Progress: progressed, LeftOut: leftOut,
@@ -145,16 +144,29 @@ func (w *workspace) Prune(keep []deploy.Segment) {
 	deploy.RemoveUnused(w.dataDir, append(keep, w.used...), w.logger)
 }
 
-// workspaceName names the open files. Saved queries belong to the name.
-func workspaceName(datasets []deploy.Dataset) string {
-	name := []rune(datasets[0].Name)
-	if len(name) > 80 {
-		name = append(name[:79], '…')
+// Stored is the space the stored columns named segment take, if there are any.
+func (w *workspace) Stored(segment string) int64 {
+	if segment == "" {
+		return 0
 	}
-	if n := len(datasets) - 1; n > 0 {
-		return fmt.Sprintf("%s and %d more", string(name), n)
-	}
-	return string(name)
+	return sizeOf(filepath.Join(w.dataDir, "segments", segment))
+}
+
+// StoredAll is the space all stored columns take.
+func (w *workspace) StoredAll() int64 { return sizeOf(filepath.Join(w.dataDir, "segments")) }
+
+func sizeOf(dir string) int64 {
+	var size int64
+	filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
+			size += info.Size()
+		}
+		return nil
+	})
+	return size
 }
 
 // Close ends the query workers and releases the data directory.
