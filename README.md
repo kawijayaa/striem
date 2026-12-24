@@ -218,7 +218,7 @@ docker run --name striem --restart unless-stopped -p 8080:8080 \
   -e STRIEM_CONFIG=/config/challenge.yaml \
   -e STRIEM_ACCESS_KEY="$KEY" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.0.0
+  --memory 3g --cpus 4 --pids-limit 256 ghcr.io/kawijayaa/striem:2.1.0
 ```
 
 Pin the version you tested the event with. `latest` is the newest release and

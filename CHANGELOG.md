@@ -3,7 +3,7 @@
 Releases follow [Semantic Versioning](https://semver.org/). Notes that need
 action when upgrading come first.
 
-## Unreleased
+## 2.1.0 - 2026-12-24
 
 ### Added
 
