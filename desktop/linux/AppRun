@@ -1,0 +1,26 @@
+#!/bin/sh
+# Starts Striem from its AppImage. WebKitGTK comes from the system, which
+# keeps it up to date, so its absence is explained here.
+here=$(dirname "$(readlink -f "$0")")
+case ${1:-} in
+--install) exec "$here/usr/share/striem/install.sh" "$APPIMAGE" ;;
+--remove) exec "$here/usr/share/striem/install.sh" --remove ;;
+esac
+missing=$(ldd "$here/usr/bin/striem-desktop" 2>&1 | grep 'not found')
+if [ -n "$missing" ]; then
+	text="Striem needs WebKitGTK 6.0 and GTK 4, which this system lacks. Install them with one of:
+
+Debian, Ubuntu: sudo apt install libwebkitgtk-6.0-4
+Fedora: sudo dnf install webkitgtk6.0
+Arch: sudo pacman -S webkitgtk-6.0
+openSUSE: sudo zypper install libwebkitgtk-6_0-4"
+	printf '%s\n\n%s\n' "$text" "$missing" >&2
+	# Started from a file manager, nobody sees that.
+	if [ ! -t 2 ]; then
+		zenity --error --no-markup --title=Striem --text="$text" 2>/dev/null ||
+			kdialog --title Striem --error "$text" 2>/dev/null ||
+			xmessage "$text" 2>/dev/null
+	fi
+	exit 1
+fi
+exec "$here/usr/bin/striem-desktop" "$@"

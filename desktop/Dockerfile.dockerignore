@@ -1,0 +1,14 @@
+# Only the sources the packages build from.
+*
+!desktop
+!internal
+!web
+!go.mod
+!go.sum
+!LICENSE
+web/node_modules
+web/dist
+web/e2e
+web/test-results
+**/*_test.go
+desktop/striem-desktop*

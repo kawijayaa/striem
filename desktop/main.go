@@ -14,6 +14,7 @@ import (
 	// Queries name time zones, and not every desktop has the data installed.
 	_ "time/tzdata"
 
+	"github.com/kawijayaa/striem/internal/api"
 	"github.com/kawijayaa/striem/internal/worker"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -21,6 +22,9 @@ import (
 
 // appID names the application to the desktop, as do the files in linux/.
 const appID = "io.github.kawijayaa.Striem"
+
+// version is set by release builds with -ldflags "-X main.version=...".
+var version = "dev"
 
 //go:embed icon.png
 var icon []byte
@@ -42,6 +46,7 @@ func main() {
 
 // run shows the window, offering to open the files named by paths.
 func run(paths []string) error {
+	api.Version = version
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	// If the application is open already, newApp gives it these arguments and
 	// ends this process. That comes before anything only one may hold.
