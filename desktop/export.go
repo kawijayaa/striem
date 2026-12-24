@@ -119,7 +119,7 @@ func (w *workspace) Export(ctx context.Context, request query.Request, path, for
 		return 0, fmt.Errorf("cannot save there: %w", errors.Unwrap(err))
 	}
 	file.Close()
-	defer os.Remove(partial)
+	defer removeSoon(partial)
 	request.Export = &query.Export{Path: partial, Format: format}
 	response := queries.Run(ctx, request)
 	switch response.Outcome {
@@ -132,4 +132,15 @@ func (w *workspace) Export(ctx context.Context, request query.Request, path, for
 		return 0, errors.New(response.Message)
 	}
 	return response.Rows, os.Rename(partial, path)
+}
+
+// removeSoon deletes path, if it is there. Windows refuses while a worker has
+// it open, and one that was just ended takes a moment to let go.
+func removeSoon(path string) {
+	for range 100 {
+		if err := os.Remove(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
