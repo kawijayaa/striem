@@ -166,6 +166,14 @@ test('answers tasks and reveals the flag', async ({ page }) => {
   await expect(page.locator('.flag')).toHaveText('flag{v2_browser}');
   await expect(page.locator('.top .task')).toContainText('2/2');
   await expect(page.getByRole('button', { name: 'Copy flag' })).toBeFocused();
+  const heights = await page.locator('.flag, .tcopy').evaluateAll(all => all.map(x => x.getBoundingClientRect().height));
+  expect(heights).toEqual([34, 34]);
+  // In a short window the task scrolls inside the drawer.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 400 });
+  const spill = await page.locator('.drawer').evaluate(el => Math.max(...[...el.children].map(x => x.getBoundingClientRect().bottom)) - el.getBoundingClientRect().bottom);
+  expect(spill).toBeLessThanOrEqual(0);
+  await page.setViewportSize(size);
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -201,6 +209,10 @@ test('menus, saved queries and top values work without the palette', async ({ pa
   await page.getByRole('tab', { name: 'Queries' }).click();
   await expect(page.getByRole('list', { name: 'Saved queries' }).locator('.ritem')).toHaveCount(1);
   await expect(page.getByRole('list', { name: 'Recent queries' }).locator('.ritem').first()).toBeVisible();
+  // The highlight spans the row, with the button inside it.
+  const row = page.getByRole('list', { name: 'Saved queries' }).locator('.rrow');
+  await row.hover();
+  expect(await row.evaluate(el => [getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)', el.clientWidth === el.closest('.rail')!.clientWidth])).toEqual([true, true]);
   await hoverClick(page, /^Delete /);
   await expect(page.getByRole('list', { name: 'Saved queries' })).toHaveCount(0);
   // Top values from a rail field count over the whole table.

@@ -2,7 +2,7 @@
 // current table's fields) and Queries (saved hunts and recent queries).
 
 import type { Schema, TableInfo } from './api';
-import { h } from './dom';
+import { h, icon } from './dom';
 import { count, kqlName, kqlPath } from './format';
 
 const typeLetter: Record<string, string> = {
@@ -78,7 +78,7 @@ export class Rail {
       const row = h('div', { class: 'rrow' }, b);
       const li = h('li', { class: 'rfield' }, row);
       if (remove) {
-        const x = h('button', { type: 'button', class: 'rtop', title: `Delete ${label}`, 'aria-label': `Delete ${label}` }, 'delete');
+        const x = h('button', { type: 'button', class: 'rtop', title: `Delete ${label}`, 'aria-label': `Delete ${label}` }, 'Delete');
         x.addEventListener('click', () => {
           remove();
           this.renderQueries();
@@ -136,7 +136,7 @@ export class Rail {
       h('span', { class: 'rtype', 'aria-label': type }, letter), h('span', { class: 'rname' }, name));
     b.addEventListener('click', () => this.actions.insert(path));
     const by = type === 'dynamic' || keys.length ? `${kqlName(name)} = tostring(${path})` : path;
-    const top = h('button', { type: 'button', class: 'rtop', title: `Top values of ${path}`, 'aria-label': `Top values of ${path}` }, 'top');
+    const top = h('button', { type: 'button', class: 'rtop', title: `Top values of ${path}`, 'aria-label': `Top values of ${path}` }, 'Top');
     top.addEventListener('click', () => this.actions.topValues(t, by));
     row.append(chevron, b, top);
     li.append(row);
@@ -144,7 +144,7 @@ export class Rail {
 
     const children = h('ul', { 'aria-label': `Keys of ${path}` });
     const set = (open: boolean) => {
-      chevron.textContent = open ? '▾' : '▸';
+      chevron.replaceChildren(icon(open ? 'down' : 'right'));
       b.setAttribute('aria-expanded', String(open));
       children.hidden = !open;
       if (open) this.open.add(id);

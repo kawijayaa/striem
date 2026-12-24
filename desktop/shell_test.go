@@ -52,6 +52,7 @@ type probeReport struct {
 	Row        string            `json:"row"`
 	Empty      string            `json:"empty"`
 	Again      string            `json:"again"`
+	Focus      string            `json:"focus"`
 	Buttons    []string          `json:"buttons"`
 	Exported   string            `json:"exported"`
 	Error      string            `json:"error"`
@@ -238,7 +239,7 @@ func checkShell(t *testing.T, dir string, run int) {
 	if !strings.Contains(report.Kept, "Signins") {
 		t.Errorf("the editor lost its text when a file was added: %q", report.Kept)
 	}
-	if !strings.Contains(report.Recent, "2 files") || !strings.Contains(report.Reopened, "Bad") {
+	if !strings.Contains(report.Recent, "signins.ndjson, bad.json") || !strings.Contains(report.Reopened, "Bad") {
 		t.Errorf("reopened: %q, %q", report.Recent, report.Reopened)
 	}
 	if strings.Contains(report.Freed, "Bad") || !strings.Contains(report.Freed, "Signins") || !strings.Contains(report.Freed, "Not imported") {
@@ -250,8 +251,11 @@ func checkShell(t *testing.T, dir string, run int) {
 	if h := report.Hunts; len(h) != 3 || !strings.Contains(h[0], "SavedSignins | take 5") || strings.Contains(h[1], "take 5") || !strings.Contains(h[2], "SavedSignins | take 5") {
 		t.Errorf("saved hunts of the first, second and first workspace: %q", h)
 	}
-	if !strings.HasPrefix(report.Note, "Nothing was freed") || !strings.Contains(report.Row, "not imported") || report.Empty != report.Name {
+	if !strings.HasPrefix(report.Note, "Nothing was freed") || !strings.Contains(report.Row, "Not imported") || report.Empty != report.Name {
 		t.Errorf("after freeing a workspace: %q, %q, %q", report.Note, report.Row, report.Empty)
+	}
+	if report.Focus != "table" {
+		t.Errorf("the dialog focuses %q, want the table's name", report.Focus)
 	}
 	if !strings.Contains(report.Again, "Signins") || !strings.Contains(report.Again, "Bad") {
 		t.Errorf("after importing again: %q", report.Again)

@@ -64,7 +64,11 @@ const formats: [string, string][] = [
 const post = <T>(path: string, body: unknown = {}) =>
   request<T>(`/api/desktop/${path}`, { method: 'POST', body: JSON.stringify(body) });
 
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.');
+/** An error as a sentence. One that starts with a file's name stays as it is. */
+const messageOf = (e: unknown) => {
+  const text = e instanceof Error ? e.message : 'Something went wrong.';
+  return /^[a-z]+[ ,;]/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
+};
 
 let chosen: Chosen[] = [];
 let current = 0;
@@ -98,45 +102,66 @@ export async function connect(): Promise<void> {
 
 const workspaces = () => request<Workspaces>('/api/desktop/workspaces');
 
+const logo = () => h('img', { src: '/icon.svg', alt: '', width: '36', height: '36' });
+
 /** The screen without open files: the workspaces, or an empty one. */
 export function welcome(root: HTMLElement): void {
   if (workspace.workspace) return emptyWorkspace(root);
   const list = h('div', { class: 'spaces' });
   const button = h('button', { type: 'button', class: 'btn primary', onclick: () => void pick() }, 'Open files…');
   root.replaceChildren(h('div', { class: 'screen home' },
-    h('h1', {}, 'Drop a log file'),
-    h('p', {}, 'Drop one or more files on this window to query them with KQL. JSON, CSV, EVTX, Zeek, W3C and plain text logs work, gzipped or not. The files are only read.'),
-    h('div', { class: 'actions' }, button, h('button', { type: 'button', class: 'btn', onclick: create }, 'New workspace…')),
+    h('header', {}, logo(), h('div', {}, h('div', { class: 'brand' }, 'Striem'), h('p', {}, 'Query log files with KQL')),
+      h('button', { type: 'button', class: 'btn', onclick: create }, 'New workspace…')),
+    dropArea(h('h1', {}, 'Drop a log file'), 'The files are only read, and stay on this computer.', button),
     list));
   button.focus();
   void listWorkspaces(list);
+}
+
+/** Where files can be dropped, though the whole window takes them. */
+function dropArea(title: HTMLElement, text: string, ...buttons: (HTMLElement | false)[]): HTMLElement {
+  return h('section', { class: 'drop' }, title, h('p', {}, text),
+    h('div', { class: 'actions' }, ...buttons),
+    h('p', { class: 'formats' }, 'JSON, CSV, EVTX, Zeek, W3C or plain text, gzipped or not'));
 }
 
 function emptyWorkspace(root: HTMLElement): void {
   const n = workspace.files;
   const button = h('button', { type: 'button', class: 'btn primary', onclick: () => void (n ? manage(true) : pick()) }, n ? 'Open its files…' : 'Add files…');
   root.replaceChildren(h('div', { class: 'screen home' },
-    h('h1', {}, workspace.name),
-    h('p', {}, n ? `${n === 1 ? 'The file' : `The ${count(n)} files`} of this workspace ${n === 1 ? 'is' : 'are'} not open. Any without an imported copy will be imported again.`
-      : 'This workspace has no files yet. Drop log files on this window to add them.'),
-    h('div', { class: 'actions' }, button,
-      n > 0 && h('button', { type: 'button', class: 'btn', onclick: () => void pick() }, 'Add files…'),
-      h('button', { type: 'button', class: 'btn', onclick: rename }, 'Rename…'),
-      h('button', { type: 'button', class: 'btn', onclick: () => void shut() }, 'All workspaces'))));
+    h('header', {}, logo(), h('div', {}, h('h1', { class: 'brand', title: workspace.name }, workspace.name),
+      h('p', {}, n ? `${count(n)} ${n === 1 ? 'file' : 'files'}, not open` : 'No files yet')),
+    h('button', { type: 'button', class: 'btn', onclick: rename }, 'Rename…'),
+    h('button', { type: 'button', class: 'btn', onclick: () => void shut() }, 'All workspaces')),
+    dropArea(h('h2', {}, n ? 'Open its files, or drop more' : 'Drop log files to add them'),
+      n ? 'Any without an imported copy will be imported again.' : 'The files are only read, and stay on this computer.',
+      button, n > 0 && h('button', { type: 'button', class: 'btn', onclick: () => void pick() }, 'Add files…'))));
   button.focus();
+}
+
+const fileName = (path: string) => path.split(/[\\/]/).pop()!;
+
+/** The time for today, and the day before that. */
+function when(iso: string): string {
+  const d = new Date(iso);
+  return d.toDateString() === new Date().toDateString()
+    ? `Today, ${d.toLocaleTimeString([], { timeStyle: 'short' })}`
+    : d.toLocaleDateString([], { dateStyle: 'medium' });
 }
 
 async function listWorkspaces(el: HTMLElement, note = ''): Promise<void> {
   const all = await workspaces().catch((): Workspaces => ({ workspaces: [], stored: 0 }));
-  if (!all.workspaces.length) return el.replaceChildren();
+  if (!all.workspaces.length) return el.remove();
   el.replaceChildren(
     h('h2', {}, 'Workspaces'),
+    h('div', { class: 'shead', 'aria-hidden': 'true' }, ...['Name', 'Files', 'Imported', 'Last opened'].map(t => h('span', {}, t))),
     h('ul', {}, ...all.workspaces.map(w => h('li', {},
       h('button', { type: 'button', class: 'sopen', title: w.paths.join('\n') || 'No files', onclick: () => void enter(w.id) },
         h('span', { class: 'sname' }, w.name),
-        h('span', { class: 'dim' }, [`${w.paths.length} ${w.paths.length === 1 ? 'file' : 'files'}`, w.stored ? size(w.stored) : w.paths.length ? 'not imported' : '',
-          new Date(w.opened).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · '))),
-      menuButton('⋯', { class: 'smore', title: `Actions for ${w.name}`, 'aria-label': `Actions for ${w.name}` }, () => [
+        h('span', { class: 'sfiles' }, w.paths.length ? w.paths.map(fileName).join(', ') : 'No files'),
+        h('span', { class: 'ssize' }, w.stored ? size(w.stored) : w.paths.length ? 'Not imported' : '–'),
+        h('span', { title: new Date(w.opened).toLocaleString() }, when(w.opened))),
+      menuButton(null, { class: 'smore', title: `Actions for ${w.name}`, 'aria-label': `Actions for ${w.name}` }, () => [
         { label: 'Rename…', run: () => ask(`Rename ${w.name}`, '', 'Rename', w.name, async name => {
           await post('workspaces/rename', { id: w.id, name });
           await listWorkspaces(el);
@@ -283,8 +308,10 @@ export async function pick(): Promise<void> {
 export async function manage(wake = false): Promise<void> {
   try {
     show(await request<Preview[]>('/api/desktop/files'), true);
-    if (wake) chosen.forEach(c => (c.idle = false));
+    if (!wake) return;
+    chosen.forEach(c => (c.idle = false));
     render();
+    dialog?.querySelector<HTMLElement>('[name=table]')?.focus();
   } catch (e) {
     fail(messageOf(e));
   }

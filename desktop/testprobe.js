@@ -117,6 +117,7 @@
       report.empty = await firstScreen();
       click('.screen button', 'Open its files…');
       await until('the dialog', () => dialog()?.querySelectorAll('.ifile').length === 2);
+      report.focus = document.activeElement?.name;
       next('again');
       return press('Apply');
     }

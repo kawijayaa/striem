@@ -1,6 +1,6 @@
 import './style.css';
 import { accessRequired, api, APIError, readiness, type ChallengeState, type QueryResult, type Schema, type TimeRange } from './api';
-import { copyText, h, store, typing } from './dom';
+import { copyText, h, icon, store, typing } from './dom';
 import { Editor, hasCode, type Diagnostic, type Tracked } from './editor';
 import { count, kqlName } from './format';
 import { binTimes, Histogram, stepFor, stepLiteral } from './histogram';
@@ -49,7 +49,7 @@ function applyTheme(theme: string): void {
 
 function screen(title: string, text: string, error = false): void {
   root.replaceChildren(h('div', { class: 'screen' + (error ? ' err' : ''), role: error ? 'alert' : 'status' },
-    h('h1', {}, title), h('p', {}, text)));
+    h('img', { src: '/icon.svg', alt: '', width: '44', height: '44' }), h('h1', {}, title), h('p', {}, text)));
 }
 
 async function boot(): Promise<void> {
@@ -106,7 +106,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
 
   // Top line.
   const taskButton = h('button', { type: 'button', class: 'btn task', 'aria-haspopup': 'true' });
-  const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
+  const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, icon('flag'), 'Flag');
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
     h('div', { class: 'title' }, h('img', { src: '/icon.svg', alt: '', width: '24', height: '24' }),
@@ -118,12 +118,12 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
       desktop ? desktop.filesButton() : taskButton,
       menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
   // While a query runs, the Run button stops it.
-  const runButton = h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, '▶ Run');
+  const runButton = h('button', { type: 'button', class: 'btn primary run', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, icon('play'), 'Run');
   let busy = false;
   const setBusy = (on: boolean) => {
     busy = on;
     main.classList.toggle('busy', on);
-    runButton.textContent = on ? '■ Stop' : '▶ Run';
+    runButton.replaceChildren(icon(on ? 'stop' : 'play'), on ? 'Stop' : 'Run');
     runButton.title = on ? 'Stop the running query (Esc)' : 'Run the query under the cursor (Ctrl+Enter)';
   };
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
@@ -192,7 +192,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     keys: nestedKeys,
   });
   const body = h('div', { class: 'body' }, rail.el, main, inspector.el);
-  const palette = new Palette(commands);
+  const palette = new Palette(commands, desktop ? 'Tables, fields, hunts, actions…' : 'Tables, fields, hunts, tasks, actions…');
   root.replaceChildren(h('div', { class: 'app' }, top, tasks.el, body, status, palette.el));
 
   const railOpen = store.get('rail', true);
@@ -298,7 +298,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
 
   function renderRange(): void {
     const text = `Time range: ${timeRange ? `${short(timeRange.start)} – ${short(timeRange.end)}` : 'All time'}`;
-    rangeButton.textContent = text;
+    rangeButton.querySelector('.blabel')!.textContent = text;
     rangeButton.title = `${text} (or drag across the histogram)`;
     rangeButton.classList.toggle('on', !!timeRange);
   }
@@ -571,16 +571,16 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     action('Focus editor', () => ed.focus(), 'Alt+1');
     action('Focus results', () => results.focus(), 'Alt+2');
     for (const x of rangeItems()) {
-      if (x !== 'separator' && x.detail) out.push({ group: 'Time', label: `time: ${x.label.toLowerCase()}`, detail: x.detail, run: x.run });
+      if (x !== 'separator' && x.detail) out.push({ group: 'Time', label: x.label, detail: x.detail, run: x.run });
     }
-    out.push({ group: 'Time', label: 'time: all', run: () => setRange(null, true), detail: timeRange ? 'clear the range' : 'current' });
+    out.push({ group: 'Time', label: 'All time', run: () => setRange(null, true), detail: timeRange ? 'clear the range' : 'current' });
     for (const t of schema.tables) {
       out.push({ group: 'Tables', label: t.name, detail: `${count(t.rows)} rows`, run: () => openQuery(`${kqlName(t.name)}\n| take 100`, false) });
     }
     for (const q of tasks.state?.questions ?? []) out.push({ group: 'Tasks', label: q.title, detail: q.solved ? 'solved' : 'task', run: () => tasks.open(q.id) });
     for (const x of hunts()) {
       out.push({ group: 'Hunts', label: x.name, detail: 'saved', run: () => openQuery(x.query) });
-      out.push({ group: 'Hunts', label: `delete: ${x.name}`, detail: 'saved', run: () => {
+      out.push({ group: 'Hunts', label: `Delete ${x.name}`, detail: 'saved', run: () => {
         store.set(key('hunts'), hunts().filter(y => y.query !== x.query));
         rail.refreshQueries();
       } });
@@ -600,6 +600,8 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
   }
 
   window.addEventListener('keydown', e => {
+    // A dialog has the window to itself.
+    if (document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();

@@ -19,6 +19,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+/** A small symbol, drawn by the style sheet: the fonts lack them, and what a
+ * system puts in their place differs in size and height. */
+export function icon(name: 'play' | 'stop' | 'right' | 'down' | 'check' | 'flag' | 'dots'): HTMLElement {
+  return h('i', { class: `i i-${name}`, 'aria-hidden': 'true' });
+}
+
 export function append(el: Node, ...children: Child[]): void {
   for (const child of children) {
     if (child === null || child === undefined || child === false) continue;
