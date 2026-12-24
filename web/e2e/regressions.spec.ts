@@ -271,3 +271,75 @@ test('row counts round up to the next unit', async ({ page }) => {
   await open(page);
   await expect(page.locator('.rcount')).toHaveText(['1.0M', '100k']);
 });
+
+test('one item is highlighted at a time, wherever the mouse is', async ({ page }) => {
+  await open(page);
+  await page.locator('.toolbar .range').click();
+  await page.locator('.mitem').nth(2).hover();
+  await expect(page.locator('.mitem:focus')).toHaveText(/Last 6 hours/);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await page.locator('.popt').nth(3).hover();
+  await expect(page.locator('.popt.active')).toHaveText(/Open tasks/);
+  await expect(page.locator('#popt-active')).toHaveCount(1);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.popt.active')).toHaveText(/Toggle rail/);
+});
+
+test('actions over a row have the row\'s colour behind them', async ({ page }) => {
+  await open(page);
+  await page.locator('.grow .gcell').first().click();
+  await page.locator('.node').nth(2).hover();
+  const colours = await page.locator('.node').nth(2).evaluate(el => [el, el.querySelector('.iact')!].map(x => getComputedStyle(x).backgroundColor));
+  expect(colours[0]).toBe(colours[1]);
+});
+
+test('nothing overlaps or is cut off in a narrow window', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await open(page);
+  await page.locator('.grow .gcell').first().click();
+  await expect(page.locator('.inspector')).toBeVisible();
+  const search = (await page.locator('.search').boundingBox())!;
+  const task = (await page.locator('.btn.task').boundingBox())!;
+  expect(search.x + search.width).toBeLessThanOrEqual(task.x);
+  const main = (await page.locator('.main').boundingBox())!;
+  for (const b of await page.locator('.toolbar .btn').all()) {
+    const box = (await b.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(main.x + main.width);
+  }
+});
+
+test('symbols do not depend on the fonts of the system', async ({ page }) => {
+  await open(page);
+  await openRow(page);
+  await page.locator('.toolbar .range').click();
+  // Letters, punctuation and the arrows and signs that Inter has.
+  const missing = await page.evaluate(() => document.body.innerText.match(/[^\u0000-\u024f\u2010-\u2026\u2191\u2193\u2212]/g));
+  expect(missing).toBeNull();
+  await expect(page.locator('.toolbar .range .i, .tools [aria-haspopup=menu] .i')).toHaveCount(2);
+});
+
+test('the controls of a bar have one height and sit on whole pixels', async ({ page }) => {
+  await open(page);
+  for (const bar of ['.top', '.toolbar']) {
+    const boxes = await page.locator(`${bar} button:visible`).evaluateAll(all => all.map(x => x.getBoundingClientRect()).map(b => [b.y, b.height]));
+    expect(new Set(boxes.map(String)).size, bar).toBe(1);
+    expect(boxes[0][0] % 1, bar).toBe(0);
+    expect(boxes[0][1], bar).toBe(34);
+  }
+});
+
+test('text selected on the current line looks selected', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Events | where host == "alpha"');
+  const line = (await page.locator('.cm-line').first().boundingBox())!;
+  // The top of the line, above the letters.
+  const clip = { x: line.x + 6, y: line.y + 2, width: 60, height: 3 };
+  const before = await page.screenshot({ clip });
+  await page.mouse.move(line.x + 2, line.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(line.x + 160, line.y + 12, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.cm-selectionBackground')).toHaveCount(1);
+  expect((await page.screenshot({ clip })).equals(before)).toBe(false);
+});

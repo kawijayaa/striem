@@ -122,16 +122,16 @@ type termIndex struct {
 	index []byte
 }
 
-func openTermIndex(dir string, meta Meta) (*termIndex, error) {
-	index, err := meta.openFile(dir, "terms.idx")
+func openTermIndex(s *Segment, dir string) (*termIndex, error) {
+	index, err := s.openFile(dir, "terms.idx")
 	if err != nil {
 		return nil, err
 	}
-	blocks := (meta.Rows + TermBlockRows - 1) / TermBlockRows
+	blocks := (s.Meta.Rows + TermBlockRows - 1) / TermBlockRows
 	if len(index) != blocks*16 {
 		return nil, fmt.Errorf("term index has %d bytes, want %d", len(index), blocks*16)
 	}
-	data, err := meta.openFile(dir, "terms.bin")
+	data, err := s.openFile(dir, "terms.bin")
 	if err != nil {
 		return nil, err
 	}

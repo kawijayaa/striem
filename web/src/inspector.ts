@@ -3,7 +3,7 @@
 // hidden unless shown (e), since merged tables leave most fields null.
 
 import type { Column } from './api';
-import { h, selecting, store } from './dom';
+import { h, icon, selecting, store } from './dom';
 import { datetimeParts, isNumeric, kqlName, kqlPath, kqlString, plain, renderJSON } from './format';
 
 type Node = {
@@ -101,7 +101,7 @@ export class Inspector {
       if (!this.showEmpty && (v === null || v === undefined || v === '')) hidden++;
       else walk({ column: c.name, type: c.type, keys: [], label: c.name, value: v, depth: 0 });
     });
-    this.emptyButton.textContent = this.showEmpty ? 'hide empty' : hidden ? `${hidden} empty hidden` : '';
+    this.emptyButton.textContent = this.showEmpty ? 'Hide empty' : hidden ? `${hidden} empty hidden` : '';
     this.emptyButton.hidden = !this.showEmpty && !hidden;
   }
 
@@ -125,7 +125,7 @@ export class Inspector {
         'aria-level': n.depth + 1, 'aria-expanded': expandable ? String(this.open.has(id(n))) : false,
         title: path(n),
       },
-      h('span', { class: 'twisty', 'aria-hidden': 'true' }, expandable ? (this.open.has(id(n)) ? '▾' : '▸') : ''),
+      h('span', { class: 'twisty', 'aria-hidden': 'true' }, expandable ? icon(this.open.has(id(n)) ? 'down' : 'right') : ''),
       h('span', { class: 'ikey' }, n.label), value,
       h('span', { class: 'iact' },
         h('button', { 'data-act': '=', title: 'Include (=)', tabindex: -1 }, '='),

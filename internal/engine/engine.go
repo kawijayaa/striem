@@ -46,6 +46,9 @@ type Options struct {
 	// strings pass it. The row that passes it is included, so the caller
 	// sees that the result is cut.
 	ResultBytes int64
+	// Stream, when set, is given the result and returns what takes each of
+	// its rows, in place of Result.Rows. A row is valid until the next.
+	Stream func(*table.Table) (func(row []any) error, error)
 }
 
 // Defaults for Options.
@@ -171,6 +174,9 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 		return nil, &Error{Message: "query has no tabular expression to run"}
 	}
 	result = &Result{Table: last, Render: x.render}
+	if opts.Stream != nil {
+		return result, x.stream(last)
+	}
 	if opts.ResultRows > 0 {
 		n := min(last.Rows, opts.ResultRows)
 		result.Truncated = last.Rows > n
@@ -198,6 +204,29 @@ func Run(ctx context.Context, catalog Catalog, query string, opts Options) (resu
 		}
 	}
 	return result, nil
+}
+
+// stream hands t's rows to Options.Stream. They are not kept, so they do not
+// count against the query's memory.
+func (x *executor) stream(t *table.Table) error {
+	take, err := x.opts.Stream(t)
+	if err != nil {
+		return err
+	}
+	row := make([]any, len(t.Vectors))
+	for i := range t.Rows {
+		x.checkNow()
+		for c, v := range t.Vectors {
+			row[c] = v.Get(i)
+			if row[c] == nil && t.Columns[c].Type == value.String {
+				row[c] = ""
+			}
+		}
+		if err := take(row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func parseMessage(e syntax.ParseError) string {

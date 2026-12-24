@@ -29,7 +29,7 @@ export type QueryResult = {
 export type Position = { line: number; column: number };
 
 export class APIError extends Error {
-  constructor(message: string, readonly status: number, readonly position?: Position, readonly retryAfterMs?: number) {
+  constructor(message: string, readonly status: number, readonly position?: Position, readonly retryAfterMs?: number, readonly body?: unknown) {
     super(message);
   }
 }
@@ -59,7 +59,7 @@ export type TimeRange = { start: string; end: string };
 /** Dispatched on window when the server wants the access link. */
 export const accessRequired = 'striem:access';
 
-async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.method && init.method !== 'GET') {
     headers.set('X-Striem-Request', '1');
@@ -78,7 +78,7 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 401) window.dispatchEvent(new Event(accessRequired));
   if (!response.ok) {
     const b = (body ?? {}) as { error?: string; position?: Position; retryAfterMs?: number };
-    throw new APIError(b.error || `Request failed (${response.status})`, response.status, b.position, b.retryAfterMs);
+    throw new APIError(b.error || `Request failed (${response.status})`, response.status, b.position, b.retryAfterMs, body);
   }
   return body as T;
 }
@@ -100,7 +100,7 @@ export const api = {
 
 // readiness polls without treating 503 as an error, so it can report the
 // loading and error states.
-export async function readiness(): Promise<{ status: string; challengeName?: string; error?: string }> {
+export async function readiness(): Promise<{ status: string; challengeName?: string; error?: string; desktop?: { workspace: string; name: string; files: number; leftOut: number } }> {
   const response = await fetch('/api/ready');
   if (response.status === 401) window.dispatchEvent(new Event(accessRequired));
   try {

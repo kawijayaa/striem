@@ -303,6 +303,8 @@ class Completer {
   private dom: HTMLElement | null = null;
   private items: Item[] = [];
   private selected = 0;
+  // The first option in view.
+  private top = 0;
   private from = 0;
   private explicit = false;
   private keyCache = new Map<string, string[] | Promise<string[]>>();
@@ -440,13 +442,23 @@ class Completer {
           this.accept(this.view);
         }
       });
+      this.dom.addEventListener('mousemove', e => {
+        const li = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null;
+        if (!li || Number(li.dataset.i) === this.selected) return;
+        this.selected = Number(li.dataset.i);
+        for (const x of this.dom!.children) {
+          x.classList.toggle('sel', x === li);
+          x.setAttribute('aria-selected', String(x === li));
+        }
+        this.view?.contentDOM.setAttribute('aria-activedescendant', li.id);
+      });
       document.body.append(this.dom);
     }
     // A window of options rather than a scrolling list: the editor keeps
     // focus and points at the selected option.
     const shown = 10;
-    const first = Math.max(0, Math.min(this.selected - shown + 1, this.items.length - shown));
-    const top = Math.min(first, this.selected);
+    const top = Math.max(0, Math.min(Math.max(this.top, this.selected - shown + 1), this.selected, this.items.length - shown));
+    this.top = top;
     this.dom.replaceChildren(...this.items.slice(top, top + shown).map((item, j) => ({ item, i: top + j })).map(({ item, i }) =>
       h('div', { class: i === this.selected ? 'opt sel' : 'opt', role: 'option', 'aria-selected': String(i === this.selected), 'data-i': i, id: `cm-complete-${i}` },
         h('span', { class: 'kind' }, kindLetter[item.kind] ?? ''), item.label)));

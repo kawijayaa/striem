@@ -28,6 +28,8 @@ const (
 	// empty tables.
 	TimeLimit         = 5 * time.Second
 	ValidateTimeLimit = time.Second
+	// ExportTimeLimit bounds a query whose whole result goes to a file.
+	ExportTimeLimit = 10 * time.Minute
 	// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER.
 	maxSafeInteger = 1<<53 - 1
 	// MaxErrorBytes bounds a query error message. Some errors quote values
@@ -43,12 +45,18 @@ type Request struct {
 	TimeRange *engine.TimeRange `json:"timeRange,omitempty"`
 	// Validate checks the query against empty tables and returns no rows.
 	Validate bool `json:"validate,omitempty"`
+	// Export writes the whole result to a file instead of returning it. Only
+	// the desktop application asks for it; the API has no way to.
+	Export *Export `json:"export,omitempty"`
 }
 
 // Limit is how long the request may run.
 func (r Request) Limit() time.Duration {
 	if r.Validate {
 		return ValidateTimeLimit
+	}
+	if r.Export != nil {
+		return ExportTimeLimit
 	}
 	return TimeLimit
 }
@@ -116,6 +124,9 @@ func (r *Runner) Run(ctx context.Context, request Request) Response {
 	defer cancel()
 	started := time.Now()
 	options := engine.Options{Now: request.Now, TimeRange: request.TimeRange, MaxBytes: r.MaxBytes}
+	if request.Export != nil {
+		return r.export(ctx, request, options)
+	}
 	tables := r.Empty
 	if !request.Validate {
 		tables = r.Tables

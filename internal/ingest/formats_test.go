@@ -313,6 +313,7 @@ func TestImportFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Close)
 	if s.Rows() < 4 || s.Rows()%2 != 0 || result.Meta.Rows != s.Rows() {
 		t.Errorf("%d rows", s.Rows())
 	}

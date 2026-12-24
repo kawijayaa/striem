@@ -33,6 +33,7 @@ func writeSegmentDir(t *testing.T, rows []Row) (*Segment, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Close)
 	return s, dir
 }
 
@@ -78,11 +79,13 @@ func TestRoundTrip(t *testing.T) {
 }
 
 func TestOpenRejectsDamage(t *testing.T) {
-	_, dir := writeSegmentDir(t, []Row{{Time: 1, Fields: []Field{field("a", "x")}}})
+	s, dir := writeSegmentDir(t, []Row{{Time: 1, Fields: []Field{field("a", "x")}}})
+	s.Close()
 	if err := os.Truncate(filepath.Join(dir, "time.bin"), 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(dir); err == nil {
+	if s, err := Open(dir); err == nil {
+		s.Close()
 		t.Fatal("a truncated time column must not open")
 	}
 	if _, err := Open(filepath.Join(dir, "missing")); err == nil {
@@ -182,7 +185,8 @@ func TestTermIndex(t *testing.T) {
 }
 
 func TestVerifyFindsDamage(t *testing.T) {
-	_, dir := writeSegmentDir(t, []Row{{Time: 1, Fields: []Field{field("a", "hello"), field("b", int64(3))}}})
+	s, dir := writeSegmentDir(t, []Row{{Time: 1, Fields: []Field{field("a", "hello"), field("b", int64(3))}}})
+	s.Close()
 	if err := Verify(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +204,8 @@ func TestVerifyFindsDamage(t *testing.T) {
 			t.Errorf("a flipped bit in %s was not found", entry.Name())
 		}
 		os.WriteFile(path, content[:len(content)-1], 0o640)
-		if _, err := Open(dir); err == nil {
+		if s, err := Open(dir); err == nil {
+			s.Close()
 			t.Errorf("%s cut short still opens", entry.Name())
 		}
 		os.WriteFile(path, content, 0o640)

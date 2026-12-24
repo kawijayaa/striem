@@ -264,6 +264,8 @@ func (p *Pool) crashed(w *process) query.Response {
 	reason := w.stderr.reason()
 	// The runtime can also fault on the memory it did not get.
 	outOfMemory := strings.HasPrefix(reason, "SIGSEGV") && strings.Contains(reason, "\nruntime.") || strings.Contains(reason, "out of memory") || strings.Contains(reason, "cannot allocate memory") ||
+		// So a program with cgo, as the desktop application is, puts it.
+		strings.Contains(reason, "pthread_create failed") ||
 		// Only the kernel's OOM killer, or an operator, sends SIGKILL here.
 		reason == "" && w.state == "signal: killed"
 	outcome := query.Failed

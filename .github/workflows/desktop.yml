@@ -1,0 +1,103 @@
+name: Desktop
+
+# Tests the desktop application and builds its packages. They are unsigned,
+# and kept with the run rather than released.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/desktop.yml"
+      - "desktop/**"
+      - "internal/**"
+      - "web/**"
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, such as 2.2.0
+        default: 0.0.0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Test what the application uses
+        run: go test ./internal/store ./internal/ingest ./internal/worker ./internal/query ./internal/engine
+      - name: Test the lock on the data directory
+        run: go test -run Lock ./internal/deploy
+      - name: Test the application
+        working-directory: desktop
+        run: go test -tags production .
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Install GTK, WebKitGTK and a display to test on
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev xvfb dbus
+      - name: Build the interface
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Format, vet and test, with the window
+        working-directory: desktop
+        env:
+          STRIEM_DESKTOP_GUI: "1"
+          # The runner does not let WebKit make its sandbox.
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+        run: |
+          test -z "$(gofmt -l . | tee /dev/stderr)"
+          go vet -tags production .
+          go mod tidy -diff
+          dbus-run-session xvfb-run -a go test -tags production -v .
+
+  packages:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the AppImage and the Windows installer
+        env:
+          VERSION: ${{ inputs.version || '0.0.0' }}
+        run: |
+          docker build -f desktop/Dockerfile --build-arg VERSION="$VERSION" -o dist .
+          cd dist && sha256sum Striem-* | tee SHA256SUMS
+      - name: Keep the packages with the run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: striem-desktop
+          path: dist
+          if-no-files-found: error
+          retention-days: 14

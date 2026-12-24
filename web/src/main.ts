@@ -1,19 +1,30 @@
+import { isolateHistory } from '@codemirror/commands';
 import './style.css';
 import { accessRequired, api, APIError, readiness, type ChallengeState, type QueryResult, type Schema, type TimeRange } from './api';
-import { copyText, h, store, typing } from './dom';
+import { copyText, h, icon, store, typing } from './dom';
 import { Editor, hasCode, type Diagnostic, type Tracked } from './editor';
 import { count, kqlName } from './format';
 import { binTimes, Histogram, stepFor, stepLiteral } from './histogram';
 import { Inspector } from './inspector';
 import { menuButton, type MenuItem } from './menu';
-import { blockAt, type Block } from './kql';
+import { blockAt, blocks, type Block } from './kql';
+import { ask, InUse } from './ask';
 import { Palette, type Command } from './palette';
-import { Rail, type NestedKey } from './rail';
+import { Rail, type NestedKey, type SavedQuery } from './rail';
 import { Results, headHeight, rowHeight } from './results';
 import { shareLink, takeShared, type Shared } from './share';
 import { Tasks } from './tasks';
 
-type Hunt = { name: string; query: string };
+/** The desktop application's own interface, when running in its window. */
+type Desktop = typeof import('./desktop');
+
+const oneLine = (q: string) => q.replace(/\s*\n\s*/g, ' ');
+
+function queryName(text: string): string {
+  const name = text.trim();
+  if (!name) throw new Error('Give the query a name.');
+  return name;
+}
 
 /** An editor line, and the histogram with its margins, as in style.css. */
 const lineHeight = 26;
@@ -46,11 +57,12 @@ function applyTheme(theme: string): void {
 
 function screen(title: string, text: string, error = false): void {
   root.replaceChildren(h('div', { class: 'screen' + (error ? ' err' : ''), role: error ? 'alert' : 'status' },
-    h('h1', {}, title), h('p', {}, text)));
+    h('img', { src: '/icon.svg', alt: '', width: '44', height: '44' }), h('h1', {}, title), h('p', {}, text)));
 }
 
 async function boot(): Promise<void> {
   screen('Striem', 'Loading…');
+  let desktop: Desktop | null = null;
   for (let delay = 400; ; delay = Math.min(delay * 1.5, 3000)) {
     let ready: Awaited<ReturnType<typeof readiness>>;
     try {
@@ -60,7 +72,16 @@ async function boot(): Promise<void> {
     }
     if (accessDenied) return;
     if (ready.challengeName) document.title = `${ready.challengeName} · Striem`;
+    if (ready.desktop) {
+      desktop ??= await import('./desktop');
+      desktop.opened(ready.desktop);
+    }
     if (ready.status === 'ok') break;
+    if (desktop && ready.status === 'empty') {
+      await desktop.droppable;
+      desktop.welcome(root);
+      return void desktop.connect();
+    }
     if (ready.status === 'error') {
       screen(ready.challengeName || 'Striem', `The deployment could not load: ${ready.error ?? 'unknown error'}`, true);
       return;
@@ -70,19 +91,23 @@ async function boot(): Promise<void> {
   }
   try {
     const [schema, state] = await Promise.all([api.schema(), api.questions()]);
-    start(schema, state);
+    start(schema, state, desktop);
+    void desktop?.connect();
   } catch (e) {
     if (!accessDenied) screen('Striem', e instanceof Error ? e.message : 'Could not load.', true);
   }
 }
 
-function start(schema: Schema, initial: ChallengeState): void {
-  const key = (k: string) => `${schema.challengeName}.${k}`;
+function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null): void {
+  // A desktop workspace can be renamed.
+  const key = (k: string) => `${desktop?.scope() ?? schema.challengeName}.${k}`;
   let timeRange: TimeRange | null = store.get<TimeRange | null>(key('range'), null);
   let running: AbortController | null = null;
   // The query whose results are on screen, and the one now running.
   let shown: Tracked | null = null;
   let pending: Tracked | null = null;
+  // What the desktop application would export.
+  let exportable: import('./desktop').Shown | null = null;
   let generation = 0;
   let cursor = '';
   let message: Node | string = '';
@@ -90,28 +115,35 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   // Top line.
   const taskButton = h('button', { type: 'button', class: 'btn task', 'aria-haspopup': 'true' });
-  const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, '⚑ Flag');
+  const flagButton = h('button', { type: 'button', class: 'flagpill', title: 'Show the flag', onclick: () => tasks.showFlag() }, icon('flag'), 'Flag');
   const rangeButton = menuButton('', { class: 'btn range', title: 'Time range (or drag across the histogram)' }, () => rangeItems());
   const top = h('header', { class: 'top' },
     h('div', { class: 'title' }, h('img', { src: '/icon.svg', alt: '', width: '24', height: '24' }),
-      h('span', { class: 'name', title: schema.challengeName }, schema.challengeName)),
+      desktop ? desktop.title() : h('span', { class: 'name', title: schema.challengeName }, schema.challengeName)),
     h('button', { type: 'button', class: 'search', title: 'Search tables, fields, queries and actions (Ctrl+K)', onclick: () => palette.open() },
       h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
-    h('div', { class: 'tools' }, flagButton, taskButton, menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
+    h('div', { class: 'tools' }, flagButton,
+      // The desktop application has files where a deployment has tasks.
+      desktop ? desktop.filesButton() : taskButton,
+      menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
   // While a query runs, the Run button stops it.
-  const runButton = h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, '▶ Run');
+  const runButton = h('button', { type: 'button', class: 'btn primary run', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, icon('play'), 'Run');
   let busy = false;
   const setBusy = (on: boolean) => {
     busy = on;
     main.classList.toggle('busy', on);
-    runButton.textContent = on ? '■ Stop' : '▶ Run';
+    runButton.replaceChildren(icon(on ? 'stop' : 'play'), on ? 'Stop' : 'Run');
     runButton.title = on ? 'Stop the running query (Esc)' : 'Run the query under the cursor (Ctrl+Enter)';
   };
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
     runButton,
     rangeButton, h('span', { class: 'fill' }),
-    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
-    h('button', { type: 'button', class: 'btn', title: 'Copy a link to the query under the cursor and its time range', onclick: () => share() }, 'Copy link'));
+    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor under a name', onclick: () => saveQuery() }, 'Save'),
+    desktop?.exportButton(() => exportable, m => {
+      clearTimeout(flash);
+      setMessage(m);
+    }),
+    !desktop && h('button', { type: 'button', class: 'btn', title: 'Copy a link to the query under the cursor and its time range', onclick: () => share() }, 'Copy link'));
 
   // Status line.
   const statusLeft = h('span', { class: 'smsg', role: 'status', 'aria-live': 'polite' });
@@ -162,14 +194,14 @@ function start(schema: Schema, initial: ChallengeState): void {
   const rail = new Rail(schema, {
     openTable: name => openQuery(`${kqlName(name)}\n| take 100`, false),
     insert: text => editor?.insert(text),
-    queries: () => ({ saved: hunts(), recent: store.get<string[]>(key('history'), []) }),
+    queries: () => ({ saved: saved(), recent: store.get<string[]>(key('history'), []) }),
     openQuery: q => openQuery(q),
-    deleteSaved: q => store.set(key('hunts'), hunts().filter(y => y.query !== q)),
+    savedMenu: q => [{ label: 'Rename…', run: () => renameSaved(q) }, { label: 'Delete', run: () => deleteSaved(q) }],
     topValues: (table, by) => topValues(kqlName(table.name), by),
     keys: nestedKeys,
   });
   const body = h('div', { class: 'body' }, rail.el, main, inspector.el);
-  const palette = new Palette(commands);
+  const palette = new Palette(commands, desktop ? 'Tables, fields, queries, actions…' : 'Tables, fields, queries, tasks, actions…');
   root.replaceChildren(h('div', { class: 'app' }, top, tasks.el, body, status, palette.el));
 
   const railOpen = store.get('rail', true);
@@ -182,8 +214,9 @@ function start(schema: Schema, initial: ChallengeState): void {
     if (pendingDoc !== null) store.set(key('doc'), pendingDoc);
   });
   const firstTable = schema.tables[0]?.name;
+  const firstQuery = firstTable ? `${kqlName(firstTable)}\n| take 100` : 'print "hello"';
   const ed = new Editor(editorWrap, {
-    doc: store.get(key('doc'), firstTable ? `${kqlName(firstTable)}\n| take 100` : 'print "hello"'),
+    doc: store.get(key('doc'), firstQuery),
     schema: () => schema,
     onRun: block => void run(block),
     onChange: doc => {
@@ -275,7 +308,7 @@ function start(schema: Schema, initial: ChallengeState): void {
 
   function renderRange(): void {
     const text = `Time range: ${timeRange ? `${short(timeRange.start)} – ${short(timeRange.end)}` : 'All time'}`;
-    rangeButton.textContent = text;
+    rangeButton.querySelector('.blabel')!.textContent = text;
     rangeButton.title = `${text} (or drag across the histogram)`;
     rangeButton.classList.toggle('on', !!timeRange);
   }
@@ -292,14 +325,38 @@ function start(schema: Schema, initial: ChallengeState): void {
     if (hasCode(block.text)) void run(block);
   }
 
-  /** Opens a query as a new block at the end of the editor and runs it. */
-  /** Appends text as a new query and puts the cursor at its end; runs it
-   * unless run is false, as for tables, which the player usually refines first. */
+  /** Shows a saved or recent query, or a table's rows. It goes to the query
+   * if the editor has it, takes the place of one opened this way and not
+   * edited since, and otherwise goes below what the player wrote. Runs it
+   * unless run is false, as for tables, which are usually refined first. */
   function openQuery(text: string, run = true): void {
+    const same = blocks(ed.text).find(b => b.text.trim() === text.trim());
+    const here = blockAt(ed.text, ed.view.state.selection.main.head);
+    const opened = store.get<string[]>(key('opened'), [firstQuery]);
+    if (same) {
+      ed.view.dispatch({ selection: { anchor: same.to }, scrollIntoView: true });
+    } else {
+      store.set(key('opened'), [text, ...opened.filter(x => x !== text)].slice(0, 20));
+      if (!here.text.trim() || !opened.includes(here.text)) return addQuery(text, run);
+      ed.view.dispatch({
+        changes: { from: here.from, to: here.to, insert: text },
+        // Its own step to undo, however fast the clicks.
+        annotations: isolateHistory.of('full'),
+        selection: { anchor: here.from + text.length },
+        scrollIntoView: true,
+      });
+    }
+    ed.focus();
+    if (run) ed.runCurrent();
+  }
+
+  /** Adds a query at the end of the editor, with the cursor at its end. */
+  function addQuery(text: string, run = true): void {
     const doc = ed.text;
     const prefix = doc.trim() ? (doc.endsWith('\n\n') ? '' : doc.endsWith('\n') ? '\n' : '\n\n') : '';
     const from = doc.trim() ? doc.length + prefix.length : 0;
     ed.view.dispatch({
+      annotations: isolateHistory.of('full'),
       changes: doc.trim() ? { from: doc.length, insert: prefix + text } : { from: 0, to: doc.length, insert: text },
       selection: { anchor: from + text.length },
       scrollIntoView: true,
@@ -343,7 +400,7 @@ function start(schema: Schema, initial: ChallengeState): void {
     const base = query.trim().replace(/\s*\|\s*(take|limit)\s+\d+$/i, '');
     // A key named count_ would take the count's name and the sort.
     const n = by.split('=')[0].trim().toLowerCase() === 'count_' ? 'rows' : 'count_';
-    openQuery(`${base}\n| summarize ${n} = count() by ${by}\n| sort by ${n} desc`);
+    addQuery(`${base}\n| summarize ${n} = count() by ${by}\n| sort by ${n} desc`);
   }
 
   /** Adds a clause to the query whose results are shown and runs it. */
@@ -365,10 +422,12 @@ function start(schema: Schema, initial: ChallengeState): void {
     };
     setMessage('Running…');
     setBusy(true);
+    const ran = { query: block.text, timeRange, at: new Date().toISOString() };
     try {
       const result = await api.query(block.text, timeRange, controller.signal);
       if (gen !== generation) return;
       show();
+      exportable = ran;
       results.set(result);
       remember(block.text);
       const parts = [`${count(result.rowCount)} row${result.rowCount === 1 ? '' : 's'}`, `${result.durationMs} ms`];
@@ -384,6 +443,7 @@ function start(schema: Schema, initial: ChallengeState): void {
       if (gen !== generation || controller.signal.aborted) return;
       const text = e instanceof Error ? e.message : 'The query failed.';
       show();
+      exportable = null;
       // An edit made meanwhile may have moved the query, or changed it.
       const now = ed.unedited(tracked);
       if (now && e instanceof APIError && e.position) ed.showDiagnostic(diagnosticFor(now, e));
@@ -447,12 +507,35 @@ function start(schema: Schema, initial: ChallengeState): void {
     rail.refreshQueries();
   }
 
-  function saveHunt(): void {
+  /** Saves the query under a name of its own. */
+  function saveQuery(): void {
     const query = ed.current().text.trim();
-    if (!query) return;
-    const name = query.replace(/\s*\n\s*/g, ' ').slice(0, 80);
-    store.set(key('hunts'), [{ name, query }, ...hunts().filter(x => x.query !== query)]);
-    say('Saved. Find it under Queries in the left rail.');
+    if (!query) return say('There is no query under the cursor to save.');
+    const known = saved().find(x => x.query === query);
+    ask('Query name', 'Save query', '', 'Save', known?.name ?? oneLine(query).slice(0, 80), (text, replace) => {
+      const name = queryName(text);
+      if (!replace && known?.name !== name && saved().some(x => x.name === name)) throw new InUse(`Another query is named ${name}.`);
+      setSaved([{ name, query }, ...saved().filter(x => x.name !== name)]);
+      say('Saved. Find it under Queries in the left rail.');
+    });
+  }
+
+  function renameSaved(q: SavedQuery): void {
+    ask('Query name', 'Rename query', '', 'Rename', q.name, text => {
+      const name = queryName(text);
+      if (name !== q.name && saved().some(x => x.name === name)) throw new Error(`Another query is named ${name}.`);
+      setSaved(saved().map(x => x.name === q.name && x.query === q.query ? { name, query: q.query } : x));
+    });
+  }
+
+  function deleteSaved(q: SavedQuery): void {
+    setSaved(saved().filter(x => x.name !== q.name || x.query !== q.query));
+    say(`Deleted ${q.name}.`);
+  }
+
+  function setSaved(all: SavedQuery[]): void {
+    // The key is from when they were called hunts.
+    store.set(key('hunts'), all);
     rail.refreshQueries();
   }
 
@@ -468,7 +551,7 @@ function start(schema: Schema, initial: ChallengeState): void {
    * link must not spend the player's queries. */
   function openShared(s: Shared): void {
     setRange(s.range, false);
-    openQuery(s.query, false);
+    addQuery(s.query, false);
     setMessage('Shared query added. Ctrl+Enter runs it.');
   }
 
@@ -509,17 +592,25 @@ function start(schema: Schema, initial: ChallengeState): void {
     ];
   }
 
-  function hunts(): Hunt[] {
-    return store.get<Hunt[]>(key('hunts'), []);
+  function saved(): SavedQuery[] {
+    return store.get<SavedQuery[]>(key('hunts'), []);
   }
 
   function commands(): Command[] {
     const out: Command[] = [];
     const action = (label: string, run: () => void, detail?: string) => out.push({ group: 'Actions', label, run, detail });
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
-    action('Save query as hunt', saveHunt);
-    action('Copy link to query', share);
-    action('Open tasks', () => tasks.open(), 't');
+    action('Save query…', saveQuery);
+    if (desktop) {
+      action('Add files', () => void desktop.pick());
+      action('Change or remove files', () => void desktop.manage());
+      action('New workspace', desktop.create);
+      action('Rename workspace', desktop.rename);
+      action('Close workspace', () => void desktop.shut());
+    } else {
+      action('Copy link to query', share);
+      action('Open tasks', () => tasks.open(), 't');
+    }
     action('Toggle rail', toggleRail, 'Ctrl+B');
     const theme = store.get('theme', 'auto');
     action(`Theme: ${theme === 'auto' ? 'dark' : theme === 'dark' ? 'light' : 'follow system'}`, () => {
@@ -537,22 +628,20 @@ function start(schema: Schema, initial: ChallengeState): void {
     action('Focus editor', () => ed.focus(), 'Alt+1');
     action('Focus results', () => results.focus(), 'Alt+2');
     for (const x of rangeItems()) {
-      if (x !== 'separator' && x.detail) out.push({ group: 'Time', label: `time: ${x.label.toLowerCase()}`, detail: x.detail, run: x.run });
+      if (x !== 'separator' && x.detail) out.push({ group: 'Time', label: x.label, detail: x.detail, run: x.run });
     }
-    out.push({ group: 'Time', label: 'time: all', run: () => setRange(null, true), detail: timeRange ? 'clear the range' : 'current' });
+    out.push({ group: 'Time', label: 'All time', run: () => setRange(null, true), detail: timeRange ? 'clear the range' : 'current' });
     for (const t of schema.tables) {
       out.push({ group: 'Tables', label: t.name, detail: `${count(t.rows)} rows`, run: () => openQuery(`${kqlName(t.name)}\n| take 100`, false) });
     }
     for (const q of tasks.state?.questions ?? []) out.push({ group: 'Tasks', label: q.title, detail: q.solved ? 'solved' : 'task', run: () => tasks.open(q.id) });
-    for (const x of hunts()) {
-      out.push({ group: 'Hunts', label: x.name, detail: 'saved', run: () => openQuery(x.query) });
-      out.push({ group: 'Hunts', label: `delete: ${x.name}`, detail: 'saved', run: () => {
-        store.set(key('hunts'), hunts().filter(y => y.query !== x.query));
-        rail.refreshQueries();
-      } });
+    for (const x of saved()) {
+      out.push({ group: 'Queries', label: x.name, detail: 'saved', run: () => openQuery(x.query) });
+      out.push({ group: 'Queries', label: `Rename ${x.name}…`, detail: 'saved', run: () => renameSaved(x) });
+      out.push({ group: 'Queries', label: `Delete ${x.name}`, detail: 'saved', run: () => deleteSaved(x) });
     }
     for (const q of store.get<string[]>(key('history'), [])) {
-      out.push({ group: 'Hunts', label: q.replace(/\s*\n\s*/g, ' ').slice(0, 100), detail: 'recent', run: () => openQuery(q) });
+      out.push({ group: 'Queries', label: oneLine(q).slice(0, 100), detail: 'recent', run: () => openQuery(q) });
     }
     for (const t of schema.tables) {
       for (const c of t.columns) out.push({ group: 'Fields', label: `${t.name}.${c.name}`, detail: c.type, run: () => ed.insert(kqlName(c.name)) });
@@ -566,6 +655,8 @@ function start(schema: Schema, initial: ChallengeState): void {
   }
 
   window.addEventListener('keydown', e => {
+    // A dialog has the window to itself.
+    if (document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
@@ -591,7 +682,7 @@ function start(schema: Schema, initial: ChallengeState): void {
       return;
     }
     if (palette.isOpen || mod || e.altKey || typing(e)) return;
-    if (e.key === 't') {
+    if (e.key === 't' && !desktop) {
       e.preventDefault();
       tasks.toggle();
     } else if (e.key === '/') {

@@ -19,6 +19,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+/** A small symbol, drawn by the style sheet: the fonts lack them, and what a
+ * system puts in their place differs in size and height. */
+export function icon(name: 'play' | 'stop' | 'right' | 'down' | 'check' | 'flag' | 'dots'): HTMLElement {
+  return h('i', { class: `i i-${name}`, 'aria-hidden': 'true' });
+}
+
 export function append(el: Node, ...children: Child[]): void {
   for (const child of children) {
     if (child === null || child === undefined || child === false) continue;
@@ -85,5 +91,9 @@ export const store = {
     } catch {
       // Storage is full or disabled; the setting lasts this session only.
     }
+  },
+  /** Removes every setting whose key starts with prefix. */
+  drop(prefix: string): void {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(storagePrefix + prefix)) localStorage.removeItem(k);
   },
 };

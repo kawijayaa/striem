@@ -121,8 +121,8 @@ func readMeta(dir string) (Meta, error) {
 }
 
 // openFile maps a segment file, checking its size.
-func (m Meta) openFile(dir, name string) ([]byte, error) {
-	want, ok := m.Files[name]
+func (s *Segment) openFile(dir, name string) ([]byte, error) {
+	want, ok := s.Meta.Files[name]
 	if !ok {
 		return nil, fmt.Errorf("segment metadata does not list %s", name)
 	}
@@ -130,6 +130,7 @@ func (m Meta) openFile(dir, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.mapped = append(s.mapped, data)
 	if int64(len(data)) != want.Size {
 		return nil, fmt.Errorf("segment file %s has %d bytes, expected %d", name, len(data), want.Size)
 	}

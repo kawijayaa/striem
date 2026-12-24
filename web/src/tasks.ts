@@ -1,7 +1,7 @@
 // The task drawer: questions, the answer field, cooldowns and the flag.
 
 import { api, APIError, type ChallengeState, type Question } from './api';
-import { h } from './dom';
+import { h, icon } from './dom';
 
 export class Tasks {
   readonly el: HTMLElement;
@@ -88,7 +88,7 @@ export class Tasks {
       const item = h('button', {
         class: 'titem' + (q.id === this.current ? ' active' : '') + (q.solved ? ' solved' : ''), role: 'option',
         'aria-selected': String(q.id === this.current), type: 'button',
-      }, h('span', { class: 'tmark', 'aria-label': q.solved ? 'solved' : 'unsolved' }, q.solved ? '✓' : String(i + 1)), q.title);
+      }, h('span', { class: 'tmark', 'aria-label': q.solved ? 'solved' : 'unsolved' }, q.solved ? icon('check') : String(i + 1)), q.title);
       item.addEventListener('click', () => {
         this.current = q.id;
         this.render();
@@ -109,12 +109,12 @@ export class Tasks {
     if (q) {
       parts.push(h('h2', { class: 'ttitle' }, q.title), h('p', { class: 'tprompt' }, q.prompt));
       if (q.solved) {
-        parts.push(h('p', { class: 'tsolved' }, h('span', { class: 'ok' }, '✓ Solved'), q.answer ? ': ' : '', q.answer ? h('code', {}, q.answer) : ''));
+        parts.push(h('p', { class: 'tsolved' }, h('span', { class: 'ok' }, icon('check'), ' Solved'), q.answer ? ': ' : '', q.answer ? h('code', {}, q.answer) : ''));
       } else {
         const input = h('input', { type: 'text', class: 'tanswer', 'aria-label': `Answer to ${q.title}`, placeholder: 'Answer', spellcheck: 'false', autocomplete: 'off' });
         input.value = this.drafts.get(q.id) ?? '';
         input.addEventListener('input', () => this.drafts.set(q.id, input.value));
-        const submit = h('button', { type: 'submit', class: 'tsubmit' }, 'Submit');
+        const submit = h('button', { type: 'submit', class: 'btn tsubmit' }, 'Submit');
         const status = h('span', { class: 'tstatus', role: 'status', 'aria-live': 'polite' });
         const form = h('form', { class: 'tform' }, input, submit, status);
         form.addEventListener('submit', e => {
@@ -203,7 +203,7 @@ export class Tasks {
   }
 
   private nextButton(next: Question): HTMLElement {
-    const b = h('button', { type: 'button', class: 'link' }, 'Next task ▸');
+    const b = h('button', { type: 'button', class: 'link' }, 'Next task');
     b.addEventListener('click', () => this.open(next.id));
     return b;
   }

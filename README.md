@@ -31,12 +31,15 @@ Everything has a visible control; the keys are shortcuts.
   lines separate queries in one editor. A selection runs on its own. While a
   query runs, the button stops it.
 - **Time range**, or dragging across the histogram, limits every table.
-- **Save** keeps the query as a hunt in this browser, listed under
-  **Queries** on the left with the recent ones.
+- **Save** keeps the query under a name in this browser, listed under
+  **Queries** on the left with the recent ones. Saving under a name in use
+  offers to replace that query; `⋯` beside it renames or deletes it.
+  Clicking one, or a table, goes to that query if the editor has it, takes
+  the place of an opened query you have not edited, or is added below.
 - **Copy link** copies a link to the query and its time range for a teammate.
   Opening it adds the query to their editor without running it.
-- **The search field** (Ctrl+K) finds tables, fields, hunts, tasks and
-  actions.
+- **The search field** (Ctrl+K) finds tables, fields, queries, tasks
+  and actions.
 - **Tasks** (`t`) opens the questions; the flag appears there once all are
   solved.
 - **Settings** has the theme, vim keys and the version. Ctrl+B hides the
@@ -288,10 +291,32 @@ POST requests need `Content-Type: application/json` and
 `X-Striem-Request: 1`. Results come as `columns` and `rows` (arrays);
 integers beyond 2^53 are sent as strings.
 
+## Desktop
+
+`desktop/` is the workspace as an application: drop log files on its window
+and query them, with no manifest, server or network. The log files are only
+read. Build its packages for 64-bit Linux and Windows into `dist/`:
+
+```bash
+docker build -f desktop/Dockerfile --build-arg VERSION=2.2.0 -o dist .
+```
+
+- **Linux:** the AppImage needs GTK 4.10 and WebKitGTK 6.0 from the system,
+  as in Ubuntu 24.04, Debian 13 and Fedora 40 or later. It runs as it is.
+  `./Striem-*.AppImage --install` copies it to `~/.local/bin` and adds it to
+  the menu with its icon and file types; `--remove` undoes that.
+- **Windows:** the installer needs no administrator. Striem is offered under
+  "Open with" for log files. The window needs the WebView2 Runtime, which
+  Windows 11 and updated Windows 10 have.
+
+The packages are not signed, so Windows warns before it runs the installer.
+Removing Striem leaves its workspaces and imported copies.
+
 ## Test
 
 ```bash
 go test ./...
+(cd desktop && go test -tags production .)
 docker build -t striem . && tools/smoke.sh striem
 cd web && npm run build && npm run budget && npx playwright test
 python3 -I tools/diff/diff.py tools/diff/hunts.kql tools/diff/golden-v1.json http://127.0.0.1:8080
@@ -300,3 +325,10 @@ python3 -I tools/diff/diff.py tools/diff/hunts.kql tools/diff/golden-v1.json htt
 The last line compares 199 hunts against v1's recorded output over the local
 `testdata` deployment. `go test -fuzz FuzzRun ./internal/engine` fuzzes the
 evaluator; run fuzzers under a memory cap.
+
+## Licence
+
+[MIT](LICENSE). The fonts are under the SIL Open Font License, in
+`web/licenses/`, and the examples in `tools/docs-conformance/` come from
+Microsoft's documentation. The desktop packages carry the licences of
+everything they contain.

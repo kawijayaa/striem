@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Striem
+GenericName=Log Viewer
+Comment=Query log files with KQL
+Exec=striem-desktop %F
+Icon=io.github.kawijayaa.Striem
+Terminal=false
+Categories=System;Security;
+Keywords=log;KQL;Kusto;EVTX;Zeek;forensics;
+StartupWMClass=io.github.kawijayaa.Striem
+SingleMainWindow=true
+MimeType=application/x-ms-evtx;application/x-ndjson;application/json;text/csv;text/tab-separated-values;text/x-log;application/gzip;

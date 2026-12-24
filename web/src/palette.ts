@@ -1,4 +1,4 @@
-// The Ctrl+K palette: tables, fields, hunts, tasks and actions.
+// The Ctrl+K palette: tables, fields, queries, tasks and actions.
 
 import { h } from './dom';
 
@@ -13,10 +13,10 @@ export class Palette {
   private active = 0;
   private restore: HTMLElement | null = null;
 
-  constructor(private source: () => Command[]) {
+  constructor(private source: () => Command[], placeholder: string) {
     this.input = h('input', {
       class: 'pinput', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'plist',
-      'aria-autocomplete': 'list', 'aria-label': 'Command', placeholder: 'Tables, fields, hunts, tasks, actions…',
+      'aria-autocomplete': 'list', 'aria-label': 'Command', placeholder,
       spellcheck: 'false', autocomplete: 'off',
     });
     this.list = h('div', { class: 'plist', id: 'plist', role: 'listbox' });
@@ -31,6 +31,19 @@ export class Palette {
       e.preventDefault();
       const item = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null;
       if (item) this.choose(Number(item.dataset.i));
+    });
+    // Only when the mouse moves, not when the list scrolls under it.
+    this.list.addEventListener('mousemove', e => {
+      const item = (e.target as HTMLElement).closest('[data-i]') as HTMLElement | null;
+      if (!item || Number(item.dataset.i) === this.active) return;
+      const old = this.list.querySelector('.active');
+      old?.classList.remove('active');
+      old?.setAttribute('aria-selected', 'false');
+      old?.removeAttribute('id');
+      item.classList.add('active');
+      item.setAttribute('aria-selected', 'true');
+      item.id = 'popt-active';
+      this.active = Number(item.dataset.i);
     });
   }
 
@@ -79,7 +92,7 @@ export class Palette {
       nodes.push(h('div', {
         class: 'popt' + (i === this.active ? ' active' : ''), role: 'option', 'data-i': i,
         id: i === this.active ? 'popt-active' : false, 'aria-selected': String(i === this.active),
-      }, h('span', { class: 'plabel' }, c.label), h('span', { class: 'pdetail' }, c.detail ?? c.group)));
+      }, h('span', { class: 'plabel' }, c.label), h('span', { class: 'pdetail' }, c.detail ?? (this.input.value.trim() ? c.group : ''))));
     });
     if (!nodes.length) nodes.push(h('div', { class: 'pnone' }, 'No matches'));
     this.list.replaceChildren(...nodes);

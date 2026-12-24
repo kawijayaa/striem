@@ -29,6 +29,7 @@ func segment(t *testing.T, rows ...map[string]any) *store.Segment {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Close)
 	return s
 }
 

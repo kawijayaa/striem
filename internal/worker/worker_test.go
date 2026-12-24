@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func newPool(t *testing.T, workers int, memory int64) *Pool {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "m.yaml"), []byte("challengeName: T\ndatasets:\n  - {name: logs, table: Logs, path: logs.json, timestampPath: ts}\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "logs.json"), []byte(`{"ts":"2026-08-04T08:00:00Z","user":"alice"}`+"\n"), 0o644)
-	d, err := deploy.Load(context.Background(), filepath.Join(dir, "m.yaml"), deploy.Options{DataDir: filepath.Join(dir, "data")})
+	d, err := deploy.Load(context.Background(), filepath.Join(dir, "m.yaml"), deploy.Options{DataDir: filepath.Join(dir, "data"), SchemaOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,12 @@ func TestWorkerDeath(t *testing.T) {
 		w.kill()
 	}
 	p.mu.Unlock()
-	if r := <-done; r.Outcome != query.Memory {
+	want := query.Memory
+	if runtime.GOOS == "windows" {
+		// Nothing there kills processes for their memory.
+		want = query.Failed
+	}
+	if r := <-done; r.Outcome != want {
 		t.Errorf("%+v", r)
 	}
 	// The idle worker died too, which must not fail the next query.

@@ -1,14 +1,16 @@
 // Drop-down menus for the toolbar and top line: a button that opens a list
 // of actions under it. Arrow keys move, Enter or Space runs, Escape closes.
 
-import { h } from './dom';
+import { h, icon } from './dom';
 
 export type MenuItem = { label: string; detail?: string; checked?: boolean; run: () => void } | 'separator';
 
 let openMenu: { close: (refocus: boolean) => void } | null = null;
 
-export function menuButton(label: string, attrs: Record<string, string>, items: () => MenuItem[]): HTMLButtonElement {
-  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', ...attrs }, label) as HTMLButtonElement;
+/** With no label, the button shows dots and needs an aria-label. */
+export function menuButton(label: string | null, attrs: Record<string, string>, items: () => MenuItem[]): HTMLButtonElement {
+  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', ...attrs },
+    ...(label === null ? [icon('dots')] : [h('span', { class: 'blabel' }, label), icon('down')])) as HTMLButtonElement;
   button.addEventListener('click', () => {
     if (button.getAttribute('aria-expanded') === 'true') openMenu?.close(true);
     else open(button, items());
@@ -36,20 +38,23 @@ function open(button: HTMLButtonElement, items: MenuItem[]): void {
     const entry = h('button', {
       type: 'button', class: 'mitem', role: radio ? 'menuitemradio' : 'menuitem', tabindex: -1,
       'aria-checked': radio ? String(item.checked) : false,
-    }, h('span', { class: 'mcheck', 'aria-hidden': 'true' }, item.checked ? '✓' : ''), h('span', { class: 'mlabel' }, item.label),
+    }, h('span', { class: 'mcheck', 'aria-hidden': 'true' }, item.checked ? icon('check') : ''), h('span', { class: 'mlabel' }, item.label),
     item.detail ? h('span', { class: 'mdetail' }, item.detail) : '') as HTMLButtonElement;
     entry.addEventListener('click', () => {
       close(true);
       item.run();
     });
     if (item.checked && first < 0) first = entries.length;
+    // The mouse moves the focus, so only one item is ever highlighted.
+    entry.addEventListener('mousemove', () => entry.focus());
     entries.push(entry);
     menu.append(entry);
   }
   const r = button.getBoundingClientRect();
   menu.style.top = `${r.bottom + 4}px`;
   document.body.append(menu);
-  const left = Math.min(r.left, window.innerWidth - menu.offsetWidth - 8);
+  // One that would leave the window lines up with the button's other end.
+  const left = r.left + menu.offsetWidth + 8 > window.innerWidth ? r.right - menu.offsetWidth : r.left;
   menu.style.left = `${Math.max(8, left)}px`;
   button.setAttribute('aria-expanded', 'true');
 
