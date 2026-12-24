@@ -15,7 +15,7 @@
   const post = (path, body, headers = { 'X-Striem-Request': '1' }) =>
     fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
   const status = () => document.querySelector('.status .smsg')?.textContent ?? '';
-  const dialog = () => document.querySelector('dialog.import');
+  const dialog = () => document.querySelector('dialog.dialog');
   const press = text => [...dialog().querySelectorAll('button')].find(b => b.textContent === text).click();
   const settings = () => Object.fromEntries([...dialog().querySelectorAll('[name]')].map(x => [x.name, x.value]));
   const drop = async file => {
@@ -80,8 +80,11 @@
       [...document.querySelectorAll('.top .btn')].find(b => b.textContent.startsWith('Files')).click();
       report.freed += (await until('the files', () => dialog()?.querySelectorAll('.ifile')[1])).textContent;
       press('Cancel');
-      // Save a hunt here, then make another workspace.
+      // Save a query here, then make another workspace.
       click('.toolbar button', 'Save');
+      dialog().querySelector('input').value = 'First five';
+      press('Save');
+      await until('the query to be saved', () => !dialog());
       report.hunts = [await queries()];
       report.name = document.querySelector('.top .name').textContent;
       document.querySelector('.top .name').click();

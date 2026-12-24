@@ -5,6 +5,19 @@ import { StreamLanguage, type StringStream } from '@codemirror/language';
 /** One query in an editor holding several, separated by blank lines. */
 export type Block = { text: string; from: number; to: number };
 
+/** Every query of the text, as blockAt finds them. */
+export function blocks(doc: string): Block[] {
+  const all: Block[] = [];
+  for (let at = 0; at <= doc.length;) {
+    const b = blockAt(doc, at);
+    if (b.text.trim() && b.from !== all.at(-1)?.from) all.push(b);
+    const next = doc.indexOf('\n', Math.max(at, b.to));
+    if (next < 0) break;
+    at = next + 1;
+  }
+  return all;
+}
+
 /**
  * blockAt returns the query under position, as Sentinel runs it: blank
  * lines separate queries. On a blank line it takes the nearest query above,

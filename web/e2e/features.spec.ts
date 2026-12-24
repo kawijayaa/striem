@@ -205,7 +205,8 @@ test('menus, saved queries and top values work without the palette', async ({ pa
   await page.getByRole('menuitemradio', { name: /All time/ }).click();
   await expect(page.locator('.toolbar .range')).toHaveText('Time range: All time');
   // Save, then reopen from the Queries tab.
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await page.getByRole('tab', { name: 'Queries' }).click();
   await expect(page.getByRole('list', { name: 'Saved queries' }).locator('.ritem')).toHaveCount(1);
   await expect(page.getByRole('list', { name: 'Recent queries' }).locator('.ritem').first()).toBeVisible();
@@ -213,7 +214,8 @@ test('menus, saved queries and top values work without the palette', async ({ pa
   const row = page.getByRole('list', { name: 'Saved queries' }).locator('.rrow');
   await row.hover();
   expect(await row.evaluate(el => [getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)', el.clientWidth === el.closest('.rail')!.clientWidth])).toEqual([true, true]);
-  await hoverClick(page, /^Delete /);
+  await hoverClick(page, /^Actions for /);
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expect(page.getByRole('list', { name: 'Saved queries' })).toHaveCount(0);
   // Top values from a rail field count over the whole table.
   await page.getByRole('tab', { name: 'Schema' }).click();
@@ -457,4 +459,90 @@ test('a session that ends offers to sign in again', async ({ page }) => {
   await page.unroute('**/api/query');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.locator('.status .smsg')).toHaveText(/^3 rows ·/);
+});
+
+test('saved queries have names, which can be changed and reused', async ({ page }) => {
+  await open(page);
+  const names = page.getByRole('list', { name: 'Saved queries' }).locator('.rname');
+  const dialog = page.getByRole('dialog');
+  const save = async (query: string, name: string) => {
+    await setQuery(page, query);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Query name' }).fill(name);
+    await page.keyboard.press('Enter');
+  };
+  await page.getByRole('tab', { name: 'Queries' }).click();
+  await save('Events | take 1', '  ');
+  await expect(dialog.getByRole('alert')).toHaveText('Give the query a name.');
+  await dialog.getByRole('textbox').fill('One event');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await save('Events | take 2', 'Two events');
+  await expect(names).toHaveText(['Two events', 'One event']);
+  await expect(page.locator('.rquery')).toHaveText(['Events | take 2', 'Events | take 1']);
+
+  // A name in use is replaced only when asked again.
+  await save('Events | take 3', 'One event');
+  await expect(dialog.getByRole('alert')).toHaveText('Another query is named One event.');
+  await dialog.getByRole('button', { name: 'Replace' }).click();
+  await expect(names).toHaveText(['One event', 'Two events']);
+  await expect(page.getByRole('button', { name: /^One event/ })).toHaveAttribute('title', 'Events | take 3');
+
+  // Renaming never replaces, and Escape leaves things as they were.
+  await hoverClick(page, 'Actions for One event');
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await dialog.getByRole('textbox').fill('Two events');
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('alert')).toHaveText('Another query is named Two events.');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await hoverClick(page, 'Actions for One event');
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await dialog.getByRole('textbox').fill('Three events');
+  await page.keyboard.press('Enter');
+  await expect(names).toHaveText(['Three events', 'Two events']);
+
+  // Names are kept, and Ctrl+K finds them.
+  await page.reload();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('three events');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.cm-content')).toContainText('Events | take 3');
+});
+
+test('opening tables and queries does not pile them up', async ({ page }) => {
+  await open(page);
+  const lines = page.locator('.cm-line');
+  const table = (name: string) => page.locator('.rail .ritem', { hasText: name }).first().click();
+  // One that was only opened gives way to the next.
+  await table('Telemetry');
+  await expect(lines).toHaveText(['Telemetry', '| take 100']);
+  await table('Events');
+  await expect(lines).toHaveText(['Events', '| take 100']);
+  // It comes back with one undo.
+  await page.keyboard.press('Control+z');
+  await expect(lines).toHaveText(['Telemetry', '| take 100']);
+
+  // One that was edited stays, and the next goes below it.
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('0');
+  await table('Events');
+  await expect(lines).toHaveText(['Telemetry', '| take 1000', '', 'Events', '| take 100']);
+  await table('Telemetry');
+  await expect(lines).toHaveText(['Telemetry', '| take 1000', '', 'Telemetry', '| take 100']);
+
+  // One the editor has is gone to, not added again, and a query is run.
+  await page.keyboard.press('Control+Home');
+  await table('Telemetry');
+  await expect(lines).toHaveCount(5);
+  await expect(page.locator('.spos')).toHaveText('Ln 5, Col 11');
+  await setQuery(page, 'Telemetry | count');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('.status .smsg')).toHaveText(/^1 row ·/);
+  await setQuery(page, 'Telemetry | count\n\nprint 1, 2');
+  await page.getByRole('tab', { name: 'Queries' }).click();
+  await page.getByRole('list', { name: 'Recent queries' }).locator('.ritem').first().click();
+  await expect(lines).toHaveCount(3);
+  await expect(page.locator('.spos')).toHaveText('Ln 1, Col 18');
+  await expect(page.locator('.ghead .hname')).toHaveText(['Count']);
 });

@@ -1,8 +1,9 @@
 // The left rail, with two tabs: Schema (tables with row counts, then the
-// current table's fields) and Queries (saved hunts and recent queries).
+// current table's fields) and Queries (saved and recent).
 
 import type { Schema, TableInfo } from './api';
 import { h, icon } from './dom';
+import { menuButton, type MenuItem } from './menu';
 import { count, kqlName, kqlPath } from './format';
 
 const typeLetter: Record<string, string> = {
@@ -38,7 +39,8 @@ export class Rail {
     keys: (table: string, path: string) => Promise<NestedKey[]>;
     queries: () => { saved: SavedQuery[]; recent: string[] };
     openQuery: (query: string) => void;
-    deleteSaved: (query: string) => void;
+    /** What can be done with a saved query. */
+    savedMenu: (saved: SavedQuery) => MenuItem[];
   }) {
     this.tables = h('ul', { class: 'rtables', 'aria-label': 'Tables' });
     this.fieldHead = h('div', { class: 'rhead' });
@@ -72,25 +74,19 @@ export class Rail {
 
   private renderQueries(): void {
     const { saved, recent } = this.actions.queries();
-    const item = (label: string, query: string, remove?: () => void) => {
-      const b = h('button', { type: 'button', class: 'ritem query', title: query }, h('span', { class: 'rname' }, label));
-      b.addEventListener('click', () => this.actions.openQuery(query));
-      const row = h('div', { class: 'rrow' }, b);
-      const li = h('li', { class: 'rfield' }, row);
-      if (remove) {
-        const x = h('button', { type: 'button', class: 'rtop', title: `Delete ${label}`, 'aria-label': `Delete ${label}` }, 'Delete');
-        x.addEventListener('click', () => {
-          remove();
-          this.renderQueries();
-        });
-        row.append(x);
-      }
-      return li;
-    };
     const oneLine = (q: string) => q.replace(/\s*\n\s*/g, ' ');
+    // A saved query shows its text under its name, unless that is its name.
+    const item = (label: string, query: string, more?: HTMLElement) => {
+      const text = more && oneLine(query);
+      const b = h('button', { type: 'button', class: 'ritem query', title: query }, h('span', { class: 'rname' }, label),
+        text && !text.startsWith(label) && h('span', { class: 'rquery' }, text));
+      b.addEventListener('click', () => this.actions.openQuery(query));
+      return h('li', { class: 'rfield' }, h('div', { class: 'rrow' }, b, more));
+    };
     this.queriesView.replaceChildren(
       h('div', { class: 'rhead' }, 'Saved'),
-      saved.length ? h('ul', { 'aria-label': 'Saved queries' }, ...saved.map(x => item(x.name, x.query, () => this.actions.deleteSaved(x.query))))
+      saved.length ? h('ul', { 'aria-label': 'Saved queries' }, ...saved.map(x => item(x.name, x.query,
+        menuButton(null, { class: 'rmore', title: `Actions for ${x.name}`, 'aria-label': `Actions for ${x.name}` }, () => this.actions.savedMenu(x)))))
         : h('p', { class: 'rnone' }, 'Save a query with the Save button.'),
       h('div', { class: 'rhead' }, 'Recent'),
       recent.length ? h('ul', { 'aria-label': 'Recent queries' }, ...recent.map(q => item(oneLine(q), q)))

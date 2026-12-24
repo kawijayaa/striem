@@ -1,3 +1,4 @@
+import { isolateHistory } from '@codemirror/commands';
 import './style.css';
 import { accessRequired, api, APIError, readiness, type ChallengeState, type QueryResult, type Schema, type TimeRange } from './api';
 import { copyText, h, icon, store, typing } from './dom';
@@ -6,9 +7,10 @@ import { count, kqlName } from './format';
 import { binTimes, Histogram, stepFor, stepLiteral } from './histogram';
 import { Inspector } from './inspector';
 import { menuButton, type MenuItem } from './menu';
-import { blockAt, type Block } from './kql';
+import { blockAt, blocks, type Block } from './kql';
+import { ask, InUse } from './ask';
 import { Palette, type Command } from './palette';
-import { Rail, type NestedKey } from './rail';
+import { Rail, type NestedKey, type SavedQuery } from './rail';
 import { Results, headHeight, rowHeight } from './results';
 import { shareLink, takeShared, type Shared } from './share';
 import { Tasks } from './tasks';
@@ -16,7 +18,13 @@ import { Tasks } from './tasks';
 /** The desktop application's own interface, when running in its window. */
 type Desktop = typeof import('./desktop');
 
-type Hunt = { name: string; query: string };
+const oneLine = (q: string) => q.replace(/\s*\n\s*/g, ' ');
+
+function queryName(text: string): string {
+  const name = text.trim();
+  if (!name) throw new Error('Give the query a name.');
+  return name;
+}
 
 /** An editor line, and the histogram with its margins, as in style.css. */
 const lineHeight = 26;
@@ -129,7 +137,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
   const toolbar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Query' },
     runButton,
     rangeButton, h('span', { class: 'fill' }),
-    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor as a hunt', onclick: () => saveHunt() }, 'Save'),
+    h('button', { type: 'button', class: 'btn', title: 'Save the query under the cursor under a name', onclick: () => saveQuery() }, 'Save'),
     desktop?.exportButton(() => exportable, m => {
       clearTimeout(flash);
       setMessage(m);
@@ -185,14 +193,14 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
   const rail = new Rail(schema, {
     openTable: name => openQuery(`${kqlName(name)}\n| take 100`, false),
     insert: text => editor?.insert(text),
-    queries: () => ({ saved: hunts(), recent: store.get<string[]>(key('history'), []) }),
+    queries: () => ({ saved: saved(), recent: store.get<string[]>(key('history'), []) }),
     openQuery: q => openQuery(q),
-    deleteSaved: q => store.set(key('hunts'), hunts().filter(y => y.query !== q)),
+    savedMenu: q => [{ label: 'Rename…', run: () => renameSaved(q) }, { label: 'Delete', run: () => deleteSaved(q) }],
     topValues: (table, by) => topValues(kqlName(table.name), by),
     keys: nestedKeys,
   });
   const body = h('div', { class: 'body' }, rail.el, main, inspector.el);
-  const palette = new Palette(commands, desktop ? 'Tables, fields, hunts, actions…' : 'Tables, fields, hunts, tasks, actions…');
+  const palette = new Palette(commands, desktop ? 'Tables, fields, queries, actions…' : 'Tables, fields, queries, tasks, actions…');
   root.replaceChildren(h('div', { class: 'app' }, top, tasks.el, body, status, palette.el));
 
   const railOpen = store.get('rail', true);
@@ -205,8 +213,9 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     if (pendingDoc !== null) store.set(key('doc'), pendingDoc);
   });
   const firstTable = schema.tables[0]?.name;
+  const firstQuery = firstTable ? `${kqlName(firstTable)}\n| take 100` : 'print "hello"';
   const ed = new Editor(editorWrap, {
-    doc: store.get(key('doc'), firstTable ? `${kqlName(firstTable)}\n| take 100` : 'print "hello"'),
+    doc: store.get(key('doc'), firstQuery),
     schema: () => schema,
     onRun: block => void run(block),
     onChange: doc => {
@@ -315,14 +324,38 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     if (hasCode(block.text)) void run(block);
   }
 
-  /** Opens a query as a new block at the end of the editor and runs it. */
-  /** Appends text as a new query and puts the cursor at its end; runs it
-   * unless run is false, as for tables, which the player usually refines first. */
+  /** Shows a saved or recent query, or a table's rows. It goes to the query
+   * if the editor has it, takes the place of one opened this way and not
+   * edited since, and otherwise goes below what the player wrote. Runs it
+   * unless run is false, as for tables, which are usually refined first. */
   function openQuery(text: string, run = true): void {
+    const same = blocks(ed.text).find(b => b.text.trim() === text.trim());
+    const here = blockAt(ed.text, ed.view.state.selection.main.head);
+    const opened = store.get<string[]>(key('opened'), [firstQuery]);
+    if (same) {
+      ed.view.dispatch({ selection: { anchor: same.to }, scrollIntoView: true });
+    } else {
+      store.set(key('opened'), [text, ...opened.filter(x => x !== text)].slice(0, 20));
+      if (!here.text.trim() || !opened.includes(here.text)) return addQuery(text, run);
+      ed.view.dispatch({
+        changes: { from: here.from, to: here.to, insert: text },
+        // Its own step to undo, however fast the clicks.
+        annotations: isolateHistory.of('full'),
+        selection: { anchor: here.from + text.length },
+        scrollIntoView: true,
+      });
+    }
+    ed.focus();
+    if (run) ed.runCurrent();
+  }
+
+  /** Adds a query at the end of the editor, with the cursor at its end. */
+  function addQuery(text: string, run = true): void {
     const doc = ed.text;
     const prefix = doc.trim() ? (doc.endsWith('\n\n') ? '' : doc.endsWith('\n') ? '\n' : '\n\n') : '';
     const from = doc.trim() ? doc.length + prefix.length : 0;
     ed.view.dispatch({
+      annotations: isolateHistory.of('full'),
       changes: doc.trim() ? { from: doc.length, insert: prefix + text } : { from: 0, to: doc.length, insert: text },
       selection: { anchor: from + text.length },
       scrollIntoView: true,
@@ -366,7 +399,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     const base = query.trim().replace(/\s*\|\s*(take|limit)\s+\d+$/i, '');
     // A key named count_ would take the count's name and the sort.
     const n = by.split('=')[0].trim().toLowerCase() === 'count_' ? 'rows' : 'count_';
-    openQuery(`${base}\n| summarize ${n} = count() by ${by}\n| sort by ${n} desc`);
+    addQuery(`${base}\n| summarize ${n} = count() by ${by}\n| sort by ${n} desc`);
   }
 
   /** Adds a clause to the query whose results are shown and runs it. */
@@ -473,12 +506,35 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     rail.refreshQueries();
   }
 
-  function saveHunt(): void {
+  /** Saves the query under a name of its own. */
+  function saveQuery(): void {
     const query = ed.current().text.trim();
-    if (!query) return;
-    const name = query.replace(/\s*\n\s*/g, ' ').slice(0, 80);
-    store.set(key('hunts'), [{ name, query }, ...hunts().filter(x => x.query !== query)]);
-    say('Saved. Find it under Queries in the left rail.');
+    if (!query) return say('There is no query under the cursor to save.');
+    const known = saved().find(x => x.query === query);
+    ask('Query name', 'Save query', '', 'Save', known?.name ?? oneLine(query).slice(0, 80), (text, replace) => {
+      const name = queryName(text);
+      if (!replace && known?.name !== name && saved().some(x => x.name === name)) throw new InUse(`Another query is named ${name}.`);
+      setSaved([{ name, query }, ...saved().filter(x => x.name !== name)]);
+      say('Saved. Find it under Queries in the left rail.');
+    });
+  }
+
+  function renameSaved(q: SavedQuery): void {
+    ask('Query name', 'Rename query', '', 'Rename', q.name, text => {
+      const name = queryName(text);
+      if (name !== q.name && saved().some(x => x.name === name)) throw new Error(`Another query is named ${name}.`);
+      setSaved(saved().map(x => x.name === q.name && x.query === q.query ? { name, query: q.query } : x));
+    });
+  }
+
+  function deleteSaved(q: SavedQuery): void {
+    setSaved(saved().filter(x => x.name !== q.name || x.query !== q.query));
+    say(`Deleted ${q.name}.`);
+  }
+
+  function setSaved(all: SavedQuery[]): void {
+    // The key is from when they were called hunts.
+    store.set(key('hunts'), all);
     rail.refreshQueries();
   }
 
@@ -494,7 +550,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
    * link must not spend the player's queries. */
   function openShared(s: Shared): void {
     setRange(s.range, false);
-    openQuery(s.query, false);
+    addQuery(s.query, false);
     setMessage('Shared query added. Ctrl+Enter runs it.');
   }
 
@@ -535,15 +591,15 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     ];
   }
 
-  function hunts(): Hunt[] {
-    return store.get<Hunt[]>(key('hunts'), []);
+  function saved(): SavedQuery[] {
+    return store.get<SavedQuery[]>(key('hunts'), []);
   }
 
   function commands(): Command[] {
     const out: Command[] = [];
     const action = (label: string, run: () => void, detail?: string) => out.push({ group: 'Actions', label, run, detail });
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
-    action('Save query as hunt', saveHunt);
+    action('Save query…', saveQuery);
     if (desktop) {
       action('Add files', () => void desktop.pick());
       action('Change or remove files', () => void desktop.manage());
@@ -578,15 +634,13 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
       out.push({ group: 'Tables', label: t.name, detail: `${count(t.rows)} rows`, run: () => openQuery(`${kqlName(t.name)}\n| take 100`, false) });
     }
     for (const q of tasks.state?.questions ?? []) out.push({ group: 'Tasks', label: q.title, detail: q.solved ? 'solved' : 'task', run: () => tasks.open(q.id) });
-    for (const x of hunts()) {
-      out.push({ group: 'Hunts', label: x.name, detail: 'saved', run: () => openQuery(x.query) });
-      out.push({ group: 'Hunts', label: `Delete ${x.name}`, detail: 'saved', run: () => {
-        store.set(key('hunts'), hunts().filter(y => y.query !== x.query));
-        rail.refreshQueries();
-      } });
+    for (const x of saved()) {
+      out.push({ group: 'Queries', label: x.name, detail: 'saved', run: () => openQuery(x.query) });
+      out.push({ group: 'Queries', label: `Rename ${x.name}…`, detail: 'saved', run: () => renameSaved(x) });
+      out.push({ group: 'Queries', label: `Delete ${x.name}`, detail: 'saved', run: () => deleteSaved(x) });
     }
     for (const q of store.get<string[]>(key('history'), [])) {
-      out.push({ group: 'Hunts', label: q.replace(/\s*\n\s*/g, ' ').slice(0, 100), detail: 'recent', run: () => openQuery(q) });
+      out.push({ group: 'Queries', label: oneLine(q).slice(0, 100), detail: 'recent', run: () => openQuery(q) });
     }
     for (const t of schema.tables) {
       for (const c of t.columns) out.push({ group: 'Fields', label: `${t.name}.${c.name}`, detail: c.type, run: () => ed.insert(kqlName(c.name)) });

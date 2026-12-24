@@ -216,7 +216,7 @@ func checkShell(t *testing.T, dir string, run int) {
 		t.Fatal(report.Error)
 	}
 	if report.Origin != "wails://localhost" {
-		t.Errorf("origin %q; saved hunts are tied to it", report.Origin)
+		t.Errorf("origin %q; saved queries are tied to it", report.Origin)
 	}
 	if !strings.Contains(report.Tables, "Signins") {
 		t.Errorf("tables: %q", report.Tables)
@@ -248,8 +248,8 @@ func checkShell(t *testing.T, dir string, run int) {
 	if want := fmt.Sprintf("Case %d", run); report.Created != want {
 		t.Errorf("new workspace %q, want %q", report.Created, want)
 	}
-	if h := report.Hunts; len(h) != 3 || !strings.Contains(h[0], "SavedSignins | take 5") || strings.Contains(h[1], "take 5") || !strings.Contains(h[2], "SavedSignins | take 5") {
-		t.Errorf("saved hunts of the first, second and first workspace: %q", h)
+	if h := report.Hunts; len(h) != 3 || !strings.Contains(h[0], "SavedFirst five") || strings.Contains(h[1], "First five") || !strings.Contains(h[2], "SavedFirst five") {
+		t.Errorf("saved queries of the first, second and first workspace: %q", h)
 	}
 	if !strings.HasPrefix(report.Note, "Nothing was freed") || !strings.Contains(report.Row, "Not imported") || report.Empty != report.Name {
 		t.Errorf("after freeing a workspace: %q, %q, %q", report.Note, report.Row, report.Empty)

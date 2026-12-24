@@ -1,4 +1,4 @@
-// The Ctrl+K palette: tables, fields, hunts, tasks and actions.
+// The Ctrl+K palette: tables, fields, queries, tasks and actions.
 
 import { h } from './dom';
 

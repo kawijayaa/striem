@@ -328,3 +328,18 @@ test('the controls of a bar have one height and sit on whole pixels', async ({ p
     expect(boxes[0][1], bar).toBe(34);
   }
 });
+
+test('text selected on the current line looks selected', async ({ page }) => {
+  await open(page);
+  await setQuery(page, 'Events | where host == "alpha"');
+  const line = (await page.locator('.cm-line').first().boundingBox())!;
+  // The top of the line, above the letters.
+  const clip = { x: line.x + 6, y: line.y + 2, width: 60, height: 3 };
+  const before = await page.screenshot({ clip });
+  await page.mouse.move(line.x + 2, line.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(line.x + 160, line.y + 12, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.cm-selectionBackground')).toHaveCount(1);
+  expect((await page.screenshot({ clip })).equals(before)).toBe(false);
+});

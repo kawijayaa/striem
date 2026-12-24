@@ -2,6 +2,7 @@
 // that opens files. Loaded only there.
 
 import './desktop.css';
+import { ask, messageOf } from './ask';
 import { APIError, request, type TimeRange } from './api';
 import { h, store } from './dom';
 import { count } from './format';
@@ -63,12 +64,6 @@ const formats: [string, string][] = [
 
 const post = <T>(path: string, body: unknown = {}) =>
   request<T>(`/api/desktop/${path}`, { method: 'POST', body: JSON.stringify(body) });
-
-/** An error as a sentence. One that starts with a file's name stays as it is. */
-const messageOf = (e: unknown) => {
-  const text = e instanceof Error ? e.message : 'Something went wrong.';
-  return /^[a-z]+[ ,;]/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
-};
 
 let chosen: Chosen[] = [];
 let current = 0;
@@ -162,13 +157,13 @@ async function listWorkspaces(el: HTMLElement, note = ''): Promise<void> {
         h('span', { class: 'ssize' }, w.stored ? size(w.stored) : w.paths.length ? 'Not imported' : '–'),
         h('span', { title: new Date(w.opened).toLocaleString() }, when(w.opened))),
       menuButton(null, { class: 'smore', title: `Actions for ${w.name}`, 'aria-label': `Actions for ${w.name}` }, () => [
-        { label: 'Rename…', run: () => ask(`Rename ${w.name}`, '', 'Rename', w.name, async name => {
+        { label: 'Rename…', run: () => ask('Workspace name', `Rename ${w.name}`, '', 'Rename', w.name, async name => {
           await post('workspaces/rename', { id: w.id, name });
           await listWorkspaces(el);
         }) },
         ...(w.stored ? [{ label: 'Free up space', detail: size(w.stored), run: () => void free(w, el) }] : []),
         'separator',
-        { label: 'Delete…', run: () => ask(`Delete ${w.name}?`, 'This deletes the workspace, its saved hunts and its imported copies. The log files stay where they are.', 'Delete', null, async () => {
+        { label: 'Delete…', run: () => ask('Workspace name', `Delete ${w.name}?`, 'This deletes the workspace, its saved queries and its imported copies. The log files stay where they are.', 'Delete', null, async () => {
           await post('workspaces/delete', { id: w.id });
           store.drop(`files.${w.id}.`);
           await listWorkspaces(el);
@@ -182,7 +177,7 @@ async function free(w: Workspace, el: HTMLElement): Promise<void> {
   try {
     const { freed } = await post<{ freed: number }>('workspaces/free', { id: w.id });
     const rest = w.stored - freed;
-    await listWorkspaces(el, `${freed ? `Freed ${size(freed)}.` : 'Nothing was freed yet.'}${rest > 0 ? ` ${freed ? size(rest) : 'The copy'} stays while another workspace uses it.` : ''} ${w.name} keeps its files and hunts, and can import them again.`);
+    await listWorkspaces(el, `${freed ? `Freed ${size(freed)}.` : 'Nothing was freed yet.'}${rest > 0 ? ` ${freed ? size(rest) : 'The copy'} stays while another workspace uses it.` : ''} ${w.name} keeps its files and queries, and can import them again.`);
   } catch (e) {
     fail(messageOf(e));
   }
@@ -203,14 +198,14 @@ async function enter(id: string): Promise<void> {
 }
 
 export function create(): void {
-  ask('New workspace', 'It has its own files and saved hunts.', 'Create', '', async name => {
+  ask('Workspace name', 'New workspace', 'It has its own files and saved queries.', 'Create', '', async name => {
     await post('workspaces/create', { name });
     location.reload();
   });
 }
 
 export function rename(): void {
-  ask(`Rename ${workspace.name}`, '', 'Rename', workspace.name, async name => {
+  ask('Workspace name', `Rename ${workspace.name}`, '', 'Rename', workspace.name, async name => {
     await post('workspaces/rename', { id: workspace.workspace, name });
     location.reload();
   });
@@ -226,34 +221,6 @@ export function title(): HTMLElement {
     { label: 'Rename…', run: rename },
     { label: 'All workspaces', detail: 'Delete, free up space', run: () => void shut() },
   ]);
-}
-
-/** Asks for a name, or only to go ahead if value is null. The dialog stays
- * open with the reason if act fails. */
-function ask(heading: string, text: string, action: string, value: string | null, act: (value: string) => Promise<void>): void {
-  const input = h('input', { name: 'name', maxlength: 80, 'aria-label': 'Workspace name', placeholder: 'Workspace name', autocomplete: 'off', spellcheck: 'false' });
-  input.value = value ?? '';
-  const error = h('p', { class: 'err', role: 'alert' });
-  const go = h('button', { class: 'btn primary' }, action);
-  const cancel = h('button', { type: 'button', class: 'btn', onclick: () => box.remove() }, 'Cancel');
-  const box = h('dialog', { class: 'import small', 'aria-labelledby': 'ask-title' }, h('form', { onsubmit: async e => {
-    e.preventDefault();
-    go.disabled = true;
-    try {
-      await act(input.value);
-      box.remove();
-    } catch (e) {
-      error.textContent = messageOf(e);
-      go.disabled = false;
-      if (value !== null) input.focus();
-    }
-  } } as Record<string, EventListener>, h('h2', { id: 'ask-title' }, heading), text && h('p', {}, text),
-  value !== null && h('div', { class: 'iname' }, input), error, h('footer', {}, cancel, go)));
-  box.addEventListener('cancel', () => box.remove());
-  document.body.append(box);
-  box.showModal();
-  if (value === null) cancel.focus();
-  else input.select();
 }
 
 /** The button that shows the open files, and whether records are missing. */
@@ -348,7 +315,7 @@ function show(previews: Preview[], always = false): void {
   if (added >= 0) current = added;
   current = Math.min(current, chosen.length - 1);
   if (!dialog) {
-    dialog = h('dialog', { class: 'import', 'aria-labelledby': 'import-title' });
+    dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'import-title' });
     dialog.addEventListener('cancel', e => {
       e.preventDefault();
       close();
@@ -373,7 +340,7 @@ function close(): void {
 
 function fail(text: string): void {
   if (!dialog) {
-    dialog = h('dialog', { class: 'import small', 'aria-labelledby': 'import-title' });
+    dialog = h('dialog', { class: 'dialog small', 'aria-labelledby': 'import-title' });
     dialog.addEventListener('cancel', e => {
       e.preventDefault();
       close();

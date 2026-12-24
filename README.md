@@ -31,12 +31,15 @@ Everything has a visible control; the keys are shortcuts.
   lines separate queries in one editor. A selection runs on its own. While a
   query runs, the button stops it.
 - **Time range**, or dragging across the histogram, limits every table.
-- **Save** keeps the query as a hunt in this browser, listed under
-  **Queries** on the left with the recent ones.
+- **Save** keeps the query under a name in this browser, listed under
+  **Queries** on the left with the recent ones. Saving under a name in use
+  offers to replace that query; `⋯` beside it renames or deletes it.
+  Clicking one, or a table, goes to that query if the editor has it, takes
+  the place of an opened query you have not edited, or is added below.
 - **Copy link** copies a link to the query and its time range for a teammate.
   Opening it adds the query to their editor without running it.
-- **The search field** (Ctrl+K) finds tables, fields, hunts, tasks and
-  actions.
+- **The search field** (Ctrl+K) finds tables, fields, queries, tasks
+  and actions.
 - **Tasks** (`t`) opens the questions; the flag appears there once all are
   solved.
 - **Settings** has the theme, vim keys and the version. Ctrl+B hides the

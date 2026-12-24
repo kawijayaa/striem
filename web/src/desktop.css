@@ -1,23 +1,10 @@
-.import{width:min(980px,92vw);max-height:88vh;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);box-shadow:0 8px 28px #0003;overflow:hidden}
-.import[open]{display:flex;flex-direction:column}
-.import.small{width:min(520px,92vw)}
-.import.small p{margin:0;padding:0 20px 20px}
-.import::backdrop{background:#0006}
-.import h2{margin:0;padding:18px 20px 14px;font-size:16px;font-weight:600}
-.import footer{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 20px;border-top:1px solid var(--line)}
 .ifail{flex:1;margin:0;max-height:6em;overflow:auto;overflow-wrap:anywhere;user-select:text}
 .ifail .btn{display:flex;margin-top:8px;color:var(--fg)}
-.import progress{flex:none;width:200px;accent-color:var(--accent)}
+.dialog progress{flex:none;width:200px;accent-color:var(--accent)}
 .istate{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2)}
 .ileft{margin-top:14px;font-size:13px}
 .ileft summary{cursor:pointer;font-weight:600}
 .ileft ul{max-height:160px;margin:8px 0 0;padding:0 0 0 20px;overflow:auto;color:var(--fg2);overflow-wrap:anywhere;user-select:text}
-.import.small .iname{padding:0 20px 20px}
-.import.small p:empty{display:none}
-.iname{display:flex;align-items:center;gap:12px;padding:0 20px 16px;color:var(--fg2);white-space:nowrap}
-.iname input{flex:1;max-width:420px;height:34px;padding:0 10px;border:1px solid var(--edge);border-radius:var(--r);background:var(--bg);color:var(--fg);font:14px var(--ui)}
-.import.small .iname input{max-width:none}
-.iname input::placeholder{color:var(--fg3);opacity:1}
 .top button.name{display:flex;align-items:center;gap:6px;padding:0 6px;margin-left:-6px;line-height:32px;border-radius:var(--r);white-space:nowrap}
 .top button.name:hover{background-color:var(--bg3)}
 .home{display:flex;flex-direction:column;width:min(880px,100vw);max-width:none;max-height:100vh;margin:0 auto;padding:clamp(20px,9vh,96px) 24px 20px;text-align:left}
