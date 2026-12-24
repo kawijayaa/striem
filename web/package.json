@@ -1,6 +1,7 @@
 {
   "name": "striem-web-v2",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build && node scripts/compress.mjs",

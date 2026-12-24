@@ -62,8 +62,8 @@ CTF investigation.
 - The icon, in the header, the tab and on the sign-in page: log lines staggered into
   an S, on whole pixels at 16 px (`web/public/icon.svg`).
 - Inter for the interface and the data, with tabular numbers; Iosevka Term
-  only in the query editor. Both are self-hosted subsets (Inter's licence
-  is in `web/licenses/`).
+  only in the query editor. Both are self-hosted subsets (their licences
+  are in `web/licenses/`).
 
 ## Editor
 
