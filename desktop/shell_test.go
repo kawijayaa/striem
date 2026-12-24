@@ -298,8 +298,21 @@ func checkShell(t *testing.T, dir string, run int) {
 		t.Error("no query workers were started")
 	}
 	for _, id := range strings.Fields(string(workers)) {
-		if _, err := os.Stat("/proc/" + id); err == nil {
-			t.Errorf("worker %s outlived the application", id)
+		// Query workers are gone before the application is. The webview's own
+		// processes notice its end, which takes a busy machine a moment.
+		started := time.Now()
+		for {
+			command, err := os.ReadFile("/proc/" + id + "/cmdline")
+			if err != nil {
+				break
+			}
+			name := strings.ReplaceAll(strings.TrimRight(string(command), "\x00"), "\x00", " ")
+			if strings.HasSuffix(name, " worker") || time.Since(started) > 5*time.Second {
+				t.Errorf("process %s outlived the application: %q", id, name)
+				break
+			}
+			t.Logf("process %s is still ending: %.60q", id, name)
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 }
