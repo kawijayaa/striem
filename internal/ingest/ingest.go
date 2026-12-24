@@ -82,7 +82,29 @@ type Mapping struct {
 	// or damaged instead of failing.
 	SkipInvalidRecords bool
 	MaxInputBytes      int64
+	// LeftOut, if set, is told of the records left out: how many there are,
+	// where, and why.
+	LeftOut func(where string, n int, reason error)
 }
+
+// InvalidRecord is the error for a record that cannot be imported and that
+// the mapping does not say to leave out.
+type InvalidRecord struct {
+	// Where names the record, and its line if it has one.
+	Where  string
+	Reason error
+	// Time says that only its timestamp is unreadable.
+	Time bool
+}
+
+func (e *InvalidRecord) Error() string {
+	if e.Time {
+		return e.Where + ": " + e.Reason.Error()
+	}
+	return e.Where + ": " + e.Reason.Error() + "; repair the file, or set invalidRecords: skip on the dataset to leave such records out"
+}
+
+func (e *InvalidRecord) Unwrap() error { return e.Reason }
 
 // Result reports an import.
 type Result struct {
@@ -107,6 +129,7 @@ type importer struct {
 	// consume stores a record, given its number and JSON.
 	consume func(index int, raw []byte) error
 	skip    bool
+	leftOut func(where string, n int, reason error)
 	// records counts the records seen, and lost those left out.
 	records int
 	lost    int
@@ -137,9 +160,12 @@ func (in *importer) invalid(line, n int, reason error) error {
 func (in *importer) damaged(where string, n int, reason error) error {
 	if in.skip {
 		in.lost += n
+		if in.leftOut != nil {
+			in.leftOut(where, n, reason)
+		}
 		return nil
 	}
-	return fmt.Errorf("%s: %w; repair the file, or set invalidRecords: skip on the dataset to leave such records out", where, reason)
+	return &InvalidRecord{Where: where, Reason: reason}
 }
 
 // File is one input file of a dataset.
@@ -222,9 +248,12 @@ func ImportFiles(ctx context.Context, files []File, mapping Mapping, dir string)
 		if err != nil {
 			if mapping.SkipInvalidTimestamps {
 				result.Skipped++
+				if mapping.LeftOut != nil {
+					mapping.LeftOut(fmt.Sprintf("record %d", index), 1, err)
+				}
 				return nil
 			}
-			return fmt.Errorf("record %d: %w", index, err)
+			return &InvalidRecord{Where: fmt.Sprintf("record %d", index), Reason: err, Time: true}
 		}
 		if len(sourcePath) > 0 {
 			source := ""
@@ -243,7 +272,7 @@ func ImportFiles(ctx context.Context, files []File, mapping Mapping, dir string)
 			return result, err
 		}
 		years = yearTracker{}
-		in := &importer{consume: consume, skip: mapping.SkipInvalidRecords}
+		in := &importer{consume: consume, skip: mapping.SkipInvalidRecords, leftOut: mapping.LeftOut}
 		if err := decodeFile(file, mapping, dir, in); err != nil {
 			if len(files) > 1 {
 				err = fmt.Errorf("%s: %w", file.Name, err)

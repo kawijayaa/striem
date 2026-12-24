@@ -37,19 +37,99 @@ type Options struct {
 	// KeepUnused leaves the segments of other datasets in place, for the
 	// caller to remove with RemoveUnused.
 	KeepUnused bool
+	// Progress, if set, is told often how far LoadFiles has come.
+	Progress func(Progress)
+	// LeftOut, if set, is told of the records an import leaves out. A
+	// dataset that is stored already is not imported again.
+	LeftOut func(dataset, where string, n int, reason error)
 }
 
-// files opens datasets: an *os.Root for a manifest's, which must not leave
-// its directory, or anyFile for those the user chose one by one.
+// Progress is how far a file has been read.
+type Progress struct {
+	// Dataset is the one being read, the Index-th of Count from 0.
+	Dataset string `json:"dataset"`
+	Index   int    `json:"index"`
+	Count   int    `json:"count"`
+	// Importing is false while the file is only compared with what is
+	// stored, which comes first for every dataset.
+	Importing bool  `json:"importing"`
+	Read      int64 `json:"read"`
+	Size      int64 `json:"size"`
+}
+
+// ImportError is a failure to import one dataset.
+type ImportError struct {
+	Dataset string
+	Err     error
+}
+
+func (e *ImportError) Error() string { return fmt.Sprintf("import dataset %q: %v", e.Dataset, e.Err) }
+func (e *ImportError) Unwrap() error { return e.Err }
+
+// files opens datasets: from a manifest's directory, which they must not
+// leave, or from anywhere for those the user chose one by one.
 type files interface {
-	Open(path string) (*os.File, error)
+	Open(path string) (io.ReadCloser, error)
 	Stat(path string) (os.FileInfo, error)
+	// begin says what the files opened next are read for.
+	begin(p Progress)
 }
 
-type anyFile struct{}
+type rootFiles struct{ *os.Root }
 
-func (anyFile) Open(path string) (*os.File, error)    { return os.Open(path) }
-func (anyFile) Stat(path string) (os.FileInfo, error) { return os.Stat(path) }
+func (r rootFiles) Open(path string) (io.ReadCloser, error) { return r.Root.Open(path) }
+func (rootFiles) begin(Progress)                            {}
+
+// chosenFiles reads files anywhere, until ctx ends, and reports how far.
+type chosenFiles struct {
+	ctx    context.Context
+	report func(Progress)
+	now    Progress
+}
+
+func (c *chosenFiles) Stat(path string) (os.FileInfo, error) { return os.Stat(path) }
+
+func (c *chosenFiles) begin(p Progress) {
+	c.now = p
+	if c.report != nil {
+		c.report(p)
+	}
+}
+
+func (c *chosenFiles) Open(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := f.Stat(); err == nil {
+		c.now.Size = info.Size()
+	}
+	return &chosenFile{f, c}, nil
+}
+
+type chosenFile struct {
+	*os.File
+	files *chosenFiles
+}
+
+// Read hides the file's own shortcuts for copying, which would not stop.
+func (f *chosenFile) Read(b []byte) (int, error) {
+	if err := f.files.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := f.File.Read(b)
+	f.files.now.Read += int64(n)
+	if f.files.report != nil {
+		f.files.report(f.files.now)
+	}
+	return n, err
+}
+
+// WriteTo keeps io.Copy from using the file's, which would not stop or
+// report either.
+func (f *chosenFile) WriteTo(w io.Writer) (int64, error) {
+	return io.Copy(w, struct{ io.Reader }{f})
+}
 
 // DatasetInfo describes a loaded dataset.
 type DatasetInfo struct {
@@ -130,13 +210,14 @@ func Load(ctx context.Context, manifestPath string, options Options) (*Deploymen
 		return nil, err
 	}
 	defer root.Close()
-	return load(ctx, manifest, datasets, root, options)
+	return load(ctx, manifest, datasets, rootFiles{root}, options)
 }
 
 // LoadFiles loads datasets without a manifest. Their paths name one file
 // each, anywhere, and have no wildcards.
 func LoadFiles(ctx context.Context, name string, datasets []Dataset, options Options) (*Deployment, error) {
-	prepared, err := check(datasets, anyFile{}, nil, func(d Dataset) ([]string, bool, error) {
+	chosen := &chosenFiles{ctx: ctx, report: options.Progress}
+	prepared, err := check(datasets, chosen, nil, func(d Dataset) ([]string, bool, error) {
 		if !filepath.IsAbs(d.Path) {
 			return nil, false, fmt.Errorf("dataset %q path %q is not absolute", d.Name, d.Path)
 		}
@@ -145,7 +226,7 @@ func LoadFiles(ctx context.Context, name string, datasets []Dataset, options Opt
 	if err != nil {
 		return nil, err
 	}
-	return load(ctx, Manifest{ChallengeName: name, Datasets: datasets}, prepared, anyFile{}, options)
+	return load(ctx, Manifest{ChallengeName: name, Datasets: datasets}, prepared, chosen, options)
 }
 
 // Sample reads the first limit records of the file at d.Path, which is
@@ -204,7 +285,7 @@ func load(ctx context.Context, manifest Manifest, datasets []prepared, root file
 	var parts []catalog.Dataset
 	var segments []Segment
 	var infos []DatasetInfo
-	for _, d := range datasets {
+	for index, d := range datasets {
 		keep[d.signature] = true
 		dir := filepath.Join(segmentsDir, d.signature)
 		if err := ctx.Err(); err != nil {
@@ -218,8 +299,9 @@ func load(ctx context.Context, manifest Manifest, datasets []prepared, root file
 				}
 			}
 			started := time.Now()
-			if err := build(ctx, root, d, segmentsDir, options.MaxInputBytes); err != nil {
-				return nil, fmt.Errorf("import dataset %q: %w", d.config.Name, err)
+			root.begin(Progress{Dataset: d.config.Name, Index: index, Count: len(datasets), Importing: true})
+			if err := build(ctx, root, d, segmentsDir, options); err != nil {
+				return nil, &ImportError{d.config.Name, err}
 			}
 			logger.Info("imported dataset", "dataset", d.config.Name, "table", d.config.Table, "duration", time.Since(started).Round(time.Millisecond))
 		}
@@ -259,7 +341,7 @@ func prepare(manifest Manifest, manifestPath string) ([]prepared, *os.Root, erro
 		root.Close()
 		return nil, nil, fmt.Errorf("stat deployment manifest: %w", err)
 	}
-	datasets, err := check(manifest.Datasets, root, manifestInfo, func(d Dataset) ([]string, bool, error) {
+	datasets, err := check(manifest.Datasets, rootFiles{root}, manifestInfo, func(d Dataset) ([]string, bool, error) {
 		path := d.Path
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(base, path)
@@ -357,9 +439,10 @@ func check(datasets []Dataset, root files, manifest os.FileInfo, resolve func(Da
 		if len(inputs) == 0 {
 			return fail("dataset %q path %q matches no files", d.Name, d.Path)
 		}
+		root.begin(Progress{Dataset: d.Name, Index: index, Count: len(datasets)})
 		signature, err := sign(d, root, inputs, several)
 		if err != nil {
-			return fail("read dataset %q: %v", d.Name, err)
+			return fail("read dataset %q: %w", d.Name, err)
 		}
 		out = append(out, prepared{config: d, mapping: mapping, files: inputs, signature: signature})
 	}
@@ -444,7 +527,7 @@ func sign(d Dataset, root files, inputs []inputFile, several bool) (string, erro
 
 // build imports a dataset into a temporary directory and renames it into
 // place, so a crash never leaves a partial segment under its final name.
-func build(ctx context.Context, root files, d prepared, segmentsDir string, maxInput int64) (err error) {
+func build(ctx context.Context, root files, d prepared, segmentsDir string, options Options) (err error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
@@ -460,7 +543,10 @@ func build(ctx context.Context, root files, d prepared, segmentsDir string, maxI
 		inputs[i] = ingest.File{Name: file.path, Format: file.format, Open: func() (io.ReadCloser, error) { return root.Open(file.path) }}
 	}
 	mapping := d.mapping
-	mapping.MaxInputBytes = maxInput
+	mapping.MaxInputBytes = options.MaxInputBytes
+	if options.LeftOut != nil {
+		mapping.LeftOut = func(where string, n int, reason error) { options.LeftOut(d.config.Name, where, n, reason) }
+	}
 	if _, err := ingest.ImportFiles(ctx, inputs, mapping, tmp); err != nil {
 		return err
 	}

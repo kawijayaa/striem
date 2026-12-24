@@ -64,7 +64,10 @@ async function boot(): Promise<void> {
     }
     if (accessDenied) return;
     if (ready.challengeName) document.title = `${ready.challengeName} · Striem`;
-    if (ready.desktop) desktop ??= await import('./desktop');
+    if (ready.desktop) {
+      desktop ??= await import('./desktop');
+      desktop.opened(ready.desktop);
+    }
     if (ready.status === 'ok') break;
     if (desktop && ready.status === 'empty') {
       desktop.welcome(root);
@@ -87,7 +90,8 @@ async function boot(): Promise<void> {
 }
 
 function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null): void {
-  const key = (k: string) => `${schema.challengeName}.${k}`;
+  // In the desktop application the name changes with the files.
+  const key = (k: string) => `${desktop?.scope() ?? schema.challengeName}.${k}`;
   let timeRange: TimeRange | null = store.get<TimeRange | null>(key('range'), null);
   let running: AbortController | null = null;
   // The query whose results are on screen, and the one now running.
@@ -109,7 +113,7 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
       h('span', {}, 'Search tables, fields and actions'), h('kbd', {}, 'Ctrl K')),
     h('div', { class: 'tools' }, flagButton,
       // The desktop application has files where a deployment has tasks.
-      desktop ? h('button', { type: 'button', class: 'btn', title: 'Open other log files', onclick: () => void desktop.pick() }, 'Open files…') : taskButton,
+      desktop ? desktop.filesButton() : taskButton,
       menuButton('Settings', { class: 'btn', title: 'Settings' }, () => settingsItems())));
   // While a query runs, the Run button stops it.
   const runButton = h('button', { type: 'button', class: 'btn primary', title: 'Run the query under the cursor (Ctrl+Enter)', onclick: () => (busy ? cancel() : ed.runCurrent()) }, '▶ Run');
@@ -532,7 +536,9 @@ function start(schema: Schema, initial: ChallengeState, desktop: Desktop | null)
     action('Run query', () => ed.runCurrent(), 'Ctrl+Enter');
     action('Save query as hunt', saveHunt);
     if (desktop) {
-      action('Open files', () => void desktop.pick());
+      action('Add files', () => void desktop.pick());
+      action('Change or remove files', () => void desktop.manage());
+      action('Close files', () => void desktop.shut());
     } else {
       action('Copy link to query', share);
       action('Open tasks', () => tasks.open(), 't');

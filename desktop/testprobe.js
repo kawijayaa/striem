@@ -22,19 +22,45 @@
     await post('/probe/drop', JSON.stringify(file));
     await until(`the dialog for ${file}`, () => dialog()?.textContent.includes(file));
   };
+  // Each step that reloads the page saves where to go on.
+  const next = step => {
+    report.step = step;
+    sessionStorage.setItem('probe', JSON.stringify(report));
+  };
+  const files = () => [...document.querySelectorAll('.top .btn')].map(b => b.textContent).join('|');
+  const firstScreen = () => until('the first screen', () => document.querySelector('.screen h1')?.textContent);
   try {
-    if (!report.opened) {
+    if (!report.step) {
       // The first run drops a file on the first screen; the second starts
       // with one.
-      const title = await until('the first screen', () => document.querySelector('.screen h1')?.textContent);
-      report.title = title;
+      report.title = await firstScreen();
       if (!localStorage.getItem('striem.v2.probe-runs')) await drop('signins.ndjson');
       else await until('the dialog', dialog);
       report.settings = settings();
       report.preview = dialog().querySelector('.itable').textContent;
-      report.opened = true;
-      sessionStorage.setItem('probe', JSON.stringify(report));
-      press('Open');
+      next('query');
+      return press('Open');
+    }
+    if (report.step === 'added') {
+      await until('the first result', () => /^\d+ rows? ·/.test(status()));
+      report.files = files();
+      report.kept = document.querySelector('.cm-content').textContent;
+      [...document.querySelectorAll('.top .btn')].find(b => b.textContent.startsWith('Files')).click();
+      report.leftOut = (await until('the files', () => dialog()?.querySelector('.ifiles') && (dialog().querySelectorAll('.ifile')[1].click(), dialog().querySelector('.ileft')))).textContent;
+      next('closed');
+      return press('Close files');
+    }
+    if (report.step === 'closed') {
+      await firstScreen();
+      const recent = await until('the recent files', () => document.querySelector('.ropen'));
+      report.recent = recent.textContent;
+      next('reopened');
+      return recent.click();
+    }
+    if (report.step === 'reopened') {
+      await until('the first result', () => /^\d+ rows? ·/.test(status()));
+      report.reopened = document.querySelector('.rail').textContent;
+      await post('/probe', JSON.stringify(report));
       return;
     }
     await until('the first result', () => /^\d+ rows? ·/.test(status()));
@@ -76,13 +102,13 @@
     localStorage.setItem('striem.v2.probe-runs', String(report.runs));
 
     // A bad file is refused by name, and what was open stays.
-    await drop('bad.json');
-    press('Open');
-    report.refused = await until('the refusal', () => dialog().querySelector('.ifail').textContent);
-    press('Cancel');
-    report.closed = !dialog();
-    await run('Signins | take 5', /^5 rows ·/);
     report.buttons = [...document.querySelectorAll('.top button,.toolbar button')].map(b => b.textContent);
+    await run('Signins | take 5', /^5 rows ·/);
+    await drop('bad.json');
+    press('Apply');
+    report.refused = await until('the refusal', () => dialog().querySelector('.ifail')?.textContent);
+    next('added');
+    return press('Leave out unreadable records');
   } catch (error) {
     report.error = `${error} (status line: ${status()})`;
   }

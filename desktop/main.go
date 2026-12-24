@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"testing/fstest"
 
 	// Queries name time zones, and not every desktop has the data installed.
@@ -42,7 +43,15 @@ func run(paths []string) error {
 		return err
 	}
 	defer w.Close()
-	d := &desktop{workspace: w}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	recent, err := openRecent(filepath.Join(config, "striem-desktop", "recent.json"))
+	if err != nil {
+		return err
+	}
+	d := &desktop{workspace: w, recent: recent}
 	if err := d.Add(paths); err != nil {
 		return err
 	}

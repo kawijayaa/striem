@@ -37,9 +37,8 @@ type workspace struct {
 	close   context.CancelFunc
 
 	opening sync.Mutex // held while files are opened and the old ones closed
-	queries *queries
-	mu      sync.Mutex
-	name    string // empty until files are open
+	queries *queries   // nil while no files are open
+	used    []deploy.Segment
 }
 
 func defaultDataDir() (string, error) {
@@ -72,16 +71,10 @@ func newWorkspace(dataDir string, logger *slog.Logger) (*workspace, error) {
 	return w, nil
 }
 
-// Name is what the open files are called, or nothing if none are open.
-func (w *workspace) Name() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.name
-}
-
-// Open replaces the open files with datasets. If it fails, those that were
-// open stay so.
-func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset) (err error) {
+// Open replaces the open files with datasets and returns what was loaded.
+// If it fails, those that were open stay so. The segments it no longer needs
+// stay too, for the caller to remove.
+func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset, progressed func(deploy.Progress), leftOut func(dataset, where string, n int, reason error)) (*deploy.Deployment, error) {
 	w.opening.Lock()
 	defer w.opening.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
@@ -89,14 +82,15 @@ func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset) (err er
 	defer context.AfterFunc(w.closing, cancel)()
 	maxInput, err := ingest.MaxInputBytesFromEnv()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	name := workspaceName(datasets)
 	d, err := deploy.LoadFiles(ctx, name, datasets, deploy.Options{
 		DataDir: w.dataDir, MaxInputBytes: maxInput, Logger: w.logger, Locked: true, KeepUnused: true,
+		Progress: progressed, LeftOut: leftOut,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	out := &api.Deployment{ChallengeName: name, Catalog: d.Catalog, Workers: worker.DefaultWorkers(queryMemory, runtime.GOMAXPROCS(0))}
 	for _, dataset := range d.Datasets {
@@ -104,31 +98,49 @@ func (w *workspace) Open(ctx context.Context, datasets []deploy.Dataset) (err er
 		out.Skipped += dataset.Skipped
 	}
 	if out.Progress, err = progress.Open(filepath.Join(w.dataDir, "progress.json"), progress.Challenge{}); err != nil {
-		return err
+		return nil, err
 	}
 	command, err := worker.Command()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The pool outlives the request that opened the files.
 	pool, err := worker.New(context.Background(), worker.Options{
 		Workers: out.Workers, Memory: queryMemory, Segments: d.Segments, Command: command, Logger: w.logger,
 	})
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		pool.Close()
+		return nil, err
 	}
 	old := w.queries
-	w.queries = &queries{pool: pool}
+	w.queries, w.used = &queries{pool: pool}, d.Segments
 	out.Queries = w.queries
 	w.server.SetDeployment(out)
-	w.mu.Lock()
-	w.name = name
-	w.mu.Unlock()
 	if old != nil {
 		old.Close()
 	}
-	deploy.RemoveUnused(w.dataDir, d.Segments, w.logger)
-	return nil
+	return d, nil
+}
+
+// Shut closes the open files. The server keeps the last deployment, whose
+// queries are refused from now on.
+func (w *workspace) Shut() {
+	w.opening.Lock()
+	defer w.opening.Unlock()
+	if w.queries != nil {
+		w.queries.Close()
+		w.queries, w.used = nil, nil
+	}
+}
+
+// Prune removes the stored columns that are neither open nor among keep.
+func (w *workspace) Prune(keep []deploy.Segment) {
+	w.opening.Lock()
+	defer w.opening.Unlock()
+	deploy.RemoveUnused(w.dataDir, append(keep, w.used...), w.logger)
 }
 
 // workspaceName names the open files. Saved queries belong to the name.
@@ -182,11 +194,24 @@ func (q *queries) Close() {
 // explain puts an import error in the words of the import dialog instead of
 // the manifest's.
 func explain(err error) string {
+	text := err.Error()
+	var failed *deploy.ImportError
+	var record *ingest.InvalidRecord
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "The import was cancelled."
+	case errors.As(err, &record):
+		text = record.Where + ": " + record.Reason.Error()
+		if errors.As(err, &failed) {
+			text = failed.Dataset + ", " + text
+		}
+	case errors.As(err, &failed):
+		text = failed.Dataset + ": " + failed.Err.Error()
+	}
 	return strings.NewReplacer(
-		"; repair the file, or set invalidRecords: skip on the dataset to leave such records out", ". Tick “Leave out unreadable records” to import the rest",
 		"set timestampYear on the dataset", "set the year of the first record",
 		"or set format on the dataset", "or choose its format",
 		"timezone and timestampYear need a timestampFormat layout", "a time zone or year needs a time format",
-		"import dataset ", "", "dataset ", "",
-	).Replace(err.Error())
+		"dataset ", "",
+	).Replace(text)
 }

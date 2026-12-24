@@ -7,6 +7,20 @@
 .import footer{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 20px;border-top:1px solid var(--line)}
 .import .btn:disabled{opacity:.6;cursor:default}
 .ifail{flex:1;margin:0;max-height:6em;overflow:auto;overflow-wrap:anywhere;user-select:text}
+.ifail .btn{display:flex;margin-top:8px;color:var(--fg)}
+.import progress{flex:none;width:200px;accent-color:var(--accent)}
+.istate{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2)}
+.ileft{margin-top:14px;font-size:13px}
+.ileft summary{cursor:pointer;font-weight:600}
+.ileft ul{max-height:160px;margin:8px 0 0;padding:0 0 0 20px;overflow:auto;color:var(--fg2);overflow-wrap:anywhere;user-select:text}
+.recent h2{margin:32px 0 6px;font-size:12px;font-weight:600;color:var(--fg3)}
+.recent ul{max-height:40vh;margin:0;padding:0;overflow:auto;list-style:none}
+.recent li{display:flex;border-top:1px solid var(--line)}
+.ropen{flex:1;display:flex;justify-content:space-between;gap:16px;min-width:0;padding:0 8px;line-height:36px;text-align:left}
+.ropen span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ropen .dim{flex:none;font-size:12px}
+.rforget{flex:none;width:36px;color:var(--fg3)}
+.ropen:hover,.rforget:hover{background:var(--bg3);color:var(--fg)}
 .ibody{display:flex;min-height:0;border-top:1px solid var(--line)}
 .ifiles{flex:none;width:230px;margin:0;padding:8px 0;list-style:none;overflow:auto;border-right:1px solid var(--line);background:var(--bg2)}
 .ifile{display:flex;flex-direction:column;width:100%;padding:6px 20px;text-align:left}

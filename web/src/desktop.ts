@@ -3,7 +3,8 @@
 
 import './desktop.css';
 import { APIError, request } from './api';
-import { h } from './dom';
+import { h, store } from './dom';
+import { count } from './format';
 
 type Settings = {
   table: string;
@@ -27,12 +28,21 @@ type Preview = {
   settings: Settings;
   note?: string;
   error?: string;
+  open: boolean;
+  imported: { rows: number; leftOut: number; problems?: string[] };
   fields: string[];
   columns: string[];
   rows: string[][];
   times: string[];
   timeError?: string;
 };
+
+type Recent = { id: string; name: string; opened: string; paths: string[] };
+
+type Progress = { dataset: string; index: number; count: number; importing: boolean; read: number; size: number };
+
+/** Why an import failed: at which file, and what could be left out. */
+type Refusal = { error: string; file?: number; skip?: 'records' | 'times' };
 
 type Chosen = { preview: Preview; settings: Settings; loading: boolean; turn: number };
 
@@ -49,7 +59,17 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : 'Something w
 let chosen: Chosen[] = [];
 let current = 0;
 let opening = false;
+const removed = new Set<number>();
 let dialog: HTMLDialogElement | null = null;
+let workspace = { workspace: '', leftOut: 0 };
+
+/** Tells which workspace is open, if any. */
+export function opened(w: typeof workspace): void {
+  workspace = w;
+}
+
+/** What saved queries and the editor's text are kept under. */
+export const scope = () => `files.${workspace.workspace}`;
 
 /** Connects the window: files dropped on it, or named when it started. */
 export async function connect(): Promise<void> {
@@ -64,17 +84,74 @@ export async function connect(): Promise<void> {
 /** The first screen, before any file is open. */
 export function welcome(root: HTMLElement): void {
   const button = h('button', { type: 'button', class: 'btn primary', onclick: () => void pick() }, 'Open files…');
+  const recent = h('div', { class: 'recent' });
   root.replaceChildren(h('div', { class: 'screen' },
     h('h1', {}, 'Drop a log file'),
     h('p', {}, 'Drop one or more files on this window to query them with KQL. JSON, CSV, EVTX, Zeek, W3C and plain text logs work, gzipped or not. The files are only read.'),
-    button));
+    button, recent));
   button.focus();
+  void listRecent(recent);
+}
+
+async function listRecent(el: HTMLElement): Promise<void> {
+  const list = await request<Recent[]>('/api/desktop/recent').catch(() => []);
+  if (!list.length) return el.replaceChildren();
+  el.replaceChildren(h('h2', {}, 'Recent'), h('ul', {}, ...list.map(w => h('li', {},
+    h('button', { type: 'button', class: 'ropen', title: w.paths.join('\n'), onclick: () => void restore(w) },
+      h('span', {}, w.name), h('span', { class: 'dim' }, new Date(w.opened).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))),
+    h('button', { type: 'button', class: 'rforget', title: 'Forget these files and their saved queries. The files stay.', 'aria-label': `Forget ${w.name}`, onclick: () => void forget(w, el) }, '✕')))));
+}
+
+/** Opens a recent workspace as it was. The dialog stays if that fails. */
+async function restore(w: Recent): Promise<void> {
+  try {
+    show(await post<Preview[]>('restore', { id: w.id }));
+  } catch (e) {
+    return fail(messageOf(e));
+  }
+  await open();
+}
+
+async function forget(w: Recent, el: HTMLElement): Promise<void> {
+  try {
+    await post('forget', { id: w.id });
+    store.drop(`files.${w.id}.`);
+  } catch (e) {
+    return fail(messageOf(e));
+  }
+  await listRecent(el);
+  (el.querySelector<HTMLElement>('.ropen') ?? el.parentElement?.querySelector<HTMLElement>('.btn'))?.focus();
+}
+
+/** The button that shows the open files, and whether records are missing. */
+export function filesButton(): HTMLElement {
+  return h('button', { type: 'button', class: 'btn', title: 'Add, change or remove files', onclick: () => void manage() },
+    'Files', workspace.leftOut > 0 && h('span', { class: 'warn' }, `${count(workspace.leftOut)} left out`));
 }
 
 /** Asks for files, then shows how they would be imported. */
 export async function pick(): Promise<void> {
   try {
     show(await post<Preview[]>('pick'));
+  } catch (e) {
+    fail(messageOf(e));
+  }
+}
+
+/** Shows the open files. */
+export async function manage(): Promise<void> {
+  try {
+    show(await request<Preview[]>('/api/desktop/files'), true);
+  } catch (e) {
+    fail(messageOf(e));
+  }
+}
+
+/** Closes the open files and returns to the first screen. */
+export async function shut(): Promise<void> {
+  try {
+    await post('close');
+    location.reload();
   } catch (e) {
     fail(messageOf(e));
   }
@@ -88,13 +165,17 @@ async function refresh(): Promise<void> {
   }
 }
 
-/** Adds previews to the dialog, keeping what was set for those in it. */
-function show(previews: Preview[]): void {
-  if (!previews.length || opening) return;
+/** Adds previews to the dialog, keeping what was set for those in it.
+ * Unless always is set it opens only for files that are not open yet. */
+function show(previews: Preview[], always = false): void {
+  if (opening || !previews.length || !(always || previews.some(p => !p.open))) return;
   const known = new Map(chosen.map(c => [c.preview.id, c]));
-  const before = chosen.length;
-  chosen = previews.map(preview => known.get(preview.id) ?? { preview, settings: { ...preview.settings }, loading: false, turn: 0 });
-  if (chosen.length > before) current = before;
+  // Those taken off the list in this dialog stay off it.
+  const listed = previews.filter(p => !removed.has(p.id));
+  if (!listed.length) return;
+  chosen = listed.map(preview => known.get(preview.id) ?? { preview, settings: { ...preview.settings }, loading: false, turn: 0 });
+  const added = chosen.findIndex(c => !c.preview.open && !known.has(c.preview.id));
+  if (added >= 0) current = added;
   current = Math.min(current, chosen.length - 1);
   if (!dialog) {
     dialog = h('dialog', { class: 'import', 'aria-labelledby': 'import-title' });
@@ -114,6 +195,7 @@ function close(): void {
   dialog?.remove();
   dialog = null;
   chosen = [];
+  removed.clear();
   current = 0;
   void post('dismiss').catch(() => {});
 }
@@ -131,13 +213,13 @@ function fail(text: string): void {
       h('footer', {}, h('button', { type: 'button', class: 'btn', onclick: close }, 'Close')));
     return;
   }
-  const alert = dialog.querySelector('.ifail');
-  if (alert) alert.textContent = text;
+  dialog.querySelector('.ifail')?.replaceChildren(text);
 }
 
 function render(): void {
   if (!dialog) return;
   const c = chosen[current];
+  const isOpen = !!workspace.workspace;
   const files = chosen.length > 1 && h('ul', { class: 'ifiles', 'aria-label': 'Files' }, ...chosen.map((x, i) =>
     h('li', {}, h('button', {
       type: 'button', class: 'ifile' + (i === current ? ' active' : ''), 'aria-current': i === current ? 'true' : undefined, title: x.preview.path,
@@ -145,21 +227,33 @@ function render(): void {
         current = i;
         render();
       },
-    }, h('span', {}, x.preview.name), x.preview.error ? h('span', { class: 'err' }, 'Problem') : h('span', { class: 'dim' }, x.settings.table)))));
+    }, h('span', {}, x.preview.name), x.preview.error ? h('span', { class: 'err' }, 'Problem') : h('span', { class: 'dim' }, x.settings.table
+      + (isOpen && !x.preview.open ? ' · new' : x.preview.open && x.preview.imported.leftOut ? ` · ${count(x.preview.imported.leftOut)} left out` : ''))))));
   dialog.replaceChildren(
-    h('h2', { id: 'import-title' }, chosen.length > 1 ? `Open ${chosen.length} files` : 'Open file'),
+    h('h2', { id: 'import-title' }, isOpen ? 'Files' : chosen.length > 1 ? `Open ${chosen.length} files` : 'Open file'),
     h('div', { class: 'ibody' }, files, h('div', { class: 'idetail' },
-      h('p', { class: 'ipath', title: c.preview.path }, h('b', {}, c.preview.name), ` · ${size(c.preview.size)}`), form(c), h('div', { class: 'ipreview', 'aria-live': 'polite' }))),
+      h('p', { class: 'ipath', title: c.preview.path }, h('b', {}, c.preview.name), ` · ${size(c.preview.size)}`), form(c), leftOut(c), h('div', { class: 'ipreview', 'aria-live': 'polite' }))),
     h('footer', {},
-      h('p', { class: 'ifail err', role: 'alert' }),
-      chosen.length > 1 && h('button', { type: 'button', class: 'btn', onclick: remove }, 'Leave out this file'),
+      isOpen && h('button', { type: 'button', class: 'btn', title: 'Close every file and return to the first screen', onclick: () => void shut() }, 'Close files'),
+      h('div', { class: 'ifail err', role: 'alert' }),
+      chosen.length > 1 && h('button', { type: 'button', class: 'btn', onclick: remove }, 'Remove file'),
+      h('button', { type: 'button', class: 'btn', onclick: () => void pick() }, 'Add files…'),
       h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'),
-      h('button', { type: 'button', class: 'btn primary iopen', onclick: () => void open() }, 'Open')));
+      h('button', { type: 'button', class: 'btn primary iopen', onclick: () => void open() }, isOpen ? 'Apply' : 'Open')));
   renderPreview(c);
 }
 
+/** What was left out of a file that is open. */
+function leftOut(c: Chosen): HTMLElement | false {
+  const { rows, leftOut: n, problems = [] } = c.preview.imported;
+  if (!c.preview.open || !n) return false;
+  return h('details', { class: 'ileft' },
+    h('summary', {}, `${count(rows)} ${rows === 1 ? 'record' : 'records'} imported, ${count(n)} left out`),
+    h('ul', {}, ...problems.map(text => h('li', {}, text)), problems.length < n && problems.length >= 100 && h('li', { class: 'dim' }, 'Only the first are listed.')));
+}
+
 function remove(): void {
-  chosen.splice(current, 1);
+  for (const c of chosen.splice(current, 1)) removed.add(c.preview.id);
   current = Math.min(current, chosen.length - 1);
   render();
 }
@@ -258,14 +352,31 @@ function renderPreview(c: Chosen): void {
         ...row.map(value => h('td', { title: value }, value))))))) : '');
 }
 
+/** Imports the files, showing how far it is, and starts the workspace. */
 async function open(): Promise<void> {
   if (opening || !dialog) return;
   opening = true;
-  const button = dialog.querySelector<HTMLButtonElement>('.iopen')!;
-  const controls = [...dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('button,input,select')];
+  const footer = dialog.querySelector('footer')!;
+  const buttons = [...footer.childNodes];
+  const controls = [...dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('.ibody :is(button,input,select)')];
   controls.forEach(x => (x.disabled = true));
-  button.textContent = 'Importing…';
-  fail('');
+  const bar = h('progress', { max: 1, 'aria-label': 'Import progress' });
+  const text = h('span', { class: 'istate' }, 'Starting…');
+  const cancel = h('button', { type: 'button', class: 'btn', onclick: () => {
+    cancel.disabled = true;
+    void post('cancel').catch(() => {});
+  } }, 'Cancel import');
+  footer.replaceChildren(bar, text, cancel);
+  cancel.focus();
+  const timer = setInterval(() => void request<Progress>('/api/desktop/progress').then(p => {
+    if (!p.count) return;
+    const which = p.count > 1 ? ` (${p.index + 1} of ${p.count})` : '';
+    const done = p.size ? Math.min(p.read / p.size, 1) : 0;
+    // The rest of the work on a file has no measure.
+    if (done < 1) bar.value = done;
+    else bar.removeAttribute('value');
+    text.textContent = `${p.importing ? 'Importing' : 'Checking'} ${p.dataset}${which}${done < 1 ? ` · ${Math.floor(done * 100)}%` : ''}`;
+  }, () => {}), 200);
   try {
     await post('open', { files: chosen.map(c => ({ id: c.preview.id, settings: c.settings })) });
     // The workspace starts afresh with the new tables.
@@ -273,10 +384,35 @@ async function open(): Promise<void> {
   } catch (e) {
     opening = false;
     controls.forEach(x => (x.disabled = false));
-    button.textContent = 'Open';
-    button.focus();
-    fail(e instanceof APIError ? e.message : messageOf(e));
+    footer.replaceChildren(...buttons);
+    refused((e instanceof APIError && (e.body as Refusal | undefined)) || { error: messageOf(e) });
+  } finally {
+    clearInterval(timer);
   }
+}
+
+/** Shows why the import failed at the file it failed at, and offers to
+ * leave out the records in its way. */
+function refused(r: Refusal): void {
+  const at = chosen.findIndex(c => c.preview.id === r.file);
+  if (at >= 0 && at !== current) {
+    current = at;
+    render();
+  }
+  fail(r.error);
+  const c = chosen[current];
+  if (!r.skip || at < 0) {
+    dialog?.querySelector<HTMLElement>('.iopen')?.focus();
+    return;
+  }
+  const name = r.skip === 'times' ? 'skipInvalidTimes' : 'skipInvalidRecords';
+  const button = h('button', { type: 'button', class: 'btn', onclick: () => {
+    c.settings[name] = true;
+    render();
+    void open();
+  } }, r.skip === 'times' ? 'Leave out records without a time' : 'Leave out unreadable records');
+  dialog?.querySelector('.ifail')?.append(button);
+  button.focus();
 }
 
 function size(bytes: number): string {

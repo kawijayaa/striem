@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kawijayaa/striem/internal/deploy"
@@ -28,11 +31,12 @@ const (
 	maxCell        = 200
 )
 
-// desktop is the application behind the window: the workspace, and the
-// files chosen to be opened next. The page knows those by number, and only
+// desktop is the application behind the window: the workspace, its files and
+// those chosen to be opened next. The page knows them by number, and only
 // the user's choices add to them, so it cannot name files of its own.
 type desktop struct {
 	workspace *workspace
+	recent    *recentList
 	// pick asks the user for files.
 	pick func() ([]string, error)
 	// arrived tells the page that files were added.
@@ -41,6 +45,13 @@ type desktop struct {
 	mu    sync.Mutex
 	next  int
 	files []*chosenFile
+	// id and name are the open workspace's, or empty, and nextID that of
+	// one about to be opened again.
+	id, name, nextID string
+	leftOut          int
+	// importing is how far an import has come, and cancel ends it.
+	importing deploy.Progress
+	cancel    context.CancelFunc
 }
 
 type chosenFile struct {
@@ -50,6 +61,11 @@ type chosenFile struct {
 	// suggested is how to read the file, and note what to check about it.
 	suggested deploy.Dataset
 	note      string
+	// set is how the file was read when it was last open, if it was, and
+	// open says that it is now.
+	set  *settings
+	open bool
+	imported
 }
 
 // Add puts files among those to open next.
@@ -61,7 +77,10 @@ func (d *desktop) Add(paths []string) error {
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(d.files, func(f *chosenFile) bool { return f.path == path }) {
+		if i := slices.IndexFunc(d.files, func(f *chosenFile) bool { return f.path == path }); i >= 0 {
+			// A new number brings it back if the dialog took it off its list.
+			d.next++
+			d.files[i].id = d.next
 			continue
 		}
 		if len(d.files) >= maxFiles {
@@ -140,6 +159,9 @@ type preview struct {
 	Settings settings `json:"settings"`
 	Note     string   `json:"note,omitempty"`
 	Error    string   `json:"error,omitempty"`
+	// Open says that the file is open, with what was imported of it.
+	Open     bool     `json:"open"`
+	Imported imported `json:"imported"`
 	// Fields are the paths that could hold the time.
 	Fields  []string   `json:"fields"`
 	Columns []string   `json:"columns"`
@@ -152,7 +174,7 @@ type preview struct {
 
 // preview reads the start of a file by s, or as suggested without it.
 func (d *desktop) preview(ctx context.Context, f *chosenFile, s *settings) preview {
-	out := preview{ID: f.id, Name: filepath.Base(f.path), Path: f.path, Fields: []string{}, Columns: []string{}, Rows: [][]string{}, Times: []string{}}
+	out := preview{ID: f.id, Name: filepath.Base(f.path), Path: f.path, Fields: []string{}, Columns: []string{}, Rows: [][]string{}, Times: []string{}, Open: f.open, Imported: f.imported}
 	info, err := os.Stat(f.path)
 	switch {
 	case err != nil:
@@ -166,6 +188,9 @@ func (d *desktop) preview(ctx context.Context, f *chosenFile, s *settings) previ
 		return out
 	}
 	out.Size = info.Size()
+	if s == nil {
+		s = f.set
+	}
 	if s == nil {
 		// Not the request's context: the guess is kept.
 		f.guess.Do(func() { f.suggested, f.note = guess(context.WithoutCancel(ctx), f.path) })
@@ -231,21 +256,35 @@ func cell(text string) string {
 	return text[:n] + "…"
 }
 
-// open opens the chosen files as they are set and forgets them.
-func (d *desktop) open(ctx context.Context, chosen []openFile) error {
+// refusal is an import that failed.
+type refusal struct {
+	Error string `json:"error"`
+	// File is the file it failed at, if one, and Skip the setting that
+	// would leave out what it failed over: "records" or "times".
+	File int    `json:"file,omitempty"`
+	Skip string `json:"skip,omitempty"`
+}
+
+// openChosen opens the chosen files as they are set, in place of those that
+// are open. One that is open already with the same settings comes from the
+// store.
+func (d *desktop) openChosen(ctx context.Context, chosen []openFile) *refusal {
 	if len(chosen) == 0 {
-		return errors.New("no files are chosen")
+		return &refusal{Error: "No files are chosen."}
 	}
 	datasets := make([]deploy.Dataset, len(chosen))
+	files := make([]*chosenFile, len(chosen))
 	names, tables := map[string]int{}, map[string]string{}
+	paths := make([]string, len(chosen))
 	for i, c := range chosen {
 		f := d.file(c.ID)
 		if f == nil {
-			return errors.New("a chosen file is no longer known; choose it again")
+			return &refusal{Error: "A chosen file is no longer known. Choose it again."}
 		}
+		files[i], paths[i] = f, f.path
 		dataset := c.Settings.dataset(f.path)
 		if !deploy.ValidTableName(dataset.Table) {
-			return fmt.Errorf("%s: %s", dataset.Name, tableRule)
+			return &refusal{Error: dataset.Name + ": " + tableRule, File: f.id}
 		}
 		// Tables that differ only in case are one, as the manifest rules.
 		key := strings.ToLower(dataset.Table)
@@ -261,17 +300,134 @@ func (d *desktop) open(ctx context.Context, chosen []openFile) error {
 		names[dataset.Name]++
 		datasets[i] = dataset
 	}
-	if err := d.workspace.Open(ctx, datasets); err != nil {
-		return errors.New(explain(err))
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	d.mu.Lock()
+	if d.cancel != nil {
+		d.mu.Unlock()
+		return &refusal{Error: "Files are being imported already."}
 	}
-	d.dismiss()
+	d.cancel, d.importing = cancel, deploy.Progress{}
+	id := cmp.Or(d.id, d.nextID)
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.cancel = nil
+		d.mu.Unlock()
+	}()
+
+	problems := map[string][]string{}
+	loaded, err := d.workspace.Open(ctx, datasets, func(p deploy.Progress) {
+		d.mu.Lock()
+		d.importing = p
+		d.mu.Unlock()
+	}, func(dataset, where string, n int, reason error) {
+		if len(problems[dataset]) < maxProblems {
+			problems[dataset] = append(problems[dataset], where+": "+explain(reason))
+		}
+	})
+	if err != nil {
+		return d.refuse(err, datasets, files)
+	}
+
+	if id == "" {
+		id = cmp.Or(d.recent.IDFor(paths), rand.Text())
+	}
+	w := recentWorkspace{ID: id, Name: loaded.Manifest.ChallengeName, Opened: time.Now().UTC()}
+	leftOut := 0
+	for i, info := range loaded.Datasets {
+		segment := filepath.Base(loaded.Segments[i].Dir)
+		result := imported{Rows: info.Rows, LeftOut: info.Skipped + info.Invalid, Problems: problems[info.Name]}
+		if result.LeftOut > 0 && result.Problems == nil {
+			result.Problems = d.recent.Problems(segment)
+		}
+		leftOut += result.LeftOut
+		w.Files = append(w.Files, recentFile{Path: paths[i], Settings: chosen[i].Settings, Segment: segment, imported: result})
+	}
+	if err := d.recent.Put(w); err != nil {
+		d.workspace.logger.Warn("could not remember the open files", "error", err)
+	}
+	d.workspace.Prune(d.recent.Segments())
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.id, d.name, d.nextID, d.leftOut = w.ID, w.Name, "", leftOut
+	d.files = nil
+	for i, f := range files {
+		d.next++
+		d.files = append(d.files, &chosenFile{id: d.next, path: f.path, set: &w.Files[i].Settings, open: true, imported: w.Files[i].imported})
+	}
 	return nil
 }
 
+// refuse explains a failed import and what would let it pass.
+func (d *desktop) refuse(err error, datasets []deploy.Dataset, files []*chosenFile) *refusal {
+	out := &refusal{Error: explain(err)}
+	var failed *deploy.ImportError
+	if errors.As(err, &failed) {
+		if i := slices.IndexFunc(datasets, func(x deploy.Dataset) bool { return x.Name == failed.Dataset }); i >= 0 {
+			out.File = files[i].id
+		}
+	}
+	var record *ingest.InvalidRecord
+	if errors.As(err, &record) {
+		out.Skip = "records"
+		if record.Time {
+			out.Skip = "times"
+		}
+	}
+	return out
+}
+
+// forget drops a recent workspace and what is stored of it.
+func (d *desktop) forget(id string) error {
+	d.mu.Lock()
+	busy := d.cancel != nil || d.id == id
+	d.mu.Unlock()
+	if busy {
+		return errors.New("the files are open")
+	}
+	if err := d.recent.Forget(id); err != nil {
+		return err
+	}
+	d.workspace.Prune(d.recent.Segments())
+	return nil
+}
+
+// dismiss forgets the files that were chosen but not opened.
 func (d *desktop) dismiss() {
 	d.mu.Lock()
-	d.files = nil
-	d.mu.Unlock()
+	defer d.mu.Unlock()
+	d.files = slices.DeleteFunc(d.files, func(f *chosenFile) bool { return !f.open })
+	d.nextID = ""
+}
+
+// shut closes the open files.
+func (d *desktop) shut() {
+	d.workspace.Shut()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.files, d.id, d.name, d.nextID, d.leftOut = nil, "", "", "", 0
+}
+
+// restore chooses the files of a recent workspace, set as they were.
+func (d *desktop) restore(id string) error {
+	w, ok := d.recent.Get(id)
+	if !ok {
+		return errors.New("these files are no longer remembered; choose them again")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.id != "" {
+		return errors.New("close the open files first")
+	}
+	d.files, d.nextID = nil, id
+	for _, f := range w.Files {
+		d.next++
+		d.files = append(d.files, &chosenFile{id: d.next, path: f.Path, set: &f.Settings})
+	}
+	return nil
 }
 
 type openFile struct {
@@ -286,12 +442,75 @@ type openFile struct {
 func (d *desktop) Handler() application.Middleware {
 	own := http.NewServeMux()
 	own.HandleFunc("GET /api/ready", func(w http.ResponseWriter, r *http.Request) {
-		name := d.workspace.Name()
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		status := "ok"
-		if name == "" {
+		if d.id == "" {
 			status = "empty"
 		}
-		reply(w, http.StatusOK, map[string]any{"status": status, "challengeName": name, "desktop": true})
+		reply(w, http.StatusOK, map[string]any{
+			"status": status, "challengeName": d.name, "desktop": map[string]any{"workspace": d.id, "leftOut": d.leftOut},
+		})
+	})
+	own.HandleFunc("GET /api/desktop/recent", func(w http.ResponseWriter, r *http.Request) {
+		type item struct {
+			ID     string    `json:"id"`
+			Name   string    `json:"name"`
+			Opened time.Time `json:"opened"`
+			Paths  []string  `json:"paths"`
+		}
+		list := []item{}
+		for _, w := range d.recent.All() {
+			i := item{w.ID, w.Name, w.Opened, nil}
+			for _, f := range w.Files {
+				i.Paths = append(i.Paths, f.Path)
+			}
+			list = append(list, i)
+		}
+		reply(w, http.StatusOK, list)
+	})
+	own.HandleFunc("GET /api/desktop/progress", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		reply(w, http.StatusOK, d.importing)
+	})
+	own.HandleFunc("POST /api/desktop/cancel", func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		if d.cancel != nil {
+			d.cancel()
+		}
+		d.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	own.HandleFunc("POST /api/desktop/close", func(w http.ResponseWriter, r *http.Request) {
+		d.shut()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	own.HandleFunc("POST /api/desktop/restore", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID string `json:"id"`
+		}
+		if !read(w, r, &request) {
+			return
+		}
+		if err := d.restore(request.ID); err != nil {
+			refuse(w, err)
+			return
+		}
+		reply(w, http.StatusOK, d.previews(r.Context()))
+	})
+	own.HandleFunc("POST /api/desktop/forget", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID string `json:"id"`
+		}
+		if !read(w, r, &request) {
+			return
+		}
+		if err := d.forget(request.ID); err != nil {
+			refuse(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	own.HandleFunc("GET /api/desktop/files", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, d.previews(r.Context()))
@@ -326,8 +545,8 @@ func (d *desktop) Handler() application.Middleware {
 		if !read(w, r, &request) {
 			return
 		}
-		if err := d.open(r.Context(), request.Files); err != nil {
-			refuse(w, err)
+		if refused := d.openChosen(r.Context(), request.Files); refused != nil {
+			reply(w, http.StatusUnprocessableEntity, refused)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

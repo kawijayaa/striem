@@ -39,7 +39,11 @@ type probeReport struct {
 	Settings   map[string]string `json:"settings"`
 	Preview    string            `json:"preview"`
 	Refused    string            `json:"refused"`
-	Closed     bool              `json:"closed"`
+	Files      string            `json:"files"`
+	LeftOut    string            `json:"leftOut"`
+	Kept       string            `json:"kept"`
+	Recent     string            `json:"recent"`
+	Reopened   string            `json:"reopened"`
 	Buttons    []string          `json:"buttons"`
 	Error      string            `json:"error"`
 }
@@ -75,7 +79,11 @@ func runProbe(dir string) error {
 		return err
 	}
 	defer w.Close()
-	d := &desktop{workspace: w}
+	recent, err := openRecent(filepath.Join(dir, "recent.json"))
+	if err != nil {
+		return err
+	}
+	d := &desktop{workspace: w, recent: recent}
 	if path := os.Getenv("STRIEM_DESKTOP_PROBE_OPEN"); path != "" {
 		if err := d.Add([]string{path}); err != nil {
 			return err
@@ -211,10 +219,19 @@ func checkShell(t *testing.T, dir string, run int) {
 	if !strings.Contains(report.Preview, "TimeGenerated") || !strings.Contains(report.Preview, "2026-08-04 08:00:00") {
 		t.Errorf("preview: %q", report.Preview)
 	}
-	if !strings.Contains(report.Refused, "bad.json") || !strings.Contains(report.Refused, "line 2") || !report.Closed {
-		t.Errorf("bad file: %q, dialog closed %v", report.Refused, report.Closed)
+	if !strings.Contains(report.Refused, "bad.json, record 2 (line 2)") {
+		t.Errorf("bad file: %q", report.Refused)
 	}
-	if buttons := strings.Join(report.Buttons, "|"); !strings.Contains(buttons, "Open files") || strings.Contains(buttons, "Copy link") || strings.Contains(buttons, "Tasks") {
+	if !strings.Contains(report.Files, "Files1 left out") || !strings.Contains(report.LeftOut, "record 2 (line 2)") {
+		t.Errorf("left out records: %q, %q", report.Files, report.LeftOut)
+	}
+	if !strings.Contains(report.Kept, "Signins") {
+		t.Errorf("the editor lost its text when a file was added: %q", report.Kept)
+	}
+	if !strings.Contains(report.Recent, "signins.ndjson and 1 more") || !strings.Contains(report.Reopened, "Bad") {
+		t.Errorf("reopened: %q, %q", report.Recent, report.Reopened)
+	}
+	if buttons := strings.Join(report.Buttons, "|"); !strings.Contains(buttons, "Files") || strings.Contains(buttons, "Copy link") || strings.Contains(buttons, "Tasks") {
 		t.Errorf("buttons: %s", buttons)
 	}
 	if report.Cell != "12" {

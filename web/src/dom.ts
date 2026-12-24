@@ -86,4 +86,8 @@ export const store = {
       // Storage is full or disabled; the setting lasts this session only.
     }
   },
+  /** Removes every setting whose key starts with prefix. */
+  drop(prefix: string): void {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(storagePrefix + prefix)) localStorage.removeItem(k);
+  },
 };
