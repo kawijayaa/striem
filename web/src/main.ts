@@ -78,6 +78,7 @@ async function boot(): Promise<void> {
     }
     if (ready.status === 'ok') break;
     if (desktop && ready.status === 'empty') {
+      await desktop.droppable;
       desktop.welcome(root);
       return void desktop.connect();
     }

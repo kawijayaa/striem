@@ -76,6 +76,12 @@ let newName = '';
 // The page still shows a workspace that has been closed.
 let left = false;
 
+// The runtime passes dropped files on. It exists only in the window.
+const runtime = '/wails/runtime.js';
+
+/** Settles once files can be dropped, so no screen asks for them before. */
+export const droppable: Promise<unknown> = import(/* @vite-ignore */ runtime).catch(e => console.error(e));
+
 /** Tells which workspace is open, if any. */
 export function opened(w: typeof workspace): void {
   workspace = w;
@@ -90,9 +96,6 @@ export async function connect(): Promise<void> {
   document.body.setAttribute('data-file-drop-target', '');
   void workspaces().then(w => (others = w.workspaces), () => {});
   await refresh();
-  // The runtime passes dropped files on. It exists only in the window.
-  const runtime = '/wails/runtime.js';
-  await import(/* @vite-ignore */ runtime);
 }
 
 const workspaces = () => request<Workspaces>('/api/desktop/workspaces');

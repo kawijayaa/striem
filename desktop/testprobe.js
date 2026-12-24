@@ -35,7 +35,7 @@
     return document.querySelector('.rail').textContent;
   };
   const files = () => [...document.querySelectorAll('.top .btn')].map(b => b.textContent).join('|');
-  const firstScreen = () => until('the first screen', () => document.querySelector('.screen h1')?.textContent);
+  const firstScreen = () => until('the first screen', () => document.querySelector('.home h1')?.textContent);
   try {
     if (!report.step) {
       // The first run drops a file on the first screen; the second starts
